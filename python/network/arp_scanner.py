@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import platform
 import re
 import time
 from ipaddress import ip_address
@@ -25,9 +26,12 @@ def is_device_ip(ip: str) -> bool:
 
 
 class ARPScanner:
-    """Scanner ARP : parse la table ARP système."""
+    """Scanner ARP : balayage actif du sous-réseau puis lecture de la table ARP."""
 
     TIMEOUT = 2.0  # secondes
+    SWEEP_PREFIX = "192.168.1."
+    SWEEP_TIMEOUT_MS = 300
+    SWEEP_CONCURRENCY = 64
 
     def __init__(self, vendor_lookup=None):
         self._vendor_lookup = vendor_lookup  # callable(mac) -> str
@@ -43,12 +47,48 @@ class ARPScanner:
     def gateway_mac(self) -> str:
         return self._gateway_mac
 
-    async def scan(self) -> list[dict]:
+    async def _sweep_subnet(self) -> None:
+        """Balayage actif 192.168.1.1-254 pour remplir la table ARP."""
+        is_windows = platform.system().lower() == "windows"
+        sem = asyncio.Semaphore(self.SWEEP_CONCURRENCY)
+
+        async def probe(ip: str) -> None:
+            async with sem:
+                if is_windows:
+                    cmd = ["ping", "-n", "1", "-w", str(self.SWEEP_TIMEOUT_MS), ip]
+                else:
+                    cmd = ["ping", "-c", "1", "-W", "1", ip]
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    try:
+                        await asyncio.wait_for(proc.communicate(), timeout=1.5)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                        await proc.wait()
+                except Exception:
+                    pass
+
+        await asyncio.gather(
+            *(probe(f"{self.SWEEP_PREFIX}{i}") for i in range(1, 255)),
+            return_exceptions=True,
+        )
+
+    async def scan(self, active_sweep: bool = True) -> list[dict]:
         """Parse ARP table (Windows: arp -a). Returns list of devices."""
         t0 = time.monotonic()
         results: list[dict] = []
         self._gateway_ip = ""
         self._gateway_mac = ""
+
+        if active_sweep:
+            t_sweep = time.monotonic()
+            await self._sweep_subnet()
+            log.info("Subnet sweep: 254 hosts (%dms)",
+                     round((time.monotonic() - t_sweep) * 1000))
 
         try:
             proc = await asyncio.create_subprocess_exec(

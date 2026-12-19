@@ -209,7 +209,7 @@ class NetworkMapManager:
         t0 = time.monotonic()
         self._devices.clear()
 
-        arp_results = await self._arp.scan()
+        arp_results = await self._arp.scan(active_sweep=False)
         for dev in arp_results:
             self._devices[dev["ip"]] = dev
 
