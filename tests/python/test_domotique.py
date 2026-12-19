@@ -621,6 +621,25 @@ class TestARPScanner:
 
         assert results[0]["mac"] == "AB:CD:EF:12:34:56"
 
+    @pytest.mark.asyncio
+    async def test_scan_filters_multicast_addresses(self):
+        # 224.0.0.1 est en premier : il ne doit pas devenir la passerelle.
+        fake_output = (
+            "  224.0.0.1    01-00-5e-00-00-01     static\n"
+            "  224.0.0.22   01-00-5e-00-00-16     static\n"
+            "  239.255.255.250   01-00-5e-7f-ff-fa     static\n"
+            "  192.168.1.1           aa-bb-cc-00-00-01     dynamic\n"
+            "  192.168.1.40          dc-21-48-7e-05-ea     dynamic\n"
+        )
+        proc_mock = AsyncMock()
+        proc_mock.communicate.return_value = (fake_output.encode(), b"")
+
+        with patch("asyncio.create_subprocess_exec", return_value=proc_mock):
+            results = await self.scanner.scan()
+
+        assert [r["ip"] for r in results] == ["192.168.1.1", "192.168.1.40"]
+        assert self.scanner.gateway_ip == "192.168.1.1"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests NetworkMap v2 — MDNSScanner
@@ -923,6 +942,29 @@ class TestNetworkMapManager:
 
         assert len(result["devices"]) == 1
         assert result["metrics"]["scan_errors"] >= 1
+
+    @pytest.mark.asyncio
+    async def test_scan_full_filters_multicast(self):
+        fake_arp = [
+            {"ip": "192.168.1.1", "mac": "AA:BB:CC:00:00:01", "vendor": "", "type": "router",
+             "online": True, "source": "arp", "sources": ["arp"], "last_seen": 0},
+        ]
+        fake_ssdp = [
+            {"ip": "239.255.255.250", "server": "all-routers.mcast.net", "manufacturer": ""},
+            {"ip": "224.0.0.251", "server": "mdns.mcast.net", "manufacturer": ""},
+            {"ip": "not-an-ip", "server": "bad", "manufacturer": ""},
+            {"ip": "192.168.1.50", "server": "Samsung TV", "manufacturer": "Samsung"},
+        ]
+
+        with patch.object(self.mgr._arp, "scan", return_value=fake_arp), \
+             patch.object(self.mgr._mdns, "scan", return_value={}), \
+             patch.object(self.mgr._ssdp, "scan", return_value=fake_ssdp), \
+             patch.object(self.mgr._ping, "scan", return_value={}):
+            result = await self.mgr.scan_full()
+
+        ips = sorted(d["ip"] for d in result["devices"])
+        assert ips == ["192.168.1.1", "192.168.1.50"]
+        assert self.mgr.get_device("192.168.1.50")["source"] == "ssdp"
 
 
 # ═══════════════════════════════════════════════════════

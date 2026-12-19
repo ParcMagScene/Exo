@@ -11,8 +11,17 @@ import asyncio
 import logging
 import re
 import time
+from ipaddress import ip_address
 
 log = logging.getLogger("networkmap.arp")
+
+
+def is_device_ip(ip: str) -> bool:
+    """Retourne True si l'IP peut désigner un appareil (valide, pas multicast)."""
+    try:
+        return not ip_address(ip).is_multicast
+    except ValueError:
+        return False
 
 
 class ARPScanner:
@@ -63,6 +72,10 @@ class ARPScanner:
                 if not m:
                     continue
                 ip = m.group(1)
+                # Ignorer les adresses multicast (224.0.0.0/4 : 224.x, 239.x...)
+                # que Windows met dans la table ARP (mDNS, SSDP, IGMP).
+                if not is_device_ip(ip):
+                    continue
                 mac = m.group(2).replace("-", ":").upper()
 
                 if mac == "FF:FF:FF:FF:FF:FF":

@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .arp_scanner import ARPScanner
+from .arp_scanner import ARPScanner, is_device_ip
 from .mdns_scanner import MDNSScanner
 from .ssdp_scanner import SSDPScanner
 from .ping_scanner import PingScanner
@@ -119,6 +119,9 @@ class NetworkMapManager:
             ssdp_results = await loop.run_in_executor(None, self._ssdp.scan)
             for item in ssdp_results:
                 ip = item.get("ip", "")
+                # Pas d'adresse multicast/invalide comme appareil.
+                if not is_device_ip(ip):
+                    continue
                 if ip in self._devices:
                     dev = self._devices[ip]
                     if item.get("server") and not dev.get("hostname"):
