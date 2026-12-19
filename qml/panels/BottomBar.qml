@@ -25,7 +25,7 @@ Rectangle {
         // sur les noms chargés depuis services.json (registry indexe en lowercase).
         // v9.1 — Sync GUI : on n'affiche QUE les services qui ont une source d'état
         //  réelle (registry Supervisor OU probe HealthCheck). Les 9 services
-        //  phantoms (files/calendar/homegraph/domotic/camera/samsung/voltalis/
+        //  phantoms (files/calendar/homegraph/domotic/camera/samsung/
         //  echo/networkmap) ne sont pas dans services.json ni dans HealthCheck,
         //  ils restaient donc forcément en "disabled" (gris). Cohérence avec
         //  AssistantToolDispatcher (abandon après 5 tentatives, patch C).

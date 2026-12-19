@@ -488,11 +488,6 @@ function Start-EXO {
         -Script 'python/news/news_server.py'           -Port 8774 -HealthTimeoutSeconds 0
     Start-EXOService -Name 'Knowledge' -Python $pythonVenv `
         -Script 'python/knowledge/knowledge_server.py' -Port 8775 -HealthTimeoutSeconds 0
-    # STABILISATION v10 2026-05-16 : Voltalis ajoute (domotique radiateurs eco-pilotes).
-    # Le GUI (BottomBar.qml) le declare comme tool ; sans ce service il loggait
-    # "Socket outil en attente (service non pret) : voltalis".
-    Start-EXOService -Name 'Voltalis'  -Python $pythonVenv `
-        -Script 'python/domotique/voltalis_service.py' -Port 8788 -HealthTimeoutSeconds 0
 
     # =======================================================================
     #  GUI EXO (RaspberryAssistant.exe) — Qt affiche sa propre fenetre.

@@ -18,7 +18,6 @@ class DeviceSource(str, Enum):
     TPLINK = "tplink"
     EZVIZ = "ezviz"
     SAMSUNG = "samsung"
-    VOLTALIS = "voltalis"
     ECHO = "echo"
     NETWORK = "network"
     OTHER = "other"

@@ -220,26 +220,6 @@ class TestSamsungService:
 
 
 # ═══════════════════════════════════════════════════════
-#  Tests VoltalisService
-# ═══════════════════════════════════════════════════════
-
-from domotique.voltalis_service import VoltalisService
-
-
-class TestVoltalisService:
-    def setup_method(self):
-        self.svc = VoltalisService()
-
-    def test_not_configured(self):
-        assert self.svc.configured is False
-
-    @pytest.mark.asyncio
-    async def test_list_devices_empty(self):
-        devices = await self.svc.list_devices()
-        assert isinstance(devices, list)
-
-
-# ═══════════════════════════════════════════════════════
 #  Tests EchoService
 # ═══════════════════════════════════════════════════════
 
@@ -1295,18 +1275,6 @@ class TestServiceV2Capabilities:
         svc = SamsungService()
         meta = svc.metadata()
         assert meta["name"] == "samsung"
-        assert meta["version"] == "v2"
-
-    def test_voltalis_capabilities(self):
-        svc = VoltalisService()
-        caps = svc.capabilities()
-        assert "list_devices" in caps
-        assert "get_consumption" in caps
-
-    def test_voltalis_metadata(self):
-        svc = VoltalisService()
-        meta = svc.metadata()
-        assert meta["name"] == "voltalis"
         assert meta["version"] == "v2"
 
     def test_echo_capabilities(self):

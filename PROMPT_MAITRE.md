@@ -117,7 +117,6 @@ Services obligatoires :
 - domotique/domotic (8785)
 - domotique/camera (8786)
 - domotique/samsung (8787)
-- domotique/voltalis (8788)
 - domotique/echo (8789)
 - network/network_map (8790)
 - context/context_engine (8777)

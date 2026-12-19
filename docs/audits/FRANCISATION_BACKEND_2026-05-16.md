@@ -65,9 +65,6 @@ Encodage UTF-8 sans BOM préservé sur 100 % des fichiers édités.
 | `python/domotique/samsung_service.py` | `Not found` | `Introuvable` | 1 |
 | `python/domotique/scenario_manager.py` | `No executor configured` | `Aucun exécuteur configuré` | 1 |
 | `python/domotique/scenario_manager.py` | `Device not found` | `Appareil introuvable` | 1 |
-| `python/domotique/voltalis_service.py` | `Failed to set mode` | `Échec de la définition du mode` | 1 |
-| `python/domotique/voltalis_service.py` | `Not found` | `Introuvable` | 1 |
-| `python/domotique/voltalis_service.py` | `Not available` | `Non disponible` | 1 |
 | `python/executor/task_executor_server.py` | `Execution not found` | `Exécution introuvable` | 1 |
 | `python/planner/task_planner_server.py` | `Cannot decompose step` | `Impossible de décomposer l'étape` | 1 |
 | `python/planner/task_planner_server.py` | `Plan not found` | `Plan introuvable` | 2 |

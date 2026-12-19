@@ -65,7 +65,7 @@ Ces valeurs seront progressivement alignées avec les objectifs (< 2 s STT, < 1.
 | **Calendar** | 8782 | Agenda / calendrier |
 | **System** | 8783 | Infos système |
 
-### Domotique (6 services)
+### Domotique (5 services)
 
 | Service | Port | Rôle |
 |---------|------|------|
@@ -73,7 +73,6 @@ Ces valeurs seront progressivement alignées avec les objectifs (< 2 s STT, < 1.
 | **Domotic** | 8785 | Actions domotiques (Home Assistant) |
 | **Camera** | 8786 | Flux caméras IP |
 | **Samsung** | 8787 | Samsung SmartThings |
-| **Voltalis** | 8788 | Gestion énergie Voltalis |
 | **Echo** | 8789 | Amazon Echo / Alexa |
 
 ### Réseau (1 service)
@@ -429,7 +428,7 @@ EXO/
 │   ├── planner/                    task_planner_server.py (8778)
 │   ├── executor/                   task_executor_server.py (8779)
 │   ├── verifier/                   task_verifier_server.py (8780)
-│   ├── domotique/                  homegraph, domotic, camera, samsung, voltalis, echo
+│   ├── domotique/                  homegraph, domotic, camera, samsung, echo
 │   ├── network/                    network_map_service.py (8790)
 │   ├── test/                       exo_test_runner.py (Stability Test Runner)
 │   └── shared/                     Modules partagés (base_service, cache, etc.)
@@ -466,7 +465,7 @@ EXO/
 - **STT beam=1** — Whisper.cpp small, Vulkan GPU, int8, greedy decoding (~60 % plus rapide)
 - **25 microservices Python** — architecture complète (core, intelligence, outils, domotique, réseau)
 - **Stability Test Runner** — diagnostic + autoheal automatique des services
-- **Domotique étendue** — HomeGraph, Samsung SmartThings, Voltalis, Echo, caméras IP
+- **Domotique étendue** — HomeGraph, Samsung SmartThings, Echo, caméras IP
 - **NetworkMap** — cartographie réseau (ARP, mDNS, SSDP, ping, classification)
 - RtAudio WASAPI — capture audio faible latence
 - Interface QML 10 pages + 56 composants style VS Code / Fluent Design
