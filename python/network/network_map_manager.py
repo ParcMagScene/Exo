@@ -40,7 +40,8 @@ class NetworkMapManager:
                  names_path: str | Path | None = None):
         # Composants
         self._vendor = VendorLookup(oui_path)
-        self._names = self._load_names(Path(names_path) if names_path else DEFAULT_NAMES_PATH)
+        self._names_path = Path(names_path) if names_path else DEFAULT_NAMES_PATH
+        self._names = self._load_names(self._names_path)
         self._arp = ARPScanner(vendor_lookup=self._vendor.lookup)
         self._mdns = MDNSScanner()
         self._ssdp = SSDPScanner()
@@ -89,6 +90,10 @@ class NetworkMapManager:
         except Exception as e:
             log.warning("Device names load error: %s", e)
             return {}
+
+    def _reload_names(self) -> None:
+        """Relit les noms d'appareils avant chaque scan."""
+        self._names = self._load_names(self._names_path)
 
     def _apply_names(self, devices: list[dict]) -> None:
         """Applique les noms connus (box Orange) selon l'adresse MAC."""
@@ -198,6 +203,7 @@ class NetworkMapManager:
 
         # 5. Classification
         devices_list = list(self._devices.values())
+        self._reload_names()
         self._apply_names(devices_list)
         self._classifier.classify_batch(devices_list)
 
@@ -245,6 +251,7 @@ class NetworkMapManager:
             self._devices[dev["ip"]] = dev
 
         devices_list = list(self._devices.values())
+        self._reload_names()
         self._apply_names(devices_list)
         self._classifier.classify_batch(devices_list)
 

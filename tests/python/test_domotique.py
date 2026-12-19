@@ -1083,6 +1083,29 @@ class TestNetworkMapManager:
         assert nodes[0]["name"] == "Livebox"
 
     @pytest.mark.asyncio
+    async def test_names_file_reloaded_on_each_scan(self, tmp_path):
+        import json
+        names_file = tmp_path / "network_names.json"
+        names_file.write_text(
+            json.dumps({"C8:7F:2B:C5:2F:D0": "Livebox"}),
+            encoding="utf-8",
+        )
+        mgr = NetworkMapManager(names_path=names_file)
+
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()):
+            first = await mgr.scan_fast()
+        assert first["devices"][0]["name"] == "Livebox"
+
+        # Modification du fichier sans recréer le manager.
+        names_file.write_text(
+            json.dumps({"C8:7F:2B:C5:2F:D0": "Box Salon"}),
+            encoding="utf-8",
+        )
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()):
+            second = await mgr.scan_fast()
+        assert second["devices"][0]["name"] == "Box Salon"
+
+    @pytest.mark.asyncio
     async def test_missing_names_file_does_not_break_scan(self, tmp_path):
         mgr = NetworkMapManager(names_path=tmp_path / "missing.json")
         assert mgr._names == {}
