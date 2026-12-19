@@ -366,6 +366,22 @@ class TestVendorLookup:
         assert s["entries"] == 0
         assert s["loaded"] is False
 
+    def test_lookup_from_config_oui_file(self):
+        from pathlib import Path
+        oui_path = Path(__file__).resolve().parents[2] / "config" / "oui.txt"
+        assert oui_path.is_file()
+        vl = VendorLookup(oui_path)
+        assert vl.count > 0
+        assert vl.lookup("EC:B5:FA:94:86:4B") == "Philips Lighting BV"
+        assert vl.lookup("00:00:0C:11:22:33") == "Cisco Systems, Inc"
+
+    def test_manager_vendor_with_config_oui_file(self):
+        from pathlib import Path
+        oui_path = Path(__file__).resolve().parents[2] / "config" / "oui.txt"
+        mgr = NetworkMapManager(oui_path=oui_path)
+        assert mgr.health_check()["oui_entries"] > 0
+        assert mgr.get_vendor("00:17:88:01:02:03") == "Philips Lighting BV"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests NetworkMap v2 — DeviceClassifier
