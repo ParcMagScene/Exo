@@ -241,23 +241,25 @@ class DomoticService:
 
         # State dict
         if domain == "cover":
+            position = attrs.get("current_position")
             dev_state = {
                 "on": state == "open",
-                "position": attrs.get("current_position", 0),
+                "position": position if position is not None else 0,
             }
         else:
             dev_state = {"on": state not in ("off", "unavailable", "unknown")}
-        if "brightness" in attrs:
+        # Certaines entites (ex. Overkiz) annoncent des attributs a None : ne pas planter dessus.
+        if attrs.get("brightness") is not None:
             dev_state["brightness"] = round(attrs["brightness"] / 255 * 100)
-        if "color_temp" in attrs:
+        if attrs.get("color_temp") is not None:
             dev_state["color_temp"] = attrs["color_temp"]
-        if "rgb_color" in attrs:
+        if attrs.get("rgb_color") is not None:
             dev_state["color"] = attrs["rgb_color"]
-        if "volume_level" in attrs:
+        if attrs.get("volume_level") is not None:
             dev_state["volume"] = round(attrs["volume_level"] * 100)
-        if "temperature" in attrs:
+        if attrs.get("temperature") is not None:
             dev_state["temp"] = attrs["temperature"]
-        if "source" in attrs:
+        if attrs.get("source") is not None:
             dev_state["source"] = attrs["source"]
 
         return {

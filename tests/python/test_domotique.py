@@ -2128,3 +2128,50 @@ class TestDomoticServiceHARegistries:
             "on": False, "position": 0}
         assert DomoticService._resulting_state("cover", {"command": "stop"}) == {}
         assert DomoticService._resulting_state("light", {"on": True}) == {"on": True}
+
+    def test_entity_none_attributes_do_not_crash(self):
+        svc = DomoticService()
+        # Entites Overkiz : brightness/color_temp/rgb_color peuvent valoir None.
+        light = svc._ha_entity_to_device({
+            "entity_id": "light.connectivity_kit_led", "state": "on",
+            "attributes": {"brightness": None, "color_temp": None,
+                           "rgb_color": None},
+        })
+        assert light["state"] == {"on": True}
+        media = svc._ha_entity_to_device({
+            "entity_id": "media_player.salon", "state": "playing",
+            "attributes": {"volume_level": None, "source": None},
+        })
+        assert media["state"] == {"on": True}
+        climate = svc._ha_entity_to_device({
+            "entity_id": "climate.salon", "state": "heat",
+            "attributes": {"temperature": None},
+        })
+        assert climate["state"] == {"on": True}
+
+    def test_cover_none_position_defaults_to_zero(self):
+        svc = DomoticService()
+        dev = svc._ha_entity_to_device({
+            "entity_id": "cover.salon", "state": "closed",
+            "attributes": {"current_position": None, "supported_features": 15},
+        })
+        assert dev["state"] == {"on": False, "position": 0}
+
+    def test_valid_and_zero_attributes_stay_converted(self):
+        svc = DomoticService()
+        light = svc._ha_entity_to_device({
+            "entity_id": "light.salon", "state": "on",
+            "attributes": {"brightness": 128},
+        })
+        assert light["state"]["brightness"] == 50
+        media = svc._ha_entity_to_device({
+            "entity_id": "media_player.salon", "state": "playing",
+            "attributes": {"volume_level": 0.5},
+        })
+        assert media["state"]["volume"] == 50
+        light_off = svc._ha_entity_to_device({
+            "entity_id": "light.salon", "state": "on",
+            "attributes": {"brightness": 0},
+        })
+        assert light_off["state"]["brightness"] == 0
+
