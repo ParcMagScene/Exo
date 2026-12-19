@@ -621,6 +621,27 @@ class TestARPScanner:
         assert self.scanner.gateway_ip == "192.168.1.1"
 
 
+    @pytest.mark.asyncio
+    async def test_scan_sweeps_subnet_before_arp_read(self):
+        calls = []
+
+        async def fake_exec(*args, **kwargs):
+            calls.append(args)
+            proc = AsyncMock()
+            proc.communicate.return_value = (b"", b"")
+            return proc
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+            await self.scanner.scan()
+
+        assert calls[-1][:2] == ("arp", "-a")
+        assert len(calls) == 255
+        assert all(c[0] == "ping" for c in calls[:-1])
+        assert {c[-1] for c in calls[:-1]} == {
+            f"192.168.1.{i}" for i in range(1, 255)
+        }
+
+
 # ═══════════════════════════════════════════════════════
 #  Tests NetworkMap v2 — MDNSScanner
 # ═══════════════════════════════════════════════════════
@@ -871,6 +892,21 @@ class TestNetworkMapManager:
         # Intel → pc
         devs = {d["ip"]: d for d in result["devices"]}
         assert devs["192.168.1.10"]["type"] == "pc"
+
+    @pytest.mark.asyncio
+    async def test_scan_fast_does_not_sweep_subnet(self):
+        calls = []
+
+        async def fake_exec(*args, **kwargs):
+            calls.append(args)
+            proc = AsyncMock()
+            proc.communicate.return_value = (b"", b"")
+            return proc
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+            await self.mgr.scan_fast()
+
+        assert calls == [("arp", "-a")]
 
     @pytest.mark.asyncio
     async def test_scan_full_with_mocks(self):
