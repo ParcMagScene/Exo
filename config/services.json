@@ -24,7 +24,7 @@
     "port": 8767,
     "venv": "services/orpheus/venv",
     "script": "services/orpheus/server_ws.py",
-    "args": ["--host", "0.0.0.0", "--port", "8767"],
+    "args": ["--host", "127.0.0.1", "--port", "8767"],
     "startup_timeout_ms": 60000,
     "readiness_timeout_ms": 60000,
     "dependencies": []

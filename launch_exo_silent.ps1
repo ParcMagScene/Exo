@@ -433,7 +433,7 @@ function Start-EXO {
 
     Start-EXOService -Name 'TTS'           -Python $ttsPython  `
         -Script $ttsScript -Port $TTS_PORT `
-        -ExtraArgs @('--host', '0.0.0.0', '--port', $TTS_PORT.ToString()) `
+        -ExtraArgs @('--host', '127.0.0.1', '--port', $TTS_PORT.ToString()) `
         -HealthTimeoutSeconds $ttsTimeout
 
     Start-EXOService -Name 'STT'           -Python $pythonStt  `
