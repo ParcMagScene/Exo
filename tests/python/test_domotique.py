@@ -982,6 +982,78 @@ class TestNetworkMapManager:
         assert ips == ["192.168.1.1", "192.168.1.50"]
         assert self.mgr.get_device("192.168.1.50")["source"] == "ssdp"
 
+    @staticmethod
+    def _fake_arp_home():
+        return [
+            {"ip": "192.168.1.1", "mac": "C8:7F:2B:C5:2F:D0", "hostname": "router",
+             "vendor": "", "type": "router", "online": True, "source": "arp",
+             "sources": ["arp"], "last_seen": 0},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_names_file_applied_after_scan_fast(self, tmp_path):
+        import json
+        names_file = tmp_path / "network_names.json"
+        # Clé en minuscules et avec tirets : doit être normalisée.
+        names_file.write_text(
+            json.dumps({"c8-7f-2b-c5-2f-d0": " Livebox "}),
+            encoding="utf-8",
+        )
+        mgr = NetworkMapManager(names_path=names_file)
+
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()):
+            result = await mgr.scan_fast()
+
+        assert result["devices"][0]["name"] == "Livebox"
+        assert mgr.get_device("192.168.1.1")["name"] == "Livebox"
+
+    @pytest.mark.asyncio
+    async def test_names_file_applied_after_scan_full(self, tmp_path):
+        import json
+        names_file = tmp_path / "network_names.json"
+        names_file.write_text(
+            json.dumps({"C8:7F:2B:C5:2F:D0": "Livebox"}),
+            encoding="utf-8",
+        )
+        mgr = NetworkMapManager(names_path=names_file)
+        mgr._arp._gateway_ip = "192.168.1.1"
+        mgr._arp._gateway_mac = "C8:7F:2B:C5:2F:D0"
+
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()), \
+             patch.object(mgr._mdns, "scan", return_value={}), \
+             patch.object(mgr._ssdp, "scan", return_value=[]), \
+             patch.object(mgr._ping, "scan", return_value={}):
+            result = await mgr.scan_full()
+
+        assert result["devices"][0]["name"] == "Livebox"
+        nodes = result["topology"]["nodes"]
+        assert nodes[0]["name"] == "Livebox"
+
+    @pytest.mark.asyncio
+    async def test_missing_names_file_does_not_break_scan(self, tmp_path):
+        mgr = NetworkMapManager(names_path=tmp_path / "missing.json")
+        assert mgr._names == {}
+
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()):
+            result = await mgr.scan_fast()
+
+        assert len(result["devices"]) == 1
+        assert mgr.get_device("192.168.1.1")["mac"] == "C8:7F:2B:C5:2F:D0"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("content", ["{invalid", "[]", "", '"texte"'])
+    async def test_invalid_names_file_does_not_break_scan(self, tmp_path, content):
+        names_file = tmp_path / "invalid.json"
+        names_file.write_text(content, encoding="utf-8")
+        mgr = NetworkMapManager(names_path=names_file)
+        assert mgr._names == {}
+
+        with patch.object(mgr._arp, "scan", return_value=self._fake_arp_home()):
+            result = await mgr.scan_fast()
+
+        assert len(result["devices"]) == 1
+        assert mgr.get_device("192.168.1.1")["mac"] == "C8:7F:2B:C5:2F:D0"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests v2 — DomoticCache
