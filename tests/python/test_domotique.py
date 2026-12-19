@@ -2,6 +2,7 @@
 """Tests unitaires — HomeGraphManager + Domotique v2."""
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -1655,6 +1656,25 @@ class TestServiceV2Capabilities:
 #  Tests HomeGraph — sources des appareils et routage
 # ═══════════════════════════════════════════════════════
 
+class _FakeWS:
+    """Fausse connexion WebSocket pour tester handle_client."""
+
+    def __init__(self, messages):
+        self._messages = list(messages)
+        self.sent = []
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._messages:
+            raise StopAsyncIteration
+        return self._messages.pop(0)
+
+    async def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+
 class TestHomeGraphRouting:
     @pytest.mark.asyncio
     async def test_refresh_all_keeps_source_and_reads_network_keys(self):
@@ -1802,30 +1822,14 @@ class TestHomeGraphRouting:
 
         hg._query_connector = fake_query  # type: ignore[method-assign]
 
-        class FakeWS:
-            def __init__(self, messages):
-                self._messages = list(messages)
-                self.sent = []
-
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self):
-                if not self._messages:
-                    raise StopAsyncIteration
-                return self._messages.pop(0)
-
-            async def send(self, raw):
-                self.sent.append(json.loads(raw))
-
         # Sans refresh : lecture memoire uniquement, aucun connecteur appele.
-        ws = FakeWS([json.dumps({"action": "gui_state"})])
+        ws = _FakeWS([json.dumps({"action": "gui_state"})])
         await handle_client(ws, hg)
         assert ws.sent[1]["data"]["devices"] == []
         assert calls == []
 
         # Avec refresh (bouton rafraichir) : refresh_all puis liste remplie.
-        ws = FakeWS([json.dumps({"action": "gui_state", "params": {"refresh": True}})])
+        ws = _FakeWS([json.dumps({"action": "gui_state", "params": {"refresh": True}})])
         await handle_client(ws, hg)
         assert "domotic" in calls
         devices = ws.sent[1]["data"]["devices"]
@@ -1848,3 +1852,279 @@ class TestHomeGraphNoVoltalis:
         assert "voltalis" not in hg._connector_urls
         await hg.refresh_all()
         assert "voltalis" not in queried
+
+
+# ═══════════════════════════════════════════════════════
+#  Tests HomeGraph — correspondance MAC/IP ↔ entité HA
+# ═══════════════════════════════════════════════════════
+
+class TestHomeGraphHALinks:
+    @staticmethod
+    def _ha_light(**extra):
+        base = {
+            "id_origin": "ha:light.salon", "source": "hue", "type": "light",
+            "name": "Lampe salon", "capabilities": ["on_off", "brightness"],
+            "state": {"on": True, "brightness": 70},
+        }
+        base.update(extra)
+        return base
+
+    @staticmethod
+    def _net_device(**extra):
+        base = {
+            "mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+            "type": "unknown", "name": "Device salon", "online": True,
+        }
+        base.update(extra)
+        return base
+
+    def test_mac_match_copies_ha_capabilities_and_state(self):
+        hg = HomeGraphManager()
+        hg.merge_devices("domotic", [self._ha_light(mac="aa:bb:cc:dd:ee:01")])
+        hg.merge_devices("network", [self._net_device(mac="AA-BB-CC-DD-EE-01")])
+        hg.sync_ha_links()
+        devs = hg.list_devices()
+        net = [d for d in devs if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:light.salon"
+        assert {"on_off", "brightness"} <= set(net["capabilities"])
+        assert net["state"]["on"] is True
+        assert net["state"]["brightness"] == 70
+        # Type réseau inconnu : repris depuis l'entité HA.
+        assert net["type"] == "light"
+        assert hg.get_ha_links()["mac:AA:BB:CC:DD:EE:01"] == "ha:light.salon"
+
+    def test_ip_match_copies_cover_capabilities_and_state(self):
+        hg = HomeGraphManager()
+        hg.register_ha_link(ip="192.168.1.20", entity_id="cover.salon")
+        hg.merge_devices("domotic", [{
+            "id_origin": "ha:cover.salon", "source": "other", "type": "shutter",
+            "name": "Volet salon", "capabilities": ["on_off", "position"],
+            "state": {"on": False, "position": 30},
+        }])
+        hg.merge_devices("network", [self._net_device(
+            mac="AA:BB:CC:DD:EE:02", ip="192.168.1.20", type="shutter",
+            name="Volet salon",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:cover.salon"
+        assert {"on_off", "position"} <= set(net["capabilities"])
+        assert net["state"]["on"] is False
+        assert net["state"]["position"] == 30
+
+    def test_link_file_formats(self, tmp_path):
+        flat = tmp_path / "flat.json"
+        flat.write_text(json.dumps({
+            "AA:BB:CC:DD:EE:01": "light.salon",
+            "192.168.1.20": "cover.salon",
+        }), encoding="utf-8")
+        assert HomeGraphManager(ha_map_path=flat).get_ha_links() == {
+            "mac:AA:BB:CC:DD:EE:01": "ha:light.salon",
+            "ip:192.168.1.20": "ha:cover.salon",
+        }
+
+        listed = tmp_path / "links.json"
+        listed.write_text(json.dumps({"links": [
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.21",
+             "entity_id": "switch.prise"},
+        ]}), encoding="utf-8")
+        assert HomeGraphManager(ha_map_path=listed).get_ha_links() == {
+            "mac:AA:BB:CC:DD:EE:02": "ha:switch.prise",
+            "ip:192.168.1.21": "ha:switch.prise",
+        }
+
+        broken = tmp_path / "broken.json"
+        broken.write_text("{invalid", encoding="utf-8")
+        assert HomeGraphManager(ha_map_path=broken).get_ha_links() == {}
+
+    @pytest.mark.asyncio
+    async def test_refresh_all_links_network_to_ha(self):
+        hg = HomeGraphManager()
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if connector == "domotic" and action == "list_devices":
+                return {"ok": True, "data": {"devices": [
+                    self._ha_light(mac="AA:BB:CC:DD:EE:01", ip="192.168.1.10"),
+                ]}}
+            if connector == "network" and action == "scan":
+                return {"ok": True, "data": {
+                    "devices": [self._net_device()], "topology": {"links": []},
+                }}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        await hg.refresh_all()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:light.salon"
+        assert "brightness" in net["capabilities"]
+        assert net["state"]["on"] is True
+
+    @pytest.mark.asyncio
+    async def test_apply_command_on_network_device_routes_to_ha_entity(self):
+        hg = HomeGraphManager()
+        routed = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if action == "apply_command":
+                routed.append((connector, params.get("device_id"),
+                               params.get("command"), params.get("value"),
+                               params.get("params")))
+                return {"ok": True, "data": {"state": {"on": False}}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        hg.merge_devices("domotic", [self._ha_light(mac="AA:BB:CC:DD:EE:01")])
+        hg.merge_devices("network", [self._net_device()])
+        hg.sync_ha_links()
+        by_source = {d["source"]: d for d in hg.list_devices()}
+        net_id = by_source["network"]["id_exo"]
+        ha_id = by_source["hue"]["id_exo"]
+
+        res = await hg.apply_command(net_id, "turn_off")
+        assert res["ok"] is True
+        assert routed == [("domotic", "ha:light.salon", "turn_off", None, None)]
+        assert hg.get_device(net_id)["state"]["on"] is False
+        assert hg.get_device(ha_id)["state"]["on"] is False
+
+    @pytest.mark.asyncio
+    async def test_apply_command_forwards_params_and_uses_ip_link(self):
+        hg = HomeGraphManager()
+        hg.register_ha_link(ip="192.168.1.20", entity_id="cover.salon")
+        hg.merge_devices("network", [self._net_device(
+            mac="AA:BB:CC:DD:EE:02", ip="192.168.1.20", type="shutter",
+        )])
+        routed = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if action == "apply_command":
+                routed.append((connector, params.get("device_id"),
+                               params.get("command"), params.get("params")))
+                # Forme reelle du connecteur domotic : state a la racine.
+                return {"ok": True, "state": {"position": 50}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        net_id = hg.list_devices()[0]["id_exo"]
+        res = await hg.apply_command(net_id, "set_position", {"value": 50})
+        assert res["ok"] is True
+        assert routed == [("domotic", "ha:cover.salon", "set_position", {"value": 50})]
+        assert hg.get_device(net_id)["state"]["position"] == 50
+
+    @pytest.mark.asyncio
+    async def test_refresh_device_network_routes_to_ha_entity(self):
+        hg = HomeGraphManager()
+        hg.register_ha_link(ip="192.168.1.10", entity_id="light.salon")
+        hg.merge_devices("network", [self._net_device()])
+        routed = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if action == "get_state":
+                routed.append((connector, params.get("device_id")))
+                return {"ok": True, "data": {"state": {"on": True, "brightness": 55}}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        net_id = hg.list_devices()[0]["id_exo"]
+        res = await hg.refresh_device(net_id)
+        assert res["ok"] is True
+        assert routed == [("domotic", "ha:light.salon")]
+        assert hg.get_device(net_id)["state"]["brightness"] == 55
+
+    def test_ha_entity_persisted_for_offline_network_device(self, tmp_path):
+        state_file = tmp_path / "homegraph_state.json"
+        hg = HomeGraphManager(state_path=state_file)
+        hg.merge_devices("domotic", [self._ha_light(mac="AA:BB:CC:DD:EE:01")])
+        hg.merge_devices("network", [self._net_device()])
+        hg.sync_ha_links()
+        hg.mark_missing_offline("network", [])
+        hg.mark_missing_offline("network", [])
+        restored = HomeGraphManager(state_path=state_file).list_devices()
+        net = [d for d in restored if d["source"] == "network"][0]
+        assert net["online"] is False
+        assert net["ha_entity"] == "ha:light.salon"
+        assert "on_off" in net["capabilities"]
+
+    @pytest.mark.asyncio
+    async def test_ws_link_ha_entity_and_list_links(self):
+        from domotique.homegraph_server import handle_client
+        hg = HomeGraphManager()
+
+        ws = _FakeWS([
+            json.dumps({"action": "link_ha_entity", "params": {
+                "mac": "aa:bb:cc:dd:ee:01", "entity_id": "light.salon",
+            }}),
+            json.dumps({"action": "list_ha_links"}),
+        ])
+        await handle_client(ws, hg)
+        assert ws.sent[1]["ok"] is True
+        assert ws.sent[1]["data"]["links"]["mac:AA:BB:CC:DD:EE:01"] == "ha:light.salon"
+        assert ws.sent[2]["data"]["links"]["mac:AA:BB:CC:DD:EE:01"] == "ha:light.salon"
+        assert "link_ha_entity" in hg.capabilities()
+        assert hg.metadata()["ha_links_count"] == 1
+
+
+# ═══════════════════════════════════════════════════════
+#  Tests DomoticService — MAC/IP depuis les registres HA
+# ═══════════════════════════════════════════════════════
+
+from domotique.domotic_service import DomoticService
+
+
+class TestDomoticServiceHARegistries:
+    def test_entity_device_uses_registry_mac_and_ip(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "light.salon": {"entity_id": "light.salon", "device_id": "dev1",
+                             "unique_id": "abc"},
+        }
+        svc._device_registry = {
+            "dev1": {"id": "dev1", "connections": [
+                ["mac", "aa:bb:cc:dd:ee:01"], ["ip", "192.168.1.10"],
+            ]},
+        }
+        dev = svc._ha_entity_to_device({
+            "entity_id": "light.salon", "state": "on",
+            "attributes": {"friendly_name": "Lampe salon",
+                           "supported_color_modes": ["brightness"]},
+        })
+        assert dev["id_origin"] == "ha:light.salon"
+        assert dev["mac"] == "AA:BB:CC:DD:EE:01"
+        assert dev["ip"] == "192.168.1.10"
+        assert set(dev["capabilities"]) == {"on_off", "brightness"}
+
+    def test_entity_mac_from_unique_id(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "switch.prise": {"entity_id": "switch.prise", "device_id": "",
+                             "unique_id": "AA:BB:CC:DD:EE:02"},
+        }
+        svc._device_registry = {}
+        dev = svc._ha_entity_to_device({
+            "entity_id": "switch.prise", "state": "off", "attributes": {},
+        })
+        assert dev["mac"] == "AA:BB:CC:DD:EE:02"
+        assert dev["ip"] == ""
+
+    def test_entity_ip_from_attribute_and_cover_position(self):
+        svc = DomoticService()
+        dev = svc._ha_entity_to_device({
+            "entity_id": "cover.salon", "state": "open",
+            "attributes": {"ip_address": "192.168.1.30", "current_position": 42,
+                           "supported_features": 15},
+        })
+        assert dev["type"] == "shutter"
+        assert dev["ip"] == "192.168.1.30"
+        assert "position" in dev["capabilities"]
+        assert dev["state"] == {"on": True, "position": 42}
+
+    def test_cover_command_resulting_state(self):
+        assert DomoticService._resulting_state("cover", {"position": 65}) == {
+            "on": True, "position": 65}
+        assert DomoticService._resulting_state("cover", {"position": 0}) == {
+            "on": False, "position": 0}
+        assert DomoticService._resulting_state("cover", {"command": "open"}) == {
+            "on": True}
+        assert DomoticService._resulting_state("cover", {"command": "close"}) == {
+            "on": False, "position": 0}
+        assert DomoticService._resulting_state("cover", {"command": "stop"}) == {}
+        assert DomoticService._resulting_state("light", {"on": True}) == {"on": True}

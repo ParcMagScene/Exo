@@ -28,7 +28,7 @@ from shared.base_service import init_v9
 
 from domotique.models import (
     Capability, Device, DeviceSource, DeviceType,
-    Link, LinkType, Room,
+    Link, LinkType, Room, normalize_mac,
 )
 from domotique.domotic_cache import DomoticCache
 from domotique.event_manager import EventManager
@@ -49,6 +49,8 @@ NETWORK_SCAN_TIMEOUT = 30
 OFFLINE_AFTER_MISSED_SCANS = 2
 # Fichier ou sont sauvegardes les appareils hors ligne (restaures au demarrage).
 DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_state.json"
+# Fichier optionnel de correspondance MAC/IP -> entite Home Assistant.
+DEFAULT_HA_MAP_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_ha_links.json"
 
 # Connecteur -> source par defaut, quand l'appareil n'annonce pas de source valide.
 CONNECTOR_DEFAULT_SOURCE: dict[str, DeviceSource] = {
@@ -59,14 +61,33 @@ CONNECTOR_DEFAULT_SOURCE: dict[str, DeviceSource] = {
     "domotic": DeviceSource.OTHER,
 }
 
+# Source d'appareil -> connecteur qui le controle.
+SOURCE_CONNECTOR: dict[DeviceSource, str] = {
+    DeviceSource.HUE: "domotic",
+    DeviceSource.TAPO: "domotic",
+    DeviceSource.IKEA: "domotic",
+    DeviceSource.TPLINK: "domotic",
+    DeviceSource.EZVIZ: "camera",
+    DeviceSource.SAMSUNG: "samsung",
+    DeviceSource.ECHO: "echo",
+}
+
 
 class HomeGraphManager:
     """Modèle unifié de la maison connectée — v2."""
 
-    def __init__(self, state_path: str | Path | None = None) -> None:
+    def __init__(self, state_path: str | Path | None = None,
+                 ha_map_path: str | Path | None = None) -> None:
         self._devices: dict[str, Device] = {}
         self._rooms: dict[str, Room] = {}
         self._links: list[Link] = []
+        # Correspondance MAC/IP -> entite Home Assistant ("ha:<entity_id>").
+        self._ha_links: dict[str, str] = {}
+        if ha_map_path is not None:
+            self._ha_map_path: Path | None = Path(ha_map_path)
+        else:
+            env_map = os.getenv("EXO_HOMEGRAPH_HA_MAP", "")
+            self._ha_map_path = Path(env_map) if env_map else DEFAULT_HA_MAP_PATH
         self._connector_urls: dict[str, str] = {
             "domotic":  os.getenv("EXO_DOMOTIC_URL", "ws://localhost:8785"),
             "camera":   os.getenv("EXO_CAMERA_URL", "ws://localhost:8786"),
@@ -82,6 +103,9 @@ class HomeGraphManager:
 
         # Wire scenario executor to apply_command
         self._scenarios.set_executor(self._scenario_executor)
+
+        # Correspondances MAC/IP -> entite HA (fichier optionnel).
+        self._load_ha_links()
 
         # Persistance des appareils hors ligne
         self._state_path = Path(state_path) if state_path else None
@@ -129,6 +153,14 @@ class HomeGraphManager:
         except RuntimeError:
             pass  # no running loop (sync context)
         return True
+
+    def _store_state(self, dev: Device, new_state: dict) -> None:
+        """Applique un nouvel etat local et met le cache a jour."""
+        if not new_state:
+            return
+        dev.state.update(new_state)
+        dev.last_seen = time.time()
+        self._cache.set_state(dev.id_exo, dev.state)
 
     def get_network_links(self) -> list[dict]:
         return [lnk.to_dict() for lnk in self._links]
@@ -205,6 +237,7 @@ class HomeGraphManager:
             links = topo.get("links", [])
             if links:
                 self.merge_links(links)
+            self.sync_ha_links()
             return {"ok": True, "data": data}
         return {"ok": False, "error": "Scan réseau inaccessible"}
 
@@ -220,20 +253,11 @@ class HomeGraphManager:
         dev = self._devices.get(id_exo)
         if not dev:
             return {"ok": False, "error": f"Device not found: {id_exo}"}
-        connector_map = {
-            DeviceSource.HUE: "domotic", DeviceSource.TAPO: "domotic",
-            DeviceSource.IKEA: "domotic", DeviceSource.TPLINK: "domotic",
-            DeviceSource.EZVIZ: "camera", DeviceSource.SAMSUNG: "samsung",
-            DeviceSource.ECHO: "echo",
-        }
-        connector = connector_map.get(dev.source, "domotic")
-        resp = await self._query_connector(connector, "get_state", {"device_id": dev.id_origin})
+        connector, target_origin, _ = self._resolve_target(dev)
+        resp = await self._query_connector(connector, "get_state", {"device_id": target_origin})
         if resp and resp.get("ok"):
             new_state = resp.get("data", {}).get("state", {})
-            if new_state:
-                dev.state.update(new_state)
-                dev.last_seen = time.time()
-                self._cache.set_state(id_exo, dev.state)
+            self._store_state(dev, new_state)
             return {"ok": True, "data": dev.to_dict()}
         return {"ok": False, "error": "Connecteur inaccessible"}
 
@@ -246,6 +270,7 @@ class HomeGraphManager:
             "list_scenarios", "run_scenario", "discovery",
             "network_scan", "network_topology",
             "cache_stats", "event_stats",
+            "link_ha_entity", "list_ha_links",
             "capabilities", "metadata",
         ]
 
@@ -258,6 +283,7 @@ class HomeGraphManager:
             "links_count": len(self._links),
             "cache": self._cache.stats(),
             "scenarios": len(self._scenarios.list_scenarios()),
+            "ha_links_count": len(self._ha_links),
         }
 
     def add_room(self, room_id: str, name: str) -> dict:
@@ -279,6 +305,153 @@ class HomeGraphManager:
         if id_exo not in room.device_ids:
             room.device_ids.append(id_exo)
         return True
+
+    # ── Correspondance MAC/IP -> entite Home Assistant ──
+
+    @staticmethod
+    def _normalize_entity_ref(entity_id: str) -> str:
+        """Retourne une reference d'entite HA de la forme 'ha:<entity_id>'."""
+        ref = str(entity_id or "").strip()
+        if not ref:
+            return ""
+        if not ref.startswith("ha:"):
+            ref = f"ha:{ref}"
+        return ref
+
+    def _devices_by_origin(self, id_origin: str) -> Device | None:
+        for dev in self._devices.values():
+            if dev.id_origin == id_origin:
+                return dev
+        return None
+
+    def _load_ha_links(self) -> None:
+        """Charge les correspondances MAC/IP -> entite HA depuis un JSON.
+
+        Formats acceptes :
+          - {"AA:BB:CC:DD:EE:FF": "light.salon", "192.168.1.10": "switch.prise"}
+          - {"links": [{"mac": "...", "ip": "...", "entity_id": "light.salon"}]}
+        """
+        path = self._ha_map_path
+        if not path or not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning("HomeGraph HA map load error: %s", e)
+            return
+        if not isinstance(raw, dict):
+            return
+        if isinstance(raw.get("links"), list):
+            for entry in raw["links"]:
+                if isinstance(entry, dict):
+                    self.register_ha_link(
+                        mac=entry.get("mac", ""),
+                        ip=entry.get("ip", ""),
+                        entity_id=entry.get("entity_id", ""),
+                    )
+            return
+        # Format plat : {"<MAC ou IP>": "<entity_id>"}
+        for key, value in raw.items():
+            if not isinstance(value, str):
+                continue
+            if normalize_mac(key):
+                self.register_ha_link(mac=key, entity_id=value)
+            else:
+                self.register_ha_link(ip=key, entity_id=value)
+
+    def register_ha_link(self, mac: str = "", ip: str = "",
+                         entity_id: str = "") -> int:
+        """Associe une MAC et/ou une IP a une entite Home Assistant."""
+        ref = self._normalize_entity_ref(entity_id)
+        if not ref:
+            return 0
+        added = 0
+        nmac = normalize_mac(mac)
+        if nmac:
+            self._ha_links[f"mac:{nmac}"] = ref
+            added += 1
+        nip = str(ip or "").strip()
+        if nip:
+            self._ha_links[f"ip:{nip}"] = ref
+            added += 1
+        return added
+
+    def get_ha_links(self) -> dict[str, str]:
+        """Retourne une copie des correspondances MAC/IP -> entite HA."""
+        return dict(self._ha_links)
+
+    def _find_ha_link_for(self, dev: Device) -> str:
+        """Retourne l'entite HA liee a un appareil (par MAC puis par IP)."""
+        nmac = normalize_mac(dev.mac)
+        if nmac:
+            ref = self._ha_links.get(f"mac:{nmac}")
+            if ref:
+                return ref
+        if dev.ip:
+            return self._ha_links.get(f"ip:{dev.ip}", "")
+        return ""
+
+    def _resolve_target(self, dev: Device) -> tuple[str, str, str]:
+        """Retourne (connecteur, id_origin cible, entite HA liee)."""
+        connector = SOURCE_CONNECTOR.get(dev.source, "domotic")
+        ha_ref = dev.ha_entity
+        if not ha_ref and dev.source == DeviceSource.NETWORK:
+            ha_ref = self._find_ha_link_for(dev)
+        if ha_ref:
+            # Appareil reseau lie a une entite HA : commande via domotic.
+            return "domotic", ha_ref, ha_ref
+        return connector, dev.id_origin, ""
+
+    def sync_ha_links(self) -> int:
+        """Copie capacites et etat HA sur les appareils reseau lies.
+
+        La correspondance vient des champs mac/ip annonces par les appareils
+        HA, de register_ha_link() ou du fichier de correspondance.
+        Retourne le nombre d'appareils reseau mis a jour.
+        """
+        ha_by_origin: dict[str, Device] = {}
+        for dev in self._devices.values():
+            if not dev.id_origin.startswith("ha:"):
+                continue
+            ha_by_origin[dev.id_origin] = dev
+            nmac = normalize_mac(dev.mac)
+            if nmac:
+                self._ha_links[f"mac:{nmac}"] = dev.id_origin
+            if dev.ip:
+                self._ha_links[f"ip:{dev.ip}"] = dev.id_origin
+
+        net_by_mac: dict[str, Device] = {}
+        net_by_ip: dict[str, Device] = {}
+        for dev in self._devices.values():
+            if dev.source != DeviceSource.NETWORK:
+                continue
+            nmac = normalize_mac(dev.mac)
+            if nmac:
+                net_by_mac[nmac] = dev
+            if dev.ip:
+                net_by_ip[dev.ip] = dev
+
+        linked = 0
+        for key, ref in self._ha_links.items():
+            kind, _, value = key.partition(":")
+            net = (net_by_mac.get(normalize_mac(value)) if kind == "mac"
+                   else net_by_ip.get(value))
+            if net is None:
+                continue
+            before = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
+            ha = ha_by_origin.get(ref)
+            if ha is not None:
+                net.capabilities |= set(ha.capabilities)
+                net.state.update(ha.state)
+                if net.type == DeviceType.UNKNOWN and ha.type != DeviceType.UNKNOWN:
+                    net.type = ha.type
+            net.ha_entity = ref
+            after = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
+            if after != before:
+                linked += 1
+        if linked:
+            self._save_offline_devices()
+        return linked
 
     # ── Integration: merge devices from connectors ──
 
@@ -482,6 +655,7 @@ class HomeGraphManager:
                 ip=data.get("ip", ""),
                 mac=data.get("mac", ""),
                 vendor=data.get("vendor", ""),
+                ha_entity=data.get("ha_entity", ""),
                 last_seen=data.get("last_seen") or time.time(),
                 online=False,
                 missed_scans=max(missed, OFFLINE_AFTER_MISSED_SCANS),
@@ -591,6 +765,7 @@ class HomeGraphManager:
         else:
             results["network"] = {"status": "unreachable"}
 
+        self.sync_ha_links()
         log.info("Refresh complete: %d devices, %d rooms, %d links",
                  len(self._devices), len(self._rooms), len(self._links))
         return results
@@ -602,30 +777,24 @@ class HomeGraphManager:
         if not dev:
             return {"ok": False, "error": f"Device not found: {id_exo}"}
 
-        # Route to correct connector
-        connector_map = {
-            DeviceSource.HUE: "domotic",
-            DeviceSource.TAPO: "domotic",
-            DeviceSource.IKEA: "domotic",
-            DeviceSource.TPLINK: "domotic",
-            DeviceSource.EZVIZ: "camera",
-            DeviceSource.SAMSUNG: "samsung",
-            DeviceSource.ECHO: "echo",
-        }
-        connector = connector_map.get(dev.source, "domotic")
+        connector, target_origin, ha_ref = self._resolve_target(dev)
 
-        resp = await self._query_connector(connector, "apply_command", {
-            "device_id": dev.id_origin,
-            "command": command,
-            **(params or {}),
-        })
+        payload: dict = {"device_id": target_origin, "command": command}
+        if params:
+            payload.update(params)
+            payload["params"] = dict(params)
+
+        resp = await self._query_connector(connector, "apply_command", payload)
         if resp and resp.get("ok"):
-            # Update local state
-            new_state = resp.get("data", {}).get("state", {})
+            # Update local state (connecteurs : state a la racine ou sous data)
+            new_state = ((resp.get("data") or {}).get("state")
+                         or resp.get("state") or {})
             if new_state:
-                dev.state.update(new_state)
-                dev.last_seen = time.time()
-                self._cache.set_state(id_exo, dev.state)
+                self._store_state(dev, new_state)
+                if ha_ref and ha_ref != dev.id_origin:
+                    ha_dev = self._devices_by_origin(ha_ref)
+                    if ha_dev is not None:
+                        self._store_state(ha_dev, new_state)
                 asyncio.get_running_loop().create_task(
                     self._events.on_event(id_exo, dev.state)
                 )
@@ -754,6 +923,28 @@ async def handle_client(ws, hg: HomeGraphManager) -> None:
             elif action == "refresh_device":
                 result = await hg.refresh_device(params.get("id_exo", ""))
                 await ws.send(json.dumps(result))
+
+            elif action == "list_ha_links":
+                await ws.send(json.dumps({
+                    "ok": True,
+                    "data": {"links": hg.get_ha_links()},
+                }))
+
+            elif action == "link_ha_entity":
+                added = hg.register_ha_link(
+                    mac=params.get("mac", ""),
+                    ip=params.get("ip", ""),
+                    entity_id=params.get("entity_id", ""),
+                )
+                synced = hg.sync_ha_links() if added else 0
+                await ws.send(json.dumps({
+                    "ok": added > 0,
+                    "data": {
+                        "added": added,
+                        "synced": synced,
+                        "links": hg.get_ha_links(),
+                    },
+                }))
 
             elif action == "list_by_type":
                 data = hg.list_devices_by_type(params.get("type", ""))

@@ -16,11 +16,13 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 import aiohttp
 import websockets
 
+from domotique.models import find_mac, normalize_mac
 from shared.singleton_guard import ensure_single_instance
 from shared.base_service import init_v9
 
@@ -30,9 +32,12 @@ logging.basicConfig(level=logging.INFO,
 
 PORT = 8785
 
-# Home Assistant config
-HA_URL = os.getenv("EXO_HA_URL", "")         # e.g. http://homeassistant.local:8123
-HA_TOKEN = os.getenv("EXO_HA_TOKEN", "")      # Long-lived access token
+# Home Assistant config (EXO_HA_* prioritaire, sinon HA_URL / HA_TOKEN)
+HA_URL = os.getenv("EXO_HA_URL") or os.getenv("HA_URL", "")         # e.g. http://localhost:8123
+HA_TOKEN = os.getenv("EXO_HA_TOKEN") or os.getenv("HA_TOKEN", "")      # Long-lived access token
+
+# Duree de cache des registres HA (secondes).
+REGISTRY_TTL = 60.0
 
 
 class DomoticService:
@@ -44,6 +49,10 @@ class DomoticService:
         self._cache: dict[str, dict] = {}  # entity_id → state dict
         self._areas: list[dict] = []
         self._session: aiohttp.ClientSession | None = None
+        # Registres HA : entité → device → connexions (MAC/IP).
+        self._entity_registry: dict[str, dict] = {}
+        self._device_registry: dict[str, dict] = {}
+        self._registries_at = 0.0
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Return persistent HTTP session, creating it on first use."""
@@ -102,6 +111,80 @@ class DomoticService:
             log.error("HA POST error: %s", e)
             return None
 
+    # ── Registres HA (MAC/IP des entités) ───────────
+
+    async def _load_registries(self, force: bool = False) -> None:
+        """Charge les registres HA (entités, devices) avec un cache."""
+        if not self.has_ha:
+            return
+        now = time.monotonic()
+        if not force and self._registries_at and now - self._registries_at < REGISTRY_TTL:
+            return
+        try:
+            await asyncio.wait_for(self._fetch_registries(), timeout=10)
+            self._registries_at = time.monotonic()
+        except Exception as e:
+            log.warning("HA registry load error: %s", e)
+
+    async def _fetch_registries(self) -> None:
+        base = self._ha_url.replace("https://", "wss://").replace("http://", "ws://")
+        url = f"{base.rstrip('/')}/api/websocket"
+        session = await self._get_session()
+        async with session.ws_connect(url) as ws:
+            await ws.receive_json()  # auth_required
+            await ws.send_json({"type": "auth", "access_token": self._ha_token})
+            auth = await ws.receive_json()
+            if auth.get("type") != "auth_ok":
+                log.warning("HA WS auth failed: %s", auth.get("type"))
+                return
+            entities = await self._ws_request(
+                ws, 1, {"type": "config/entity_registry/list"})
+            devices = await self._ws_request(
+                ws, 2, {"type": "config/device_registry/list"})
+        self._entity_registry = {
+            e["entity_id"]: e for e in entities
+            if isinstance(e, dict) and e.get("entity_id")
+        }
+        self._device_registry = {
+            d["id"]: d for d in devices
+            if isinstance(d, dict) and d.get("id")
+        }
+
+    @staticmethod
+    async def _ws_request(ws, req_id: int, payload: dict) -> list:
+        """Envoie une commande WS HA et retourne le resultat liste."""
+        await ws.send_json({"id": req_id, **payload})
+        while True:
+            msg = await ws.receive_json()
+            if (isinstance(msg, dict) and msg.get("id") == req_id
+                    and msg.get("type") == "result"):
+                res = msg.get("result")
+                return res if isinstance(res, list) else []
+
+    def _ha_entity_network_ids(self, eid: str, entity: dict) -> tuple[str, str]:
+        """Retourne (mac, ip) d'une entité HA depuis les registres."""
+        attrs = (entity or {}).get("attributes", {}) or {}
+        reg = self._entity_registry.get(eid, {})
+        dev = self._device_registry.get(reg.get("device_id", ""), {})
+        mac = ip = ""
+        for conn in dev.get("connections", []) or []:
+            if not isinstance(conn, (list, tuple)) or len(conn) < 2:
+                continue
+            kind, value = str(conn[0]).lower(), str(conn[1])
+            if kind == "mac" and not mac:
+                mac = normalize_mac(value)
+            elif kind == "ip" and not ip:
+                ip = value
+        if not mac:
+            for candidate in (reg.get("unique_id"), dev.get("identifiers"),
+                              attrs.get("mac_address"), attrs.get("mac")):
+                mac = find_mac(candidate)
+                if mac:
+                    break
+        if not ip:
+            ip = str(attrs.get("ip_address") or attrs.get("ip") or "")
+        return mac, ip
+
     # ── Device mapping ──────────────────────────────
 
     def _ha_entity_to_device(self, entity: dict) -> dict:
@@ -109,6 +192,7 @@ class DomoticService:
         eid = entity.get("entity_id", "")
         attrs = entity.get("attributes", {})
         state = entity.get("state", "unavailable")
+        mac, ip = self._ha_entity_network_ids(eid, entity)
 
         # Determine source from entity domain
         source = "other"
@@ -128,12 +212,14 @@ class DomoticService:
             "media_player": "speaker",
             "climate": "heater",
             "sensor": "sensor",
-            "cover": "unknown",
+            "cover": "shutter",
         }
         dtype = type_map.get(domain, "unknown")
 
         # Capabilities
-        caps = ["on_off"]
+        caps: list[str] = []
+        if domain in ("light", "switch", "cover", "media_player", "climate"):
+            caps.append("on_off")
         if domain == "light":
             if attrs.get("supported_color_modes"):
                 modes = attrs["supported_color_modes"]
@@ -143,6 +229,9 @@ class DomoticService:
                     caps.append("color")
                 if "color_temp" in modes:
                     caps.append("temp")
+        elif domain == "cover":
+            if ((attrs.get("supported_features", 0) or 0) & 4) or "current_position" in attrs:
+                caps.append("position")
         elif domain == "media_player":
             caps.extend(["volume", "source", "mute"])
         elif domain == "climate":
@@ -151,7 +240,13 @@ class DomoticService:
             caps.extend(["snapshot", "stream"])
 
         # State dict
-        dev_state = {"on": state not in ("off", "unavailable", "unknown")}
+        if domain == "cover":
+            dev_state = {
+                "on": state == "open",
+                "position": attrs.get("current_position", 0),
+            }
+        else:
+            dev_state = {"on": state not in ("off", "unavailable", "unknown")}
         if "brightness" in attrs:
             dev_state["brightness"] = round(attrs["brightness"] / 255 * 100)
         if "color_temp" in attrs:
@@ -174,6 +269,8 @@ class DomoticService:
             "capabilities": caps,
             "state": dev_state,
             "online": state != "unavailable",
+            "mac": mac,
+            "ip": ip,
         }
 
     # ── Public API ──────────────────────────────────
@@ -181,6 +278,7 @@ class DomoticService:
     async def list_devices(self) -> list[dict]:
         """List all devices from HA or cache."""
         if self.has_ha:
+            await self._load_registries()
             states = await self._ha_get("states")
             if states:
                 devices = []
@@ -198,12 +296,28 @@ class DomoticService:
     async def get_state(self, device_id: str) -> dict | None:
         """Get state of a specific device."""
         if self.has_ha:
+            await self._load_registries()
             # device_id is ha:light.xxx → extract entity_id
             eid = device_id.replace("ha:", "") if device_id.startswith("ha:") else device_id
             entity = await self._ha_get(f"states/{eid}")
             if entity:
                 return self._ha_entity_to_device(entity)
         return None
+
+    @staticmethod
+    def _resulting_state(domain: str, payload: dict) -> dict:
+        """Etat local resultant d'une commande envoyee a HA."""
+        if domain != "cover":
+            return dict(payload)
+        if "position" in payload:
+            position = int(payload["position"])
+            return {"on": position > 0, "position": position}
+        command = payload.get("command")
+        if command == "open":
+            return {"on": True}
+        if command == "close":
+            return {"on": False, "position": 0}
+        return {}
 
     async def set_state(self, device_id: str, payload: dict) -> dict:
         """Set state of a device via HA services."""
@@ -213,13 +327,26 @@ class DomoticService:
         if not self.has_ha:
             return {"ok": False, "error": "Home Assistant non configuré"}
 
+        service_data = {"entity_id": eid}
+
         # Determine HA service call
-        if "on" in payload:
+        if domain == "cover":
+            command = str(payload.get("command", ""))
+            if "position" in payload:
+                service = "cover/set_cover_position"
+                service_data["position"] = int(payload["position"])
+            elif command in ("open", "open_cover") or payload.get("on") is True:
+                service = "cover/open_cover"
+            elif command in ("close", "close_cover") or payload.get("on") is False:
+                service = "cover/close_cover"
+            elif command in ("stop", "stop_cover"):
+                service = "cover/stop_cover"
+            else:
+                service = "cover/toggle"
+        elif "on" in payload:
             service = f"{domain}/turn_{'on' if payload['on'] else 'off'}"
         else:
             service = f"{domain}/turn_on"  # most set operations require on state
-
-        service_data = {"entity_id": eid}
 
         if "brightness" in payload:
             service_data["brightness"] = int(payload["brightness"] * 255 / 100)
@@ -234,7 +361,7 @@ class DomoticService:
 
         result = await self._ha_post(f"services/{service}", service_data)
         if result is not None:
-            return {"ok": True, "state": payload}
+            return {"ok": True, "state": self._resulting_state(domain, payload)}
         return {"ok": False, "error": "Échec de l'appel au service HA"}
 
     async def list_areas(self) -> list[dict]:
@@ -258,6 +385,10 @@ class DomoticService:
             "set_color": {"on": True, "color": params.get("value", [255, 255, 255])},
             "set_temp": {"temp": params.get("value", 20)},
             "set_volume": {"volume": params.get("value", 50)},
+            "open_cover": {"command": "open"},
+            "close_cover": {"command": "close"},
+            "stop_cover": {"command": "stop"},
+            "set_position": {"position": params.get("value", params.get("position", 0))},
         }
         payload = cmd_map.get(command, params)
         return await self.set_state(device_id, payload)

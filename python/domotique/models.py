@@ -6,9 +6,38 @@ Structures : Device, Room, Link, DeviceSource, DeviceType, Capability,
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+
+_MAC_FULL_RE = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+_MAC_RE = re.compile(r"[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}")
+
+
+def normalize_mac(mac: str) -> str:
+    """Normalise une adresse MAC (majuscules, separateur ':').
+
+    Retourne "" si la valeur n'est pas une adresse MAC valide.
+    """
+    clean = str(mac or "").strip().replace("-", ":").lower()
+    if re.fullmatch(r"[0-9a-f]{12}", clean):
+        clean = ":".join(clean[i:i + 2] for i in range(0, 12, 2))
+    if not _MAC_FULL_RE.fullmatch(clean):
+        return ""
+    return clean.upper()
+
+
+def find_mac(value) -> str:
+    """Retourne la premiere adresse MAC trouvee dans une valeur ou une liste."""
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            mac = find_mac(item)
+            if mac:
+                return mac
+        return ""
+    match = _MAC_RE.search(str(value or ""))
+    return normalize_mac(match.group(0)) if match else ""
 
 
 class DeviceSource(str, Enum):
@@ -53,6 +82,7 @@ class Capability(str, Enum):
     STREAM = "stream"
     MODE = "mode"
     ENERGY = "energy"
+    POSITION = "position"
     TTS = "tts"
 
 
@@ -121,6 +151,7 @@ class Device:
     last_event: DeviceEvent | None = None
     energy: dict = field(default_factory=dict)    # {"consumption_wh": ..., "power_w": ...}
     tags: list[str] = field(default_factory=list)
+    ha_entity: str = ""  # id_origin de l'entite HA liee (ex: "ha:light.salon")
 
     def to_dict(self) -> dict:
         d = {
@@ -143,6 +174,7 @@ class Device:
             "last_event": self.last_event.to_dict() if self.last_event else None,
             "energy": dict(self.energy),
             "tags": list(self.tags),
+            "ha_entity": self.ha_entity,
         }
         return d
 
