@@ -475,7 +475,6 @@ void AssistantToolDispatcher::initToolSockets()
         { QStringLiteral("domotic"),   QStringLiteral("Domotique"), QStringLiteral("domotic_url"),   QStringLiteral("ws://localhost:8785") },
         { QStringLiteral("camera"),    QStringLiteral("Domotique"), QStringLiteral("camera_url"),    QStringLiteral("ws://localhost:8786") },
         { QStringLiteral("samsung"),   QStringLiteral("Domotique"), QStringLiteral("samsung_url"),   QStringLiteral("ws://localhost:8787") },
-        { QStringLiteral("voltalis"),  QStringLiteral("Domotique"), QStringLiteral("voltalis_url"),  QStringLiteral("ws://localhost:8788") },
         { QStringLiteral("echo"),      QStringLiteral("Domotique"), QStringLiteral("echo_url"),      QStringLiteral("ws://localhost:8789") },
         { QStringLiteral("network"),   QStringLiteral("Domotique"), QStringLiteral("network_url"),   QStringLiteral("ws://localhost:8790") },
     };

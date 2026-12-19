@@ -1331,3 +1331,19 @@ class TestServiceV2Capabilities:
         meta = svc.metadata()
         assert meta["name"] == "network_map"
         assert meta["version"] == "v2"
+
+
+class TestHomeGraphNoVoltalis:
+    @pytest.mark.asyncio
+    async def test_refresh_all_skips_voltalis_connector(self):
+        hg = HomeGraphManager()
+        queried = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            queried.append(connector)
+            return {"ok": True, "data": {"devices": []}}
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        assert "voltalis" not in hg._connector_urls
+        await hg.refresh_all()
+        assert "voltalis" not in queried

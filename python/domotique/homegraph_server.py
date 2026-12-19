@@ -4,7 +4,7 @@ EXO Domotique v2 — HomeGraphManager (WebSocket) — Port 8784
 
 Modèle unifié de la maison : appareils, pièces, liens réseau.
 Fusionne les données des services d'intégration (Domotic, Camera, Samsung,
-Voltalis, Echo) et du NetworkMap.
+Echo) et du NetworkMap.
 
 v2: DomoticCache, DiscoveryManager, EventManager, ScenarioManager,
     capabilities/metadata, refresh par device, list_by_type, get_vendor.
@@ -56,7 +56,6 @@ class HomeGraphManager:
             "domotic":  os.getenv("EXO_DOMOTIC_URL", "ws://localhost:8785"),
             "camera":   os.getenv("EXO_CAMERA_URL", "ws://localhost:8786"),
             "samsung":  os.getenv("EXO_SAMSUNG_URL", "ws://localhost:8787"),
-            "voltalis": os.getenv("EXO_VOLTALIS_URL", "ws://localhost:8788"),
             "echo":     os.getenv("EXO_ECHO_URL", "ws://localhost:8789"),
             "network":  os.getenv("EXO_NETWORK_URL", "ws://localhost:8790"),
         }
@@ -204,7 +203,7 @@ class HomeGraphManager:
             DeviceSource.HUE: "domotic", DeviceSource.TAPO: "domotic",
             DeviceSource.IKEA: "domotic", DeviceSource.TPLINK: "domotic",
             DeviceSource.EZVIZ: "camera", DeviceSource.SAMSUNG: "samsung",
-            DeviceSource.VOLTALIS: "voltalis", DeviceSource.ECHO: "echo",
+            DeviceSource.ECHO: "echo",
         }
         connector = connector_map.get(dev.source, "domotic")
         resp = await self._query_connector(connector, "get_state", {"device_id": dev.id_origin})
@@ -399,7 +398,7 @@ class HomeGraphManager:
     async def refresh_all(self) -> dict:
         """Refresh from all connectors in parallel."""
         results = {}
-        connectors = ["domotic", "camera", "samsung", "voltalis", "echo"]
+        connectors = ["domotic", "camera", "samsung", "echo"]
 
         tasks = [self._query_connector(c, "list_devices") for c in connectors]
         responses = await asyncio.gather(*tasks, return_exceptions=True)
@@ -448,7 +447,6 @@ class HomeGraphManager:
             DeviceSource.TPLINK: "domotic",
             DeviceSource.EZVIZ: "camera",
             DeviceSource.SAMSUNG: "samsung",
-            DeviceSource.VOLTALIS: "voltalis",
             DeviceSource.ECHO: "echo",
         }
         connector = connector_map.get(dev.source, "domotic")
