@@ -26,6 +26,8 @@ from .topology_builder import TopologyBuilder
 
 log = logging.getLogger("networkmap.manager")
 
+DEFAULT_NAMES_PATH = Path(__file__).resolve().parents[2] / "config" / "network_names.json"
+
 
 class NetworkMapManager:
     """Orchestre tous les composants NetworkMap v2.
@@ -34,9 +36,11 @@ class NetworkMapManager:
     vendor lookup, export JSON, health_check, restart.
     """
 
-    def __init__(self, oui_path: str | Path | None = None, v9=None):
+    def __init__(self, oui_path: str | Path | None = None, v9=None,
+                 names_path: str | Path | None = None):
         # Composants
         self._vendor = VendorLookup(oui_path)
+        self._names = self._load_names(Path(names_path) if names_path else DEFAULT_NAMES_PATH)
         self._arp = ARPScanner(vendor_lookup=self._vendor.lookup)
         self._mdns = MDNSScanner()
         self._ssdp = SSDPScanner()
@@ -66,6 +70,32 @@ class NetworkMapManager:
 
         # v9 integration
         self._v9 = v9
+
+    @staticmethod
+    def _load_names(path: Path) -> dict[str, str]:
+        """Charge les noms d'appareils (MAC → nom) depuis un fichier JSON."""
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            names = {}
+            for mac, name in raw.items():
+                if isinstance(mac, str) and isinstance(name, str) and name.strip():
+                    names[mac.replace("-", ":").upper()] = name.strip()
+            log.info("Loaded %d device names from %s", len(names), path)
+            return names
+        except FileNotFoundError:
+            log.info("Device names file not found: %s", path)
+            return {}
+        except Exception as e:
+            log.warning("Device names load error: %s", e)
+            return {}
+
+    def _apply_names(self, devices: list[dict]) -> None:
+        """Applique les noms connus (box Orange) selon l'adresse MAC."""
+        for dev in devices:
+            mac = (dev.get("mac") or "").replace("-", ":").upper()
+            if mac in self._names:
+                dev["name"] = self._names[mac]
 
     # ── SCAN FULL ────────────────────────────────────
 
@@ -169,6 +199,7 @@ class NetworkMapManager:
         # 5. Classification
         devices_list = list(self._devices.values())
         self._classifier.classify_batch(devices_list)
+        self._apply_names(devices_list)
 
         # 6. Topologie
         self._last_topology = self._topology.build(
@@ -213,7 +244,9 @@ class NetworkMapManager:
         for dev in arp_results:
             self._devices[dev["ip"]] = dev
 
-        self._classifier.classify_batch(list(self._devices.values()))
+        devices_list = list(self._devices.values())
+        self._classifier.classify_batch(devices_list)
+        self._apply_names(devices_list)
 
         elapsed_ms = round((time.monotonic() - t0) * 1000)
         self._last_scan = time.time()

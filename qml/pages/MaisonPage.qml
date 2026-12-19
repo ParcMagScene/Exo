@@ -131,8 +131,8 @@ Item {
             clip: true
 
             GridLayout {
-                width: parent.width
-                columns: Math.max(1, Math.floor(parent.width / 220))
+                width: Math.max(220, root.width - Theme.spacing12 * 2)
+                columns: Math.max(1, Math.floor(width / 220))
                 columnSpacing: Theme.spacing12
                 rowSpacing: Theme.spacing12
 
@@ -158,6 +158,7 @@ Item {
                             // Icône + nom
                             RowLayout {
                                 spacing: Theme.spacing8
+                                Layout.fillWidth: true
                                 Text {
                                     text: {
                                         var icons = {
@@ -172,6 +173,7 @@ Item {
                                 }
                                 ColumnLayout {
                                     spacing: 0
+                                    Layout.fillWidth: true
                                     Text {
                                         text: modelData.name
                                         font.pixelSize: Theme.fontMD

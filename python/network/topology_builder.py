@@ -70,7 +70,7 @@ class TopologyBuilder:
                 "ip": ip,
                 "mac": mac,
                 "vendor": dev.get("vendor", ""),
-                "name": dev.get("hostname", "") or dev.get("name", ""),
+                "name": dev.get("name", "") or dev.get("hostname", ""),
                 "type": dev.get("type", "unknown"),
                 "online": dev.get("online", True),
                 "latency_ms": latency_ms,
