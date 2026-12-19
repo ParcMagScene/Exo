@@ -1,7 +1,7 @@
 # NOTE : Depuis la migration 2026-05, tous les chemins EXO sont sous D:/EXO/<nom>/ (voir docs/index.md).
 # Index des modules EXO
 
-Mis à jour 2026-05-16 (FULL SAFE REFACTOR).
+Mis à jour 2026-12-19 (module Appareils : noms box Orange, OUI IEEE, cycle hors ligne).
 
 ## Python — couche partagée `python/shared/`
 
@@ -47,6 +47,71 @@ venvs, fichiers).
 - `python/tools/` — outils LLM + service système.
 - `python/websearch/`, `python/news/`, `python/knowledge/` — IO externes.
 - `python/stt/`, `python/tts/`, `python/vad/`, `python/wakeword/` — audio.
+
+## Module Appareils (Maison > Appareils)
+
+Chaîne : `NetworkMapService` (8790) → `NetworkMapManager` → `HomeGraphManager` (8784) → `MaisonPage.qml`.
+Chaque pastille affiche le nom, le type, le fabricant, l'adresse MAC et l'adresse IP,
+avec un voyant vert en ligne et rouge hors ligne.
+
+### Noms de la box Orange
+
+- Fichier : `config/network_names.json` (mapping MAC → nom).
+- Format : clé MAC avec `:` ou `-`, valeurs texte. Les clés sont normalisées en
+  majuscules avec `:` et les valeurs sont nettoyées des espaces.
+- Exemple :
+  ```json
+  {
+    "30:76:F5:B0:A6:98": "Somfy box",
+    "20:43:A8:A1:86:10": "Litière Titus"
+  }
+  ```
+- Chargé par `NetworkMapManager`. Le fichier est relu avant chaque scan
+  (`_reload_names`) dans `scan_full()` et `scan_fast()` : une modification
+  s'applique au scan suivant, sans redémarrer EXO.
+- Appliqué par MAC avant la classification (`_apply_names`), pour que le
+  classificateur utilise le nom lisible (`Somfy box` → `shutter`, `Litière Titus` → `litter`).
+- `topology_builder.py` préfère `name` à `hostname`.
+- Fichier absent ou JSON invalide : liste vide, le scan continue sans erreur.
+
+### Détection du fabricant (OUI IEEE)
+
+- Base : `config/oui.txt`, format IEEE `XX-XX-XX   (hex)   Nom du fabricant`.
+  Chemin modifiable avec `EXO_OUI_FILE`.
+- Chargée au démarrage par `VendorLookup` (via `NetworkMapManager(oui_path=...)`).
+  Le journal indique `Loaded N OUI entries from D:\EXO\config\oui.txt`.
+- `ARPScanner` interroge `VendorLookup.lookup(mac)` pour chaque MAC et remplit
+  le champ `vendor`. MAC inconnue ou privée : `vendor` vide.
+- Fichier absent : recherche de fabricant désactivée, le scan continue.
+- Les fabricants sont utilisés par `DeviceClassifier` et affichés sur les pastilles
+  (champ « Fabricant »).
+
+### Cycle hors ligne et persistance
+
+- Un appareil réseau est identifié par sa MAC (ou son IP) dans HomeGraph.
+- Après chaque scan réseau, `HomeGraphManager.mark_missing_offline("network", devices)`
+  incrémente `missed_scans` pour les appareils absents.
+- Seuil : `OFFLINE_AFTER_MISSED_SCANS = 2`. Après un seul scan manqué, l'appareil
+  reste en ligne. Il passe hors ligne après deux scans consécutifs sans être vu.
+- Un appareil hors ligne reste dans le graphe : sa pastille reste affichée avec
+  une bordure rouge et un voyant rouge.
+- Quand il réapparaît dans un scan, `merge_devices()` le repasse en ligne
+  (`online = true`, `missed_scans = 0`).
+- Les appareils hors ligne sont sauvegardés dans `config/homegraph_state.json`
+  (chemin modifiable avec `EXO_HOMEGRAPH_STATE_FILE`), en écriture atomique.
+  Seuls les appareils hors ligne sont écrits.
+- Au démarrage, `HomeGraphManager` restaure ces appareils hors ligne avec leurs
+  champs (nom, type, fabricant, MAC, IP, source, état) et leur compteur.
+- Le fichier d'état local est ignoré par Git (`.gitignore`).
+
+### Tests
+
+Dans `tests/python/test_domotique.py` : `test_names_file_reloaded_on_each_scan`,
+`test_names_file_types_applied_before_classification`, `test_lookup_from_config_oui_file`,
+`test_manager_vendor_with_config_oui_file`, `test_missing_network_device_stays_displayed_offline`,
+`test_online_device_needs_consecutive_missed_scans`,
+`test_offline_devices_saved_and_restored_at_startup`,
+`test_startup_refresh_keeps_restored_offline_device`.
 
 ## Services natifs
 

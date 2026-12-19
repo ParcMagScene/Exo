@@ -22,6 +22,42 @@ Item {
     signal refreshRequested()
     signal scenarioRequested(string name)
 
+    // ── Icône d'un appareil ──
+    function deviceIcon(device) {
+        var icons = {
+            "light": "💡", "plug": "🔌", "camera": "📷",
+            "tv": "📺", "soundbar": "🔊", "speaker": "🔈",
+            "heater": "🌡️", "sensor": "📡", "router": "📶",
+            "pc": "💻", "phone": "📱", "nas": "💾",
+            "printer": "🖨️", "litter": "🐾", "shutter": "🪟",
+            "blinds": "🪟", "vacuum": "🧹", "lock": "🔒",
+            "door": "🚪", "fan": "🌀", "irrigation": "💧",
+            "iot": "📦"
+        };
+        var name = (device.name || device.hostname || "").toLowerCase();
+        if (name.indexOf("liti") !== -1) return "🐾";
+        if (name.indexOf("somfy") !== -1 || name.indexOf("volet") !== -1
+                || name.indexOf("blind") !== -1 || name.indexOf("shutter") !== -1) {
+            return "🪟";
+        }
+        return icons[device.type] || "📦";
+    }
+
+    // ── Libellé du type d'appareil ──
+    function deviceTypeLabel(type) {
+        var labels = {
+            "light": "Lumière", "plug": "Prise", "camera": "Caméra",
+            "tv": "Télévision", "soundbar": "Barre de son", "speaker": "Enceinte",
+            "heater": "Chauffage", "sensor": "Capteur", "router": "Routeur",
+            "pc": "Ordinateur", "phone": "Téléphone", "nas": "NAS",
+            "printer": "Imprimante", "litter": "Litière", "shutter": "Volet",
+            "blinds": "Volet", "vacuum": "Aspirateur", "lock": "Serrure",
+            "door": "Porte", "fan": "Ventilateur", "irrigation": "Arrosage",
+            "iot": "Objet connecté", "unknown": "Inconnu"
+        };
+        return labels[type] || type || "Inconnu";
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.spacing12
@@ -144,7 +180,7 @@ Item {
                     delegate: Rectangle {
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 140
+                        Layout.preferredHeight: 200
                         radius: Theme.radius12
                         color: Theme.bgElevated
                         border.color: modelData.online ? Theme.border : Theme.errorDim
@@ -160,15 +196,7 @@ Item {
                                 spacing: Theme.spacing8
                                 Layout.fillWidth: true
                                 Text {
-                                    text: {
-                                        var icons = {
-                                            "light": "💡", "plug": "🔌", "camera": "📷",
-                                            "tv": "📺", "soundbar": "🔊", "speaker": "🔈",
-                                            "heater": "🌡️", "sensor": "📡", "router": "📶",
-                                            "pc": "💻", "phone": "📱", "nas": "💾"
-                                        };
-                                        return icons[modelData.type] || "❓";
-                                    }
+                                    text: root.deviceIcon(modelData)
                                     font.pixelSize: 24
                                 }
                                 ColumnLayout {
@@ -183,11 +211,36 @@ Item {
                                         Layout.fillWidth: true
                                     }
                                     Text {
-                                        text: modelData.source
+                                        text: "Type : " + root.deviceTypeLabel(modelData.type)
                                         font.pixelSize: Theme.fontXS
-                                        color: Theme.textMuted
+                                        color: Theme.textSecondary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
                                     }
                                 }
+                            }
+
+                            // Fabricant / MAC / IP
+                            Text {
+                                text: "Fabricant : " + (modelData.vendor || "Inconnu")
+                                font.pixelSize: Theme.fontXS
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: "MAC : " + (modelData.mac || "—")
+                                font.pixelSize: Theme.fontXS
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: "IP : " + (modelData.ip || "—")
+                                font.pixelSize: Theme.fontXS
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
 
                             // État
