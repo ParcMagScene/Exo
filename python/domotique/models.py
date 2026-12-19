@@ -36,6 +36,8 @@ class DeviceType(str, Enum):
     PC = "pc"
     PHONE = "phone"
     NAS = "nas"
+    LITTER = "litter"
+    SHUTTER = "shutter"
     UNKNOWN = "unknown"
 
 

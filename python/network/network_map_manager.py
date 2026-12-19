@@ -198,8 +198,8 @@ class NetworkMapManager:
 
         # 5. Classification
         devices_list = list(self._devices.values())
-        self._classifier.classify_batch(devices_list)
         self._apply_names(devices_list)
+        self._classifier.classify_batch(devices_list)
 
         # 6. Topologie
         self._last_topology = self._topology.build(
@@ -245,8 +245,8 @@ class NetworkMapManager:
             self._devices[dev["ip"]] = dev
 
         devices_list = list(self._devices.values())
-        self._classifier.classify_batch(devices_list)
         self._apply_names(devices_list)
+        self._classifier.classify_batch(devices_list)
 
         elapsed_ms = round((time.monotonic() - t0) * 1000)
         self._last_scan = time.time()

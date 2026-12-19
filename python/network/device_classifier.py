@@ -14,7 +14,8 @@ log = logging.getLogger("networkmap.classifier")
 # Types supportés
 DEVICE_TYPES = [
     "router", "pc", "phone", "tv", "camera", "speaker",
-    "light", "plug", "nas", "printer", "iot", "unknown",
+    "light", "plug", "nas", "printer", "litter", "shutter",
+    "iot", "unknown",
 ]
 
 # Règles vendor → type
@@ -37,6 +38,8 @@ _VENDOR_RULES: list[tuple[list[str], str]] = [
 
 # Règles hostname → type
 _HOSTNAME_RULES: list[tuple[list[str], str]] = [
+    (["litière", "litiere", "litter"], "litter"),
+    (["somfy", "volet", "blind", "shutter"], "shutter"),
     (["echo", "amazon", "alexa"], "speaker"),
     (["tv", "samsung", "lg", "bravia", "roku", "chromecast"], "tv"),
     (["phone", "iphone", "android", "galaxy", "pixel"], "phone"),
@@ -95,11 +98,11 @@ class DeviceClassifier:
                 if any(kw in manufacturer for kw in keywords):
                     return dtype
 
-        # 3. Hostname / name
-        hostname = (device.get("hostname", "") or device.get("name", "")).lower()
-        if hostname:
-            for keywords, dtype in _HOSTNAME_RULES:
-                if any(kw in hostname for kw in keywords):
+        # 3. Hostname / name (les deux champs sont testés pour chaque règle)
+        for keywords, dtype in _HOSTNAME_RULES:
+            for field in ("hostname", "name"):
+                text = (device.get(field) or "").lower()
+                if text and any(kw in text for kw in keywords):
                     return dtype
 
         # 4. Vendor (OUI)

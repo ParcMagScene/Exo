@@ -456,6 +456,20 @@ class TestDeviceClassifier:
         dev = {"type": "unknown", "vendor": "Espressif Inc."}
         assert self.cls.classify(dev) == "iot"
 
+    def test_classify_litter_by_name(self):
+        dev = {"type": "unknown", "name": "Litière Titus", "vendor": "Espressif Inc."}
+        assert self.cls.classify(dev) == "litter"
+
+    def test_classify_shutter_by_name(self):
+        for name in ("Somfy box", "Volets Salon", "shutter cuisine"):
+            dev = {"type": "unknown", "name": name, "vendor": "Espressif Inc."}
+            assert self.cls.classify(dev) == "shutter"
+
+    def test_classify_shutter_by_name_with_hostname(self):
+        dev = {"type": "unknown", "hostname": "esp-a1b2", "name": "Somfy box",
+               "vendor": "Espressif Inc."}
+        assert self.cls.classify(dev) == "shutter"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests NetworkMap v2 — TopologyBuilder
@@ -1022,6 +1036,29 @@ class TestNetworkMapManager:
 
         assert result["devices"][0]["name"] == "Livebox"
         assert mgr.get_device("192.168.1.1")["name"] == "Livebox"
+
+    @pytest.mark.asyncio
+    async def test_names_file_types_applied_before_classification(self, tmp_path):
+        import json
+        names_file = tmp_path / "network_names.json"
+        names_file.write_text(json.dumps({
+            "30:76:F5:B0:A6:98": "Somfy box",
+            "20:43:A8:A1:86:10": "Litière Titus",
+        }), encoding="utf-8")
+        mgr = NetworkMapManager(names_path=names_file)
+        fake_arp = [
+            {"ip": "192.168.1.11", "mac": "30:76:F5:B0:A6:98", "vendor": "Espressif Inc.",
+             "type": "unknown", "online": True, "source": "arp", "last_seen": 0},
+            {"ip": "192.168.1.17", "mac": "20:43:A8:A1:86:10", "vendor": "Espressif Inc.",
+             "type": "unknown", "online": True, "source": "arp", "last_seen": 0},
+        ]
+
+        with patch.object(mgr._arp, "scan", return_value=fake_arp):
+            result = await mgr.scan_fast()
+
+        types = {d["ip"]: d["type"] for d in result["devices"]}
+        assert types["192.168.1.11"] == "shutter"
+        assert types["192.168.1.17"] == "litter"
 
     @pytest.mark.asyncio
     async def test_names_file_applied_after_scan_full(self, tmp_path):
