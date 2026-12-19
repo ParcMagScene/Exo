@@ -123,3 +123,6 @@ Testing/
 # HuggingFace / model caches
 cache/
 
+# Etat local HomeGraph
+config/homegraph_state.json
+

@@ -43,12 +43,27 @@ PORT = 8784
 
 # Timeouts pour les connecteurs (secondes)
 CONNECTOR_TIMEOUT = 10
+# Le scan complet NetworkMap (ARP + mDNS + SSDP + ping) prend ~12 s : timeout dedie.
+NETWORK_SCAN_TIMEOUT = 30
+# Nombre de scans consecutifs sans voir un appareil avant de le marquer hors ligne.
+OFFLINE_AFTER_MISSED_SCANS = 2
+# Fichier ou sont sauvegardes les appareils hors ligne (restaures au demarrage).
+DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_state.json"
+
+# Connecteur -> source par defaut, quand l'appareil n'annonce pas de source valide.
+CONNECTOR_DEFAULT_SOURCE: dict[str, DeviceSource] = {
+    "camera": DeviceSource.EZVIZ,
+    "samsung": DeviceSource.SAMSUNG,
+    "echo": DeviceSource.ECHO,
+    "network": DeviceSource.NETWORK,
+    "domotic": DeviceSource.OTHER,
+}
 
 
 class HomeGraphManager:
     """Modèle unifié de la maison connectée — v2."""
 
-    def __init__(self) -> None:
+    def __init__(self, state_path: str | Path | None = None) -> None:
         self._devices: dict[str, Device] = {}
         self._rooms: dict[str, Room] = {}
         self._links: list[Link] = []
@@ -67,6 +82,10 @@ class HomeGraphManager:
 
         # Wire scenario executor to apply_command
         self._scenarios.set_executor(self._scenario_executor)
+
+        # Persistance des appareils hors ligne
+        self._state_path = Path(state_path) if state_path else None
+        self._load_offline_devices()
 
     async def _scenario_executor(self, device_id: str, command: str,
                                   **params: object) -> dict:
@@ -172,13 +191,15 @@ class HomeGraphManager:
 
     async def run_network_scan(self) -> dict:
         """Lance un scan réseau complet via NetworkMap v2 (connecteur WS)."""
-        resp = await self._query_connector("network", "scan")
+        resp = await self._query_connector("network", "scan",
+                                           timeout=NETWORK_SCAN_TIMEOUT)
         if resp and resp.get("ok"):
             data = resp.get("data", {})
             # Merge topology nodes
             devices = data.get("devices", [])
             if devices:
                 self.merge_devices("network", devices)
+            self.mark_missing_offline("network", devices)
             # Merge topology links
             topo = data.get("topology", {})
             links = topo.get("links", [])
@@ -261,19 +282,40 @@ class HomeGraphManager:
 
     # ── Integration: merge devices from connectors ──
 
+    @staticmethod
+    def _resolve_device_source(connector: str, raw: dict) -> DeviceSource:
+        """Source reelle d'un appareil.
+
+        Ordre : source annoncee par l'appareil (raw["source"]), puis source
+        du connecteur si c'est deja une valeur DeviceSource ("hue", "network",
+        ...), puis source par defaut du connecteur (camera -> ezviz, etc.).
+        """
+        announced = raw.get("source")
+        if announced:
+            try:
+                return DeviceSource(announced)
+            except ValueError:
+                pass
+        try:
+            return DeviceSource(connector)
+        except ValueError:
+            return CONNECTOR_DEFAULT_SOURCE.get(connector, DeviceSource.OTHER)
+
     def merge_devices(self, source: str, devices: list[dict]) -> int:
         """Merge a list of device dicts from a connector into the HomeGraph.
+
+        `source` est le nom du connecteur ("domotic", "camera", ...) ou une
+        valeur DeviceSource. La source de chaque appareil est celle qu'il
+        annonce, sinon celle du connecteur.
         Returns number of devices added or updated."""
         count = 0
-        try:
-            src = DeviceSource(source)
-        except ValueError:
-            src = DeviceSource.OTHER
-
         for raw in devices:
-            origin_id = raw.get("id_origin", "")
+            origin_id = (raw.get("id_origin") or raw.get("id")
+                         or raw.get("mac") or raw.get("ip") or "")
             if not origin_id:
                 continue
+
+            src = self._resolve_device_source(source, raw)
 
             # Find existing by origin id
             existing = None
@@ -286,6 +328,7 @@ class HomeGraphManager:
                 # Update
                 existing.state.update(raw.get("state", {}))
                 existing.online = raw.get("online", True)
+                existing.missed_scans = 0
                 existing.last_seen = time.time()
                 if raw.get("ip"):
                     existing.ip = raw["ip"]
@@ -293,6 +336,12 @@ class HomeGraphManager:
                     existing.mac = raw["mac"]
                 if raw.get("name"):
                     existing.name = raw["name"]
+                if raw.get("vendor"):
+                    existing.vendor = raw["vendor"]
+                try:
+                    existing.type = DeviceType(raw.get("type", existing.type.value))
+                except ValueError:
+                    pass
             else:
                 # Create
                 id_exo = f"{src.value}_{uuid.uuid4().hex[:8]}"
@@ -313,7 +362,7 @@ class HomeGraphManager:
                     id_origin=origin_id,
                     source=src,
                     type=dtype,
-                    name=raw.get("name", origin_id),
+                    name=raw.get("name") or raw.get("hostname") or origin_id,
                     room_id=raw.get("room_id", ""),
                     capabilities=caps,
                     state=raw.get("state", {}),
@@ -331,7 +380,116 @@ class HomeGraphManager:
                         room.device_ids.append(id_exo)
 
             count += 1
+        if count:
+            self._save_offline_devices()
         return count
+
+    def mark_missing_offline(self, source: str, devices: list[dict]) -> int:
+        """Marque hors ligne les appareils absents de plusieurs scans consecutifs.
+
+        Les appareils restent dans le graphe : la pastille reste affichee
+        avec son voyant rouge. Un seul scan incomplet ne suffit pas.
+        """
+        try:
+            src = DeviceSource(source)
+        except ValueError:
+            src = CONNECTOR_DEFAULT_SOURCE.get(source, DeviceSource.OTHER)
+        seen = set()
+        for raw in devices:
+            origin_id = (raw.get("id_origin") or raw.get("id")
+                         or raw.get("mac") or raw.get("ip") or "")
+            if origin_id:
+                seen.add(origin_id)
+        count = 0
+        for dev in self._devices.values():
+            if dev.source != src or dev.id_origin in seen:
+                continue
+            dev.missed_scans += 1
+            if dev.online and dev.missed_scans >= OFFLINE_AFTER_MISSED_SCANS:
+                dev.online = False
+                count += 1
+        if count:
+            self._save_offline_devices()
+        return count
+
+    # ── Persistance des appareils hors ligne ──────────
+
+    def _save_offline_devices(self) -> None:
+        """Sauvegarde les appareils hors ligne pour les restaurer au demarrage."""
+        if not self._state_path:
+            return
+        offline = []
+        for dev in self._devices.values():
+            if dev.online:
+                continue
+            data = dev.to_dict()
+            data["missed_scans"] = dev.missed_scans
+            offline.append(data)
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._state_path.with_name(self._state_path.name + ".tmp")
+            tmp.write_text(
+                json.dumps({"devices": offline}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp.replace(self._state_path)
+        except Exception as e:
+            log.warning("HomeGraph save error: %s", e)
+
+    def _load_offline_devices(self) -> None:
+        """Restaure au demarrage les appareils sauvegardes hors ligne."""
+        if not self._state_path or not self._state_path.exists():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning("HomeGraph load error: %s", e)
+            return
+        restored = 0
+        for data in raw.get("devices", []):
+            if not isinstance(data, dict):
+                continue
+            try:
+                src = DeviceSource(data.get("source", "other"))
+            except ValueError:
+                src = DeviceSource.OTHER
+            try:
+                dtype = DeviceType(data.get("type", "unknown"))
+            except ValueError:
+                dtype = DeviceType.UNKNOWN
+            caps = set()
+            for c in data.get("capabilities", []) or []:
+                try:
+                    caps.add(Capability(c))
+                except ValueError:
+                    pass
+            id_exo = data.get("id_exo") or f"{src.value}_{uuid.uuid4().hex[:8]}"
+            id_origin = (data.get("id_origin") or data.get("mac")
+                         or data.get("ip") or id_exo)
+            try:
+                missed = int(data.get("missed_scans", 0) or 0)
+            except (TypeError, ValueError):
+                missed = 0
+            dev = Device(
+                id_exo=id_exo,
+                id_origin=id_origin,
+                source=src,
+                type=dtype,
+                name=data.get("name") or id_origin,
+                room_id=data.get("room_id", ""),
+                capabilities=caps,
+                state=dict(data.get("state") or {}),
+                ip=data.get("ip", ""),
+                mac=data.get("mac", ""),
+                vendor=data.get("vendor", ""),
+                last_seen=data.get("last_seen") or time.time(),
+                online=False,
+                missed_scans=max(missed, OFFLINE_AFTER_MISSED_SCANS),
+            )
+            self._devices[id_exo] = dev
+            restored += 1
+        if restored:
+            log.info("Restored %d offline devices from %s", restored, self._state_path)
 
     def merge_links(self, links: list[dict]) -> int:
         """Merge network links into the HomeGraph."""
@@ -374,7 +532,8 @@ class HomeGraphManager:
     # ── Connector communication ─────────────────────
 
     async def _query_connector(self, name: str, action: str,
-                                params: dict | None = None) -> dict | None:
+                                params: dict | None = None,
+                                timeout: float = CONNECTOR_TIMEOUT) -> dict | None:
         """Send action to a connector and return the response."""
         url = self._connector_urls.get(name)
         if not url:
@@ -389,7 +548,7 @@ class HomeGraphManager:
                 if params:
                     msg["params"] = params
                 await ws.send(json.dumps(msg))
-                raw = await asyncio.wait_for(ws.recv(), timeout=CONNECTOR_TIMEOUT)
+                raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
                 return json.loads(raw)
         except Exception as e:
             log.warning("Connector %s (%s) unreachable: %s", name, action, e)
@@ -417,14 +576,18 @@ class HomeGraphManager:
             else:
                 results[name] = {"status": "error", "msg": resp.get("error", "")}
 
-        # Network scan
-        net_resp = await self._query_connector("network", "scan")
+        # Network scan — NetworkMap renvoie {"devices": [...], "topology": {"nodes": [...], "links": [...]}}
+        net_resp = await self._query_connector("network", "scan",
+                                               timeout=NETWORK_SCAN_TIMEOUT)
         if net_resp and net_resp.get("ok"):
-            nodes = net_resp.get("data", {}).get("nodes", [])
-            links = net_resp.get("data", {}).get("links", [])
-            self.merge_devices("network", nodes)
+            data = net_resp.get("data") or {}
+            nodes = data.get("devices") or data.get("nodes") or []
+            topo = data.get("topology") or {}
+            links = topo.get("links") or data.get("links") or []
+            merged = self.merge_devices("network", nodes)
+            self.mark_missing_offline("network", nodes)
             self.merge_links(links)
-            results["network"] = {"status": "ok", "nodes": len(nodes)}
+            results["network"] = {"status": "ok", "nodes": merged}
         else:
             results["network"] = {"status": "unreachable"}
 
@@ -646,7 +809,13 @@ async def handle_client(ws, hg: HomeGraphManager) -> None:
                 await ws.send(json.dumps({"ok": True, "data": hg.metadata()}))
 
             elif action == "gui_state":
-                # Composite action for GUI: returns devices + rooms + scenarios
+                # Composite action for GUI: returns devices + rooms + scenarios.
+                # params.refresh=true (bouton rafraichir) force un refresh_all avant la reponse.
+                if params.get("refresh"):
+                    try:
+                        await hg.refresh_all()
+                    except Exception as e:
+                        log.warning("gui_state: refresh_all echoue : %s", e)
                 await ws.send(json.dumps({
                     "ok": True,
                     "data": {
@@ -665,6 +834,19 @@ async def handle_client(ws, hg: HomeGraphManager) -> None:
         log.error("Handler error: %s", e)
 
 
+async def startup_refresh(hg: HomeGraphManager, delay_s: float = 2.0) -> None:
+    """Rafraichit le graphe au demarrage de HomeGraph (connecteurs + scan reseau)."""
+    if delay_s:
+        await asyncio.sleep(delay_s)
+    try:
+        result = await hg.refresh_all()
+        summary = {name: info.get("status", "?") for name, info in result.items()}
+        log.info("Startup refresh termine : %s (%d appareils, %d pieces, %d liens)",
+                 summary, len(hg._devices), len(hg._rooms), len(hg._links))
+    except Exception as e:
+        log.warning("Startup refresh echoue : %s", e)
+
+
 async def main() -> None:
     import argparse
     parser = argparse.ArgumentParser(description="EXO HomeGraph Manager")
@@ -675,7 +857,8 @@ async def main() -> None:
     ensure_single_instance(args.port, "homegraph")
     _v9 = init_v9("homegraph", args.port)
 
-    hg = HomeGraphManager()
+    state_path = os.getenv("EXO_HOMEGRAPH_STATE_FILE", str(DEFAULT_STATE_PATH))
+    hg = HomeGraphManager(state_path=state_path)
 
     server = await websockets.serve(
         lambda ws: handle_client(ws, hg),
@@ -683,6 +866,8 @@ async def main() -> None:
         ping_interval=None, ping_timeout=None,
     )
     log.info("HomeGraph running on ws://%s:%d", args.host, args.port)
+    # Premier chargement en arriere-plan : la liste des appareils est prete peu apres le demarrage.
+    asyncio.create_task(startup_refresh(hg))
     await asyncio.Future()
 
 

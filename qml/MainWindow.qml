@@ -394,7 +394,7 @@ ApplicationWindow {
                     }
                     onHomeRefreshRequested: {
                         if (typeof assistantManager !== 'undefined')
-                            assistantManager.requestHomeGraph()
+                            assistantManager.requestHomeGraph(true)
                     }
                     onScenarioRequested: function(name) {
                         if (typeof assistantManager !== 'undefined')

@@ -113,6 +113,7 @@ class Device:
     vendor: str = ""
     last_seen: float = field(default_factory=time.time)
     online: bool = True
+    missed_scans: int = 0
     # v2 extensions
     protocol: Protocol = Protocol.UNKNOWN
     connectivity: Connectivity = Connectivity.UNKNOWN

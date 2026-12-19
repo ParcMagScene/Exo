@@ -189,6 +189,173 @@ class TestHomeGraphManager:
         salon_devs = self.hg.list_devices_by_room("salon")
         assert len(salon_devs) == 1
 
+    def test_missing_network_device_stays_displayed_offline(self):
+        devices = [
+            {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+             "type": "plug", "name": "Prise 1", "vendor": "TP-Link", "online": True},
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.11", "source": "arp",
+             "type": "plug", "name": "Prise 2", "vendor": "TP-Link", "online": True},
+        ]
+        self.hg.merge_devices("network", devices)
+        # Premier scan incomplet : la prise absente reste en ligne.
+        merged = self.hg.merge_devices("network", devices[:1])
+        assert merged == 1
+        assert self.hg.mark_missing_offline("network", devices[:1]) == 0
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+
+        # Deuxième scan consécutif sans la prise : elle passe hors ligne.
+        offline = self.hg.mark_missing_offline("network", devices[:1])
+        assert offline == 1
+
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert "Prise 2" in by_name
+        assert by_name["Prise 1"]["online"] is True
+        assert by_name["Prise 2"]["online"] is False
+        for d in by_name.values():
+            assert d["type"] == "plug"
+            assert d["vendor"] == "TP-Link"
+            assert d["mac"].startswith("AA:BB:CC")
+            assert d["ip"].startswith("192.168.1.")
+
+        # Retour en ligne au scan suivant.
+        self.hg.merge_devices("network", devices)
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+
+    @pytest.mark.asyncio
+    async def test_refresh_all_marks_missing_network_device_offline(self):
+        devices = [
+            {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+             "type": "plug", "name": "Prise 1", "online": True},
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.11", "source": "arp",
+             "type": "plug", "name": "Prise 2", "online": True},
+        ]
+        self.hg.merge_devices("network", devices)
+
+        async def fake_query(name, action, params=None, timeout=0):
+            if name == "network" and action == "scan":
+                return {"ok": True, "data": {"devices": devices[:1], "topology": {"links": []}}}
+            return None
+
+        self.hg._query_connector = fake_query
+        # Un premier refresh incomplet : la prise absente reste en ligne.
+        await self.hg.refresh_all()
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+
+        # Deuxième refresh consécutif sans la prise : elle passe hors ligne.
+        await self.hg.refresh_all()
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 1"]["online"] is True
+        assert by_name["Prise 2"]["online"] is False
+
+    def test_online_device_needs_consecutive_missed_scans(self):
+        devices = [
+            {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+             "type": "plug", "name": "Prise 1", "online": True},
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.11", "source": "arp",
+             "type": "plug", "name": "Prise 2", "online": True},
+        ]
+        self.hg.merge_devices("network", devices)
+
+        # Un seul scan sans la prise : elle reste en ligne.
+        self.hg.mark_missing_offline("network", devices[:1])
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+
+        # Scan suivant où la prise est revue : le compteur repart à zéro.
+        self.hg.merge_devices("network", devices)
+        self.hg.mark_missing_offline("network", devices[:1])
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+
+        # Deux scans consécutifs sans elle : elle passe hors ligne.
+        self.hg.mark_missing_offline("network", devices[:1])
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is False
+
+        # Elle réapparaît : retour en ligne.
+        self.hg.merge_devices("network", devices)
+        by_name = {d["name"]: d for d in self.hg.list_devices()}
+        assert by_name["Prise 2"]["online"] is True
+        assert self.hg._devices[by_name["Prise 2"]["id_exo"]].missed_scans == 0
+
+    def test_offline_devices_saved_and_restored_at_startup(self, tmp_path):
+        import json
+        state_file = tmp_path / "homegraph_state.json"
+        hg = HomeGraphManager(state_path=state_file)
+        devices = [
+            {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+             "type": "shutter", "name": "Somfy box", "vendor": "Espressif Inc.",
+             "online": True},
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.11", "source": "arp",
+             "type": "litter", "name": "Litière Titus", "vendor": "Espressif Inc.",
+             "online": True},
+        ]
+        hg.merge_devices("network", devices)
+
+        # Un seul scan manqué : l'appareil reste en ligne, rien hors ligne à sauver.
+        hg.mark_missing_offline("network", devices[:1])
+        if state_file.exists():
+            assert json.loads(state_file.read_text(encoding="utf-8"))["devices"] == []
+
+        # Deuxième scan manqué : l'appareil passe hors ligne et est sauvegardé.
+        hg.mark_missing_offline("network", devices[:1])
+        saved = json.loads(state_file.read_text(encoding="utf-8"))
+        assert [d["name"] for d in saved["devices"]] == ["Litière Titus"]
+
+        # Redémarrage simulé : l'appareil hors ligne est restauré avec ses champs.
+        hg2 = HomeGraphManager(state_path=state_file)
+        restored = hg2.list_devices()
+        assert len(restored) == 1
+        dev = restored[0]
+        assert dev["name"] == "Litière Titus"
+        assert dev["online"] is False
+        assert dev["type"] == "litter"
+        assert dev["vendor"] == "Espressif Inc."
+        assert dev["mac"] == "AA:BB:CC:DD:EE:02"
+        assert dev["ip"] == "192.168.1.11"
+        assert dev["source"] == "network"
+
+        # L'appareil revient : il repasse en ligne et sort du fichier hors ligne.
+        hg2.merge_devices("network", devices)
+        by_name = {d["name"]: d for d in hg2.list_devices()}
+        assert by_name["Litière Titus"]["online"] is True
+        saved = json.loads(state_file.read_text(encoding="utf-8"))
+        assert saved["devices"] == []
+
+    @pytest.mark.asyncio
+    async def test_startup_refresh_keeps_restored_offline_device(self, tmp_path):
+        from domotique.homegraph_server import startup_refresh
+        state_file = tmp_path / "homegraph_state.json"
+        devices = [
+            {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.10", "source": "arp",
+             "type": "plug", "name": "Prise 1", "online": True},
+            {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.11", "source": "arp",
+             "type": "litter", "name": "Litière Titus", "online": True},
+        ]
+        hg = HomeGraphManager(state_path=state_file)
+        hg.merge_devices("network", devices)
+        hg.mark_missing_offline("network", devices[:1])
+        hg.mark_missing_offline("network", devices[:1])
+
+        # Au redemarrage, le scan reseau ne voit que la Prise 1.
+        hg2 = HomeGraphManager(state_path=state_file)
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if connector == "network" and action == "scan":
+                return {"ok": True, "data": {"devices": devices[:1], "topology": {"links": []}}}
+            return None
+
+        hg2._query_connector = fake_query
+        await startup_refresh(hg2, delay_s=0)
+
+        by_name = {d["name"]: d for d in hg2.list_devices()}
+        assert "Litière Titus" in by_name
+        assert by_name["Litière Titus"]["online"] is False
+        assert by_name["Prise 1"]["online"] is True
+
     def test_merge_links(self):
         links = [
             {"from_id": "dev1", "to_id": "router", "type": "wifi"},
@@ -649,7 +816,6 @@ class TestARPScanner:
 
         assert [r["ip"] for r in results] == ["192.168.1.1", "192.168.1.40"]
         assert self.scanner.gateway_ip == "192.168.1.1"
-
 
     @pytest.mark.asyncio
     async def test_scan_sweeps_subnet_before_arp_read(self):
@@ -1483,6 +1649,189 @@ class TestServiceV2Capabilities:
         meta = svc.metadata()
         assert meta["name"] == "network_map"
         assert meta["version"] == "v2"
+
+
+# ═══════════════════════════════════════════════════════
+#  Tests HomeGraph — sources des appareils et routage
+# ═══════════════════════════════════════════════════════
+
+class TestHomeGraphRouting:
+    @pytest.mark.asyncio
+    async def test_refresh_all_keeps_source_and_reads_network_keys(self):
+        hg = HomeGraphManager()
+        queried = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            queried.append(connector)
+            if action == "list_devices":
+                payloads = {
+                    "domotic": [
+                        {"id_origin": "ha:light.salon", "source": "hue", "type": "light",
+                         "name": "Lampe salon", "capabilities": ["on_off"], "state": {"on": True}},
+                        {"id_origin": "ha:switch.prise", "source": "tapo", "type": "plug",
+                         "name": "Prise", "capabilities": ["on_off"], "state": {"on": False}},
+                    ],
+                    "camera": [
+                        {"id_origin": "ezviz:CAM1", "source": "ezviz", "type": "camera",
+                         "name": "Cam salon", "capabilities": ["snapshot"], "state": {}},
+                    ],
+                    "samsung": [
+                        {"id_origin": "samsung:tv1", "source": "samsung", "type": "tv",
+                         "name": "TV", "capabilities": ["on_off"], "state": {"on": False}},
+                    ],
+                    "echo": [
+                        {"id_origin": "echo:1", "source": "echo", "type": "speaker",
+                         "name": "Echo", "capabilities": ["volume"], "state": {}},
+                    ],
+                }
+                return {"ok": True, "data": {"devices": payloads.get(connector, [])}}
+            if connector == "network" and action == "scan":
+                return {"ok": True, "data": {
+                    "devices": [
+                        {"ip": "192.168.1.10", "mac": "EC:B5:FA:94:86:4B", "vendor": "Signify",
+                         "type": "light", "online": True, "source": "arp",
+                         "hostname": "hue.home"},
+                    ],
+                    "topology": {
+                        "nodes": [{"id": "EC:B5:FA:94:86:4B"}],
+                        "links": [{"from_id": "EC:B5:FA:94:86:4B",
+                                   "to_id": "C8:7F:2B:C5:2F:D0", "type": "iot"}],
+                    },
+                }}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        result = await hg.refresh_all()
+
+        by_origin = {d["id_origin"]: d for d in hg.list_devices()}
+        assert by_origin["ha:light.salon"]["source"] == "hue"
+        assert by_origin["ha:switch.prise"]["source"] == "tapo"
+        assert by_origin["ezviz:CAM1"]["source"] == "ezviz"
+        assert by_origin["samsung:tv1"]["source"] == "samsung"
+        assert by_origin["echo:1"]["source"] == "echo"
+        assert "voltalis" not in queried
+        net = by_origin["EC:B5:FA:94:86:4B"]
+        assert net["source"] == "network"
+        assert net["name"] == "hue.home"
+        assert len(hg.get_network_links()) == 1
+        assert result["network"] == {"status": "ok", "nodes": 1}
+
+    @pytest.mark.asyncio
+    async def test_apply_command_routes_to_device_connector(self):
+        hg = HomeGraphManager()
+        routed = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if action == "apply_command":
+                routed.append((connector, params["device_id"], params["command"]))
+                return {"ok": True, "data": {"state": {"on": True}}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        hg.merge_devices("domotic", [
+            {"id_origin": "ha:light.salon", "source": "hue", "type": "light",
+             "name": "L", "state": {}},
+            {"id_origin": "ha:switch.p", "source": "tapo", "type": "plug",
+             "name": "P", "state": {}},
+        ])
+        hg.merge_devices("camera", [
+            {"id_origin": "ezviz:CAM1", "source": "ezviz", "type": "camera",
+             "name": "C", "state": {}},
+        ])
+        # Appareil sans champ "source" : la source vient du connecteur.
+        hg.merge_devices("samsung", [
+            {"id_origin": "samsung:tv1", "type": "tv", "name": "TV", "state": {}},
+        ])
+        hg.merge_devices("echo", [
+            {"id_origin": "echo:1", "source": "echo", "type": "speaker",
+             "name": "E", "state": {}},
+        ])
+
+        by_origin = {d["id_origin"]: d["id_exo"] for d in hg.list_devices()}
+        expected = [
+            ("ha:light.salon", "domotic"),
+            ("ha:switch.p", "domotic"),
+            ("ezviz:CAM1", "camera"),
+            ("samsung:tv1", "samsung"),
+            ("echo:1", "echo"),
+        ]
+        for origin, _connector in expected:
+            res = await hg.apply_command(by_origin[origin], "turn_on")
+            assert res["ok"] is True
+
+        assert routed == [(connector, origin, "turn_on") for origin, connector in expected]
+
+    @pytest.mark.asyncio
+    async def test_startup_refresh_fills_homegraph(self):
+        from domotique.homegraph_server import startup_refresh
+
+        hg = HomeGraphManager()
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            if connector == "domotic" and action == "list_devices":
+                return {"ok": True, "data": {"devices": [
+                    {"id_origin": "ha:light.salon", "source": "hue", "type": "light",
+                     "name": "Lampe salon", "state": {"on": True}},
+                ]}}
+            if connector == "network" and action == "scan":
+                return {"ok": True, "data": {"devices": [], "topology": {"links": []}}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+        await startup_refresh(hg, delay_s=0)
+        devs = hg.list_devices()
+        assert len(devs) == 1
+        assert devs[0]["source"] == "hue"
+
+    @pytest.mark.asyncio
+    async def test_gui_state_refresh_runs_refresh_all(self):
+        import json
+        from domotique.homegraph_server import handle_client
+
+        hg = HomeGraphManager()
+        calls = []
+
+        async def fake_query(connector, action, params=None, timeout=None):
+            calls.append(connector)
+            if connector == "domotic" and action == "list_devices":
+                return {"ok": True, "data": {"devices": [
+                    {"id_origin": "ha:light.salon", "source": "hue", "type": "light",
+                     "name": "Lampe salon", "state": {"on": True}},
+                ]}}
+            return None
+
+        hg._query_connector = fake_query  # type: ignore[method-assign]
+
+        class FakeWS:
+            def __init__(self, messages):
+                self._messages = list(messages)
+                self.sent = []
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if not self._messages:
+                    raise StopAsyncIteration
+                return self._messages.pop(0)
+
+            async def send(self, raw):
+                self.sent.append(json.loads(raw))
+
+        # Sans refresh : lecture memoire uniquement, aucun connecteur appele.
+        ws = FakeWS([json.dumps({"action": "gui_state"})])
+        await handle_client(ws, hg)
+        assert ws.sent[1]["data"]["devices"] == []
+        assert calls == []
+
+        # Avec refresh (bouton rafraichir) : refresh_all puis liste remplie.
+        ws = FakeWS([json.dumps({"action": "gui_state", "params": {"refresh": True}})])
+        await handle_client(ws, hg)
+        assert "domotic" in calls
+        devices = ws.sent[1]["data"]["devices"]
+        assert len(devices) == 1
+        assert devices[0]["source"] == "hue"
+        assert devices[0]["name"] == "Lampe salon"
 
 
 class TestHomeGraphNoVoltalis:
