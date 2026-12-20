@@ -860,7 +860,12 @@ class HomeGraphManager:
                     self._events.on_event(id_exo, dev.state)
                 )
             return {"ok": True, "state": dev.state}
-        return {"ok": False, "error": resp.get("error", "Command failed") if resp else "Unreachable"}
+        if not resp:
+            return {"ok": False, "error": "Unreachable"}
+        result = {"ok": False, "error": resp.get("error", "Command failed")}
+        if resp.get("state") is not None:
+            result["state"] = resp["state"]
+        return result
 
 
 # ═══════════════════════════════════════════════════════

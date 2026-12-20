@@ -40,6 +40,12 @@ HA_TOKEN = os.getenv("EXO_HA_TOKEN") or os.getenv("HA_TOKEN", "")      # Long-li
 # Duree de cache des registres HA (secondes).
 REGISTRY_TTL = 60.0
 
+# Confirmation d'une commande : relecture de l'etat reel dans HA.
+# Duree max : COMMAND_CONFIRM_POLL * COMMAND_CONFIRM_ATTEMPTS (~6 s).
+COMMAND_CONFIRM_POLL = 0.3
+COMMAND_CONFIRM_DELAY = 1.0
+COMMAND_CONFIRM_ATTEMPTS = 20
+
 
 class DomoticService:
     """Couche d'abstraction domotique (Home Assistant ou direct)."""
@@ -287,19 +293,54 @@ class DomoticService:
         return None
 
     @staticmethod
-    def _resulting_state(domain: str, payload: dict) -> dict:
-        """Etat local resultant d'une commande envoyee a HA."""
-        if domain != "cover":
-            return dict(payload)
-        if "position" in payload:
-            position = int(payload["position"])
-            return {"on": position > 0, "position": position}
-        command = payload.get("command")
-        if command == "open":
-            return {"on": True}
-        if command == "close":
-            return {"on": False, "position": 0}
-        return {}
+    def _ha_relevant_state(entity: dict) -> dict:
+        """Partie de l'etat HA utile pour comparer avant/apres commande."""
+        attrs = entity.get("attributes") or {}
+        return {
+            "state": str(entity.get("state") or ""),
+            "brightness": attrs.get("brightness"),
+            "color_temp": attrs.get("color_temp"),
+            "rgb_color": attrs.get("rgb_color"),
+            "volume_level": attrs.get("volume_level"),
+            "temperature": attrs.get("temperature"),
+            "source": attrs.get("source"),
+            "current_position": attrs.get("current_position"),
+        }
+
+    @staticmethod
+    def _ha_command_ok(domain: str, payload: dict,
+                       before: dict | None, after: dict) -> bool:
+        """Verifie que l'etat reel dans HA correspond a la commande envoyee."""
+        st = str(after.get("state") or "")
+        attrs = after.get("attributes") or {}
+        before_attrs = (before or {}).get("attributes") or {}
+        if domain == "cover":
+            if "position" in payload:
+                try:
+                    target = int(payload["position"])
+                except (TypeError, ValueError):
+                    return True
+                cur = attrs.get("current_position")
+                if cur == target:
+                    return True
+                # Volet encore en mouvement, apres avoir quitte sa position.
+                return (st in ("opening", "closing")
+                        and before_attrs.get("current_position") != cur)
+            command = str(payload.get("command", ""))
+            if command in ("open", "open_cover") or payload.get("on") is True:
+                return st in ("open", "opening")
+            if command in ("close", "close_cover") or payload.get("on") is False:
+                return st in ("closed", "closing")
+            return True  # stop / toggle : pas d'etat cible verifiable
+        if "on" in payload:
+            if st in ("unavailable", "unknown"):
+                return False
+            return (st == "on") == bool(payload["on"])
+        # Attribut seul (luminosite, volume, temperature...) : l'entite doit
+        # avoir change par rapport a l'etat d'avant la commande.
+        return before is not None and (
+            DomoticService._ha_relevant_state(after)
+            != DomoticService._ha_relevant_state(before))
 
     async def set_state(self, device_id: str, payload: dict) -> dict:
         """Set state of a device via HA services."""
@@ -341,10 +382,36 @@ class DomoticService:
         if "volume" in payload:
             service_data["volume_level"] = payload["volume"] / 100
 
+        before = await self._ha_get(f"states/{eid}")
         result = await self._ha_post(f"services/{service}", service_data)
-        if result is not None:
-            return {"ok": True, "state": self._resulting_state(domain, payload)}
-        return {"ok": False, "error": "Échec de l'appel au service HA"}
+        if result is None:
+            return {"ok": False, "error": "Échec de l'appel au service HA"}
+
+        # Confirmation : HA peut accepter la commande puis echouer ensuite
+        # (ex. volet Somfy en ACCESS_DENIED). On relit l'etat reel peu apres.
+        after: dict | None = None
+        ok = False
+        for attempt in range(1, COMMAND_CONFIRM_ATTEMPTS + 1):
+            await asyncio.sleep(COMMAND_CONFIRM_POLL)
+            current = await self._ha_get(f"states/{eid}")
+            if current is None:
+                continue
+            after = current
+            ok = self._ha_command_ok(domain, payload, before, after)
+            transient = str(after.get("state") or "") in ("opening", "closing")
+            if ok and not transient:
+                break
+            if (not transient
+                    and attempt * COMMAND_CONFIRM_POLL >= COMMAND_CONFIRM_DELAY):
+                break  # etat stable mais different de la cible : echec
+        if after is None:
+            return {"ok": False, "error": "État réel illisible dans Home Assistant"}
+        real_state, _ = ha_state_from_entity(eid, after)
+        if ok:
+            return {"ok": True, "state": real_state}
+        return {"ok": False,
+                "error": "La commande n'a pas eu d'effet (état inchangé)",
+                "state": real_state}
 
     async def list_areas(self) -> list[dict]:
         """List HA areas (rooms)."""

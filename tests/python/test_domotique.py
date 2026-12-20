@@ -2118,17 +2118,101 @@ class TestDomoticServiceHARegistries:
         assert "position" in dev["capabilities"]
         assert dev["state"] == {"on": True, "position": 42}
 
-    def test_cover_command_resulting_state(self):
-        assert DomoticService._resulting_state("cover", {"position": 65}) == {
-            "on": True, "position": 65}
-        assert DomoticService._resulting_state("cover", {"position": 0}) == {
-            "on": False, "position": 0}
-        assert DomoticService._resulting_state("cover", {"command": "open"}) == {
-            "on": True}
-        assert DomoticService._resulting_state("cover", {"command": "close"}) == {
-            "on": False, "position": 0}
-        assert DomoticService._resulting_state("cover", {"command": "stop"}) == {}
-        assert DomoticService._resulting_state("light", {"on": True}) == {"on": True}
+    def test_ha_command_ok_cover(self):
+        before = {"state": "closed", "attributes": {"current_position": 0}}
+        # Position atteinte : succes.
+        assert DomoticService._ha_command_ok(
+            "cover", {"position": 50}, before,
+            {"state": "open", "attributes": {"current_position": 50}}) is True
+        # Volet en mouvement : la position a quitte sa valeur initiale.
+        assert DomoticService._ha_command_ok(
+            "cover", {"position": 50}, before,
+            {"state": "opening", "attributes": {"current_position": 20}}) is True
+        # Echec Somfy : HA revient a l'etat initial, rien n'a bouge.
+        assert DomoticService._ha_command_ok(
+            "cover", {"position": 50}, before,
+            {"state": "closed", "attributes": {"current_position": 0}}) is False
+        assert DomoticService._ha_command_ok(
+            "cover", {"command": "open"}, before,
+            {"state": "closed", "attributes": {"current_position": 0}}) is False
+        assert DomoticService._ha_command_ok(
+            "cover", {"command": "open"}, before,
+            {"state": "opening", "attributes": {"current_position": 10}}) is True
+        # Deja ferme : la demande de fermeture est deja satisfaite.
+        assert DomoticService._ha_command_ok(
+            "cover", {"command": "close"}, before,
+            {"state": "closed", "attributes": {"current_position": 0}}) is True
+        assert DomoticService._ha_command_ok(
+            "cover", {"command": "stop"}, before,
+            {"state": "opening", "attributes": {"current_position": 10}}) is True
+
+    def test_ha_command_ok_light(self):
+        assert DomoticService._ha_command_ok(
+            "light", {"on": True}, {"state": "off"}, {"state": "on"}) is True
+        assert DomoticService._ha_command_ok(
+            "light", {"on": True}, {"state": "off"}, {"state": "off"}) is False
+        # Attribut seul : l'etat doit avoir change.
+        before = {"state": "on", "attributes": {"brightness": 100}}
+        assert DomoticService._ha_command_ok(
+            "light", {"brightness": 80}, before,
+            {"state": "on", "attributes": {"brightness": 200}}) is True
+        assert DomoticService._ha_command_ok(
+            "light", {"brightness": 80}, before,
+            {"state": "on", "attributes": {"brightness": 100}}) is False
+
+    @pytest.mark.asyncio
+    async def test_set_state_cover_no_effect_returns_error(self, monkeypatch):
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_POLL", 0.01)
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_DELAY", 0.0)
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_ATTEMPTS", 3)
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        closed = {"entity_id": "cover.baie", "state": "closed",
+                  "attributes": {"current_position": 0}}
+        sent = {}
+
+        async def fake_get(endpoint):
+            return closed
+
+        async def fake_post(endpoint, data):
+            sent["endpoint"] = endpoint
+            sent["position"] = data.get("position")
+            return []
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_ha_post", fake_post)
+        res = await svc.set_state("ha:cover.baie", {"position": 50})
+        assert sent == {"endpoint": "services/cover/set_cover_position",
+                        "position": 50}
+        assert res["ok"] is False
+        assert res["state"] == {"on": False, "position": 0}
+        assert "error" in res
+
+    @pytest.mark.asyncio
+    async def test_set_state_cover_moving_returns_real_state(self, monkeypatch):
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_POLL", 0.01)
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_DELAY", 0.0)
+        monkeypatch.setattr("domotique.domotic_service.COMMAND_CONFIRM_ATTEMPTS", 5)
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        reads = [
+            {"state": "closed", "attributes": {"current_position": 0}},
+            {"state": "opening", "attributes": {"current_position": 20}},
+            {"state": "open", "attributes": {"current_position": 50}},
+        ]
+
+        async def fake_get(endpoint):
+            return reads.pop(0)
+
+        async def fake_post(endpoint, data):
+            return []
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_ha_post", fake_post)
+        res = await svc.set_state("ha:cover.baie", {"position": 50})
+        assert res == {"ok": True, "state": {"on": True, "position": 50}}
 
     def test_entity_none_attributes_do_not_crash(self):
         svc = DomoticService()
