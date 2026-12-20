@@ -2082,6 +2082,105 @@ class TestHomeGraphHALinks:
         assert "link_ha_entity" in hg.capabilities()
         assert hg.metadata()["ha_links_count"] == 1
 
+    def test_automation_not_linked(self, tmp_path):
+        # Fichier de liens vide : independant de la config locale.
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:switch.hue_bridge_automation_quitter_le_domicile",
+            source="hue", type="automation", name="Quitter le domicile",
+            capabilities=["on_off"], state={"on": True},
+            mac="aa:bb:cc:dd:ee:01", ip="192.168.1.10",
+        )])
+        hg.merge_devices("network", [self._net_device(type="plug")])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == ""
+        assert "on_off" not in net["capabilities"]
+        assert hg.get_ha_links() == {}
+
+    def test_sensor_not_linked(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:sensor.orange_livebox_upload_speed",
+            source="other", type="sensor", name="Orange Livebox Upload speed",
+            capabilities=[], state={},
+            mac="aa:bb:cc:dd:ee:01", ip="192.168.1.10",
+        )])
+        hg.merge_devices("network", [self._net_device(type="plug")])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == ""
+        assert "on_off" not in net["capabilities"]
+        assert hg.get_ha_links() == {}
+
+    def test_bridge_not_linked(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            type="light", mac="aa:bb:cc:dd:ee:01", ip="192.168.1.10",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            type="bridge", name="Philips HUE HUB",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == ""
+        assert "on_off" not in net["capabilities"]
+        assert hg.get_ha_links() == {}
+
+    def test_router_not_linked(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            type="plug", mac="aa:bb:cc:dd:ee:01", ip="192.168.1.10",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            type="router", name="Livebox",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == ""
+        assert "on_off" not in net["capabilities"]
+        assert hg.get_ha_links() == {}
+
+    def test_manual_link_not_overwritten(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.register_ha_link(mac="AA:BB:CC:DD:EE:01", ip="192.168.1.10",
+                            entity_id="cover.salon_baie_vitree")
+        hg.merge_devices("domotic", [self._ha_light(
+            mac="aa:bb:cc:dd:ee:01", ip="192.168.1.10",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            type="shutter", name="Somfy box",
+        )])
+        hg.sync_ha_links()
+        links = hg.get_ha_links()
+        assert links["mac:AA:BB:CC:DD:EE:01"] == "ha:cover.salon_baie_vitree"
+        assert links["ip:192.168.1.10"] == "ha:cover.salon_baie_vitree"
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:cover.salon_baie_vitree"
+
+    def test_tv_linked_to_media_player(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:media_player.tele_tq65qe1dauxxc",
+            source="other", type="tv", name="Télé (TQ65QE1DAUXXC)",
+            capabilities=["mute", "on_off", "source", "volume"],
+            state={"on": True, "volume": 15},
+            mac="28:e6:a9:61:c9:7a", ip="192.168.1.16",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="28:E6:A9:61:C9:7A", ip="192.168.1.16", type="tv",
+            name="Télévision",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:media_player.tele_tq65qe1dauxxc"
+        assert {"mute", "on_off", "source", "volume"} <= set(net["capabilities"])
+        assert net["state"]["on"] is True
+        assert net["state"]["volume"] == 15
+        links = hg.get_ha_links()
+        assert links["mac:28:E6:A9:61:C9:7A"] == "ha:media_player.tele_tq65qe1dauxxc"
+        assert links["ip:192.168.1.16"] == "ha:media_player.tele_tq65qe1dauxxc"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests DomoticService — MAC/IP depuis les registres HA
