@@ -210,6 +210,22 @@ class DomoticService:
     # Entites Tapo secondaires (reglages de la prise) et capteurs des
     # appareils Tapo : masques de la liste des appareils.
     TAPO_HIDDEN_SUFFIXES = ("_led", "_auto_off_enabled", "_auto_update_enabled")
+    # Capteurs systeme Home Assistant (integrations sun, backup) : ils ne
+    # correspondent a aucun equipement reel et sont masques de la page Appareils.
+    SYSTEM_SENSOR_PLATFORMS = ("sun", "backup")
+    # Repli si le registre HA n'est pas charge : identifiants par defaut exacts.
+    SYSTEM_SENSOR_IDS = (
+        "sensor.backup_backup_manager_state",
+        "sensor.backup_last_attempted_automatic_backup",
+        "sensor.backup_last_successful_automatic_backup",
+        "sensor.backup_next_scheduled_automatic_backup",
+        "sensor.sun_next_dawn",
+        "sensor.sun_next_dusk",
+        "sensor.sun_next_midnight",
+        "sensor.sun_next_noon",
+        "sensor.sun_next_rising",
+        "sensor.sun_next_setting",
+    )
 
     def _ha_entity_vendor(self, eid: str) -> str:
         """Fabricant d'une entite HA depuis le registre des appareils."""
@@ -228,8 +244,20 @@ class DomoticService:
             return True
         return "tp-link" in self._ha_entity_vendor(eid).lower()
 
+    def _ha_entity_is_system_sensor(self, eid: str) -> bool:
+        """Vrai si l'entite est un capteur systeme HA (Sun, Backup)."""
+        if not eid.startswith("sensor."):
+            return False
+        platform = str(self._entity_registry.get(eid, {}).get("platform") or "")
+        if platform.lower() in self.SYSTEM_SENSOR_PLATFORMS:
+            return True
+        return eid in self.SYSTEM_SENSOR_IDS
+
     def _ha_entity_hidden(self, eid: str) -> bool:
-        """Masque les entites Tapo secondaires et les capteurs d'appareils Tapo."""
+        """Masque les capteurs systeme, les entites Tapo secondaires et les
+        capteurs d'appareils Tapo."""
+        if self._ha_entity_is_system_sensor(eid):
+            return True
         if not (eid.startswith("sensor.") or eid.endswith(self.TAPO_HIDDEN_SUFFIXES)):
             return False
         return self._ha_entity_is_tapo(eid)

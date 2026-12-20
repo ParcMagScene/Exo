@@ -2644,6 +2644,43 @@ class TestDomoticServiceHARegistries:
                        "ha:sensor.platine_voltage"):
             assert hidden not in ids
 
+    def test_system_sensors_hidden(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "sensor.sun_next_dawn": {
+                "entity_id": "sensor.sun_next_dawn", "platform": "sun"},
+            "sensor.backup_last_successful_automatic_backup": {
+                "entity_id": "sensor.backup_last_successful_automatic_backup",
+                "platform": "backup"},
+            "sensor.sunrise": {
+                "entity_id": "sensor.sunrise", "platform": "template"},
+            "sensor.sun_power": {
+                "entity_id": "sensor.sun_power", "platform": "template"},
+            "sensor.backup_temperature": {
+                "entity_id": "sensor.backup_temperature", "platform": "template"},
+        }
+        # Capteurs systeme Sun et Backup : masques.
+        assert svc._ha_entity_hidden("sensor.sun_next_dawn") is True
+        assert svc._ha_entity_hidden(
+            "sensor.backup_last_successful_automatic_backup") is True
+        # Capteurs utilisateur dont le nom ressemble a un capteur systeme : visibles.
+        assert svc._ha_entity_hidden("sensor.sunrise") is False
+        assert svc._ha_entity_hidden("sensor.sun_power") is False
+        assert svc._ha_entity_hidden("sensor.backup_temperature") is False
+        assert svc._ha_entity_hidden("sensor.livebox_debit") is False
+
+    def test_system_sensors_hidden_without_registry(self):
+        svc = DomoticService()
+        # Identifiants par defaut des integrations Sun et Backup : masques.
+        assert svc._ha_entity_hidden("sensor.sun_next_dusk") is True
+        assert svc._ha_entity_hidden("sensor.backup_backup_manager_state") is True
+        # Capteurs utilisateur avec un nom proche : visibles.
+        assert svc._ha_entity_hidden("sensor.sun_power") is False
+        assert svc._ha_entity_hidden("sensor.backup_temperature") is False
+        assert svc._ha_entity_hidden("sensor.livebox_debit") is False
+        # Une entite qui n'est pas un capteur n'est pas masquee.
+        assert svc._ha_entity_hidden("switch.sun_next_dusk") is False
+
     def test_tapo_fallback_uses_device_manufacturer(self):
         svc = DomoticService()
         svc._entity_registry = {
