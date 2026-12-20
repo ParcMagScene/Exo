@@ -129,6 +129,18 @@ class HomeGraphManager:
     def list_devices(self) -> list[dict]:
         return [d.to_dict() for d in self._devices.values()]
 
+    def list_gui_devices(self) -> list[dict]:
+        """Page Appareils : masque la carte HA quand une carte reseau est
+        deja liee a la meme entite HA (evite le doublon)."""
+        linked = {
+            d.ha_entity for d in self._devices.values()
+            if d.source == DeviceSource.NETWORK and d.ha_entity
+        }
+        return [
+            d.to_dict() for d in self._devices.values()
+            if not (d.id_origin.startswith("ha:") and d.id_origin in linked)
+        ]
+
     def list_devices_by_room(self, room_id: str) -> list[dict]:
         room = self._rooms.get(room_id)
         if not room:
@@ -559,7 +571,11 @@ class HomeGraphManager:
             if ha is not None:
                 net.capabilities |= set(ha.capabilities)
                 net.state.update(ha.state)
-                if net.type == DeviceType.UNKNOWN and ha.type != DeviceType.UNKNOWN:
+                if ha.type == DeviceType.LIGHT:
+                    # Ampoule vue "plug" par le scan reseau : la carte reseau
+                    # suit le type de l'entite HA liee.
+                    net.type = DeviceType.LIGHT
+                elif net.type == DeviceType.UNKNOWN and ha.type != DeviceType.UNKNOWN:
                     net.type = ha.type
             net.ha_entity = ref
             after = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
@@ -1141,7 +1157,7 @@ async def handle_client(ws, hg: HomeGraphManager) -> None:
                 await ws.send(json.dumps({
                     "ok": True,
                     "data": {
-                        "devices": hg.list_devices(),
+                        "devices": hg.list_gui_devices(),
                         "rooms": hg.list_rooms(),
                         "scenarios": hg.list_scenarios(),
                     },
