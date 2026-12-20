@@ -617,6 +617,12 @@ class HomeGraphManager:
                     existing.name = raw["name"]
                 if raw.get("vendor"):
                     existing.vendor = raw["vendor"]
+                new_room = raw.get("room_id", "")
+                if new_room and new_room != existing.room_id:
+                    old = self._rooms.get(existing.room_id)
+                    if old and existing.id_exo in old.device_ids:
+                        old.device_ids.remove(existing.id_exo)
+                    existing.room_id = new_room
                 try:
                     existing.type = DeviceType(raw.get("type", existing.type.value))
                 except ValueError:
@@ -652,11 +658,12 @@ class HomeGraphManager:
                 )
                 self._devices[id_exo] = dev
 
-                # Auto-assign to room if specified
-                if dev.room_id and dev.room_id in self._rooms:
-                    room = self._rooms[dev.room_id]
-                    if id_exo not in room.device_ids:
-                        room.device_ids.append(id_exo)
+            # Auto-assign to room if specified (creation et mise a jour).
+            cur = existing or dev
+            if cur.room_id and cur.room_id in self._rooms:
+                room = self._rooms[cur.room_id]
+                if cur.id_exo not in room.device_ids:
+                    room.device_ids.append(cur.id_exo)
 
             count += 1
         if count:
@@ -849,9 +856,11 @@ class HomeGraphManager:
             if resp.get("ok"):
                 devices = resp.get("data", {}).get("devices", [])
                 rooms = resp.get("data", {}).get("rooms", [])
-                merged = self.merge_devices(name, devices)
+                # Rooms avant devices : merge_devices range chaque appareil
+                # dans sa room (device_ids) des que la room existe.
                 if rooms:
                     self.merge_rooms(rooms)
+                merged = self.merge_devices(name, devices)
                 results[name] = {"status": "ok", "merged": merged}
             else:
                 results[name] = {"status": "error", "msg": resp.get("error", "")}

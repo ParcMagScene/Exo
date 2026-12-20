@@ -309,7 +309,16 @@ Item {
                                         Layout.fillWidth: true
                                     }
                                     Text {
-                                        text: "Type : " + root.deviceTypeLabel(modelData.type)
+                                        text: {
+                                            var r = "—";
+                                            for (var i = 0; i < root.rooms.length; i++) {
+                                                if (root.rooms[i].id === modelData.room_id && root.rooms[i].name) {
+                                                    r = root.rooms[i].name;
+                                                    break;
+                                                }
+                                            }
+                                            return "Pièce : " + r + " · Type : " + root.deviceTypeLabel(modelData.type);
+                                        }
                                         font.pixelSize: Theme.fontXS
                                         color: Theme.textSecondary
                                         elide: Text.ElideRight
