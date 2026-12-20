@@ -67,6 +67,9 @@ class DeviceType(str, Enum):
     NAS = "nas"
     LITTER = "litter"
     SHUTTER = "shutter"
+    AUTOMATION = "automation"
+    SWITCH = "switch"
+    BRIDGE = "bridge"
     UNKNOWN = "unknown"
 
 

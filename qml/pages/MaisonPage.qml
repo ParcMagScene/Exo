@@ -26,10 +26,11 @@ Item {
     function deviceIcon(device) {
         var icons = {
             "light": "💡", "plug": "🔌", "camera": "📷",
-            "tv": "📺", "soundbar": "🔊", "speaker": "🔈",
+            "tv": "📺", "soundbar": "🔊", "speaker": "🔈", "bridge": "🌉",
             "heater": "🌡️", "sensor": "📡", "router": "📶",
             "pc": "💻", "phone": "📱", "nas": "💾",
             "printer": "🖨️", "litter": "🐾", "shutter": "🪟",
+            "automation": "⚙️", "switch": "🔘",
             "blinds": "🪟", "vacuum": "🧹", "lock": "🔒",
             "door": "🚪", "fan": "🌀", "irrigation": "💧",
             "iot": "📦"
@@ -48,9 +49,11 @@ Item {
         var labels = {
             "light": "Lumière", "plug": "Prise", "camera": "Caméra",
             "tv": "Télévision", "soundbar": "Barre de son", "speaker": "Enceinte",
+            "bridge": "Pont",
             "heater": "Chauffage", "sensor": "Capteur", "router": "Routeur",
             "pc": "Ordinateur", "phone": "Téléphone", "nas": "NAS",
             "printer": "Imprimante", "litter": "Litière", "shutter": "Volet",
+            "automation": "Automatisation", "switch": "Interrupteur",
             "blinds": "Volet", "vacuum": "Aspirateur", "lock": "Serrure",
             "door": "Porte", "fan": "Ventilateur", "irrigation": "Arrosage",
             "iot": "Objet connecté", "unknown": "Inconnu"

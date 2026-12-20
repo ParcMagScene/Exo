@@ -221,6 +221,18 @@ class DomoticService:
             "cover": "shutter",
         }
         dtype = type_map.get(domain, "unknown")
+        if domain == "switch":
+            # Interrupteurs Hue (automatisations, capteurs), pas des prises.
+            if "automation" in eid:
+                dtype = "automation"
+            elif eid.endswith("_enabled"):
+                dtype = "switch"
+        elif domain == "media_player":
+            label = f"{eid} {attrs.get('friendly_name', '')}".lower()
+            if "soundbar" in label or "barre de son" in label:
+                dtype = "soundbar"
+            elif any(k in label for k in ("tele", "télé", "tv")):
+                dtype = "tv"
 
         # Capabilities
         caps: list[str] = []

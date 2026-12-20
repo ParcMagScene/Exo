@@ -580,7 +580,7 @@ class TestDeviceClassifier:
 
     def test_classify_by_service_mdns(self):
         dev = {"type": "unknown", "services": ["_hue._tcp"]}
-        assert self.cls.classify(dev) == "light"
+        assert self.cls.classify(dev) == "bridge"
 
     def test_classify_by_ssdp_manufacturer(self):
         dev = {"type": "unknown", "ssdp_manufacturer": "Samsung TV"}
@@ -592,7 +592,17 @@ class TestDeviceClassifier:
 
     def test_classify_by_vendor(self):
         dev = {"type": "unknown", "vendor": "Philips Lighting"}
-        assert self.cls.classify(dev) == "light"
+        assert self.cls.classify(dev) == "bridge"
+
+    def test_classify_hue_bridge_by_name(self):
+        dev = {"type": "unknown", "name": "Philips HUE HUB"}
+        assert self.cls.classify(dev) == "bridge"
+
+    def test_classify_soundbar_by_name(self):
+        for name in ("Barre de son", "Soundbar Salon"):
+            dev = {"type": "unknown", "name": name,
+                   "vendor": "Samsung Electronics Co.,Ltd"}
+            assert self.cls.classify(dev) == "soundbar"
 
     def test_classify_pc_by_vendor(self):
         dev = {"type": "unknown", "vendor": "Intel Corporate"}
@@ -2284,6 +2294,21 @@ class TestDomoticServiceHARegistries:
             "attributes": {"temperature": None},
         })
         assert climate["state"] == {"on": True}
+
+    def test_entity_types_switches_and_media_players(self):
+        svc = DomoticService()
+        cases = [
+            ("switch.hue_bridge_automation_rentrer_a_la_maison", {}, "automation"),
+            ("switch.salon_entree_motion_sensor_enabled", {}, "switch"),
+            ("switch.prise_bureau", {}, "plug"),
+            ("media_player.tele_tq65qe1dauxxc", {"friendly_name": "Télé"}, "tv"),
+            ("media_player.salon", {"friendly_name": "Barre de son"}, "soundbar"),
+            ("media_player.echo_salon", {}, "speaker"),
+        ]
+        for eid, attrs, expected in cases:
+            dev = svc._ha_entity_to_device(
+                {"entity_id": eid, "state": "on", "attributes": attrs})
+            assert dev["type"] == expected, eid
 
     def test_cover_none_position_defaults_to_zero(self):
         svc = DomoticService()
