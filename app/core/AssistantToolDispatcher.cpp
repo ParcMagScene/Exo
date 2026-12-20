@@ -27,6 +27,7 @@ static constexpr int NETWORK_SCAN_FULL_MS = 120000;
 static constexpr int HOMEGRAPH_TIMEOUT_MS = 60000;
 static constexpr int DEVICE_COMMAND_TIMEOUT_MS = 15000;
 static constexpr int SCENARIO_TIMEOUT_MS = 30000;
+static constexpr int CAMERA_TIMEOUT_MS = 25000;
 // Audit P1.2/P2.2 : aligner avec Executor step (30s) + marge réseau
 static constexpr int TOOL_CALL_TIMEOUT_MS = 35000;
 }
@@ -221,6 +222,53 @@ void AssistantToolDispatcher::requestAssignRoom(const QString &deviceId,
             err[QStringLiteral("status")] = QStringLiteral("error");
             err[QStringLiteral("message")] = QStringLiteral("Timeout changement de piece");
             emit roomAssigned(err);
+        }
+    });
+}
+
+void AssistantToolDispatcher::requestCamera(const QString &action,
+                                            const QJsonObject &params)
+{
+    QString guiId = QStringLiteral("gui_") + QUuid::createUuid().toString(QUuid::Id128);
+    m_guiToolCalls.insert(guiId);
+    m_guiCallKinds.insert(guiId, QStringLiteral("camera:") + action);
+
+    auto sendError = [this, guiId, action](const QString &message) {
+        m_guiToolCalls.remove(guiId);
+        m_guiCallKinds.remove(guiId);
+        QJsonObject err;
+        err[QStringLiteral("status")] = QStringLiteral("error");
+        err[QStringLiteral("message")] = message;
+        err[QStringLiteral("action")] = action;
+        emit cameraResult(err);
+    };
+
+    auto *ws = m_toolSockets.value(QStringLiteral("camera"));
+    if (!ws || !ws->isValid()) {
+        sendError(QStringLiteral("Service camera non disponible"));
+        return;
+    }
+
+    m_pendingToolCalls.insert(QStringLiteral("camera"), guiId);
+
+    QJsonObject request;
+    request[QStringLiteral("action")] = action;
+    request[QStringLiteral("params")] = params;
+    const QByteArray label = QByteArrayLiteral("camera/") + action.toUtf8();
+    exo::safeio::wsSafeSend(ws,
+        QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)),
+        label.constData());
+
+    QTimer::singleShot(CAMERA_TIMEOUT_MS, this, [this, guiId, action]() {
+        if (m_guiToolCalls.remove(guiId)) {
+            m_guiCallKinds.remove(guiId);
+            if (m_pendingToolCalls.value(QStringLiteral("camera")) == guiId)
+                m_pendingToolCalls.remove(QStringLiteral("camera"));
+            QJsonObject err;
+            err[QStringLiteral("status")] = QStringLiteral("error");
+            err[QStringLiteral("message")] = QStringLiteral("Timeout service camera");
+            err[QStringLiteral("action")] = action;
+            emit cameraResult(err);
         }
     });
 }
@@ -694,8 +742,14 @@ void AssistantToolDispatcher::onToolServiceMessage(const QString &service,
                 msg.value(QStringLiteral("error")).toString(QStringLiteral("Erreur inconnue"));
         }
 
-        if (m_guiCallKinds.take(toolUseId) == QLatin1String("room")) {
+        const QString guiKind = m_guiCallKinds.take(toolUseId);
+        if (guiKind == QLatin1String("room")) {
             emit roomAssigned(result);
+            return;
+        }
+        if (guiKind.startsWith(QLatin1String("camera:"))) {
+            result[QStringLiteral("action")] = guiKind.mid(7);
+            emit cameraResult(result);
             return;
         }
 

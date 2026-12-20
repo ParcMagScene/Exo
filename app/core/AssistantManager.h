@@ -74,6 +74,7 @@ public:
                                            const QJsonObject &params = {});
     Q_INVOKABLE void requestRunScenario(const QString &name);
     Q_INVOKABLE void requestDeviceRoom(const QString &deviceId, const QString &roomId);
+    Q_INVOKABLE void requestCamera(const QString &action, const QJsonObject &params = QJsonObject());
     
     // Accès aux composants pour l'exposition QML  
     ClaudeAPI* claudeApi() const { return m_claudeApi; }
@@ -117,6 +118,7 @@ signals:
     void deviceCommandResult(const QJsonObject &result);
     void scenarioResult(const QJsonObject &result);
     void roomAssigned(const QJsonObject &result);
+    void cameraResult(const QJsonObject &result);
     void safeBootChanged();
     void safeBootDecisionMadeChanged();
     void autoRepairChanged();

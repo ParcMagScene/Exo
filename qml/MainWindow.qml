@@ -167,6 +167,11 @@ ApplicationWindow {
                 assistantManager.requestHomeGraph()
         }
 
+        function onCameraResult(result) {
+            if (homePage && homePage.camerasPanel)
+                homePage.camerasPanel.handleResult(result)
+        }
+
         // Important: couvre les réponses émises par AssistantManager (welcome + fast-path)
         // qui ne passent pas forcément par claudeAPI.
         function onClaudePartialResponse(partialText) {
@@ -239,6 +244,10 @@ ApplicationWindow {
                 case "floorplan":
                     index = 0
                     homePage.showSection("floorplan")
+                    break
+                case "cameras":
+                    index = 0
+                    homePage.showSection("cameras")
                     break
 
                 // ── Panneaux directs (composants standalone) ─────────────
@@ -409,6 +418,10 @@ ApplicationWindow {
                     onDeviceRoomRequested: function(deviceId, roomId) {
                         if (typeof assistantManager !== 'undefined')
                             assistantManager.requestDeviceRoom(deviceId, roomId)
+                    }
+                    onCameraRequested: function(action, params) {
+                        if (typeof assistantManager !== 'undefined')
+                            assistantManager.requestCamera(action, params || {})
                     }
                     onNetworkScanRequested: {
                         if (typeof assistantManager !== 'undefined') {

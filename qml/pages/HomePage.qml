@@ -32,6 +32,7 @@ Item {
     property alias maisonPanel: maisonTab
     property alias reseauPanel: reseauTab
     property alias floorPlanPanel: floorPlanTab
+    property alias camerasPanel: camerasTab
 
     property int selectedSection: 0
     property bool expertMode: typeof UIState !== 'undefined' ? UIState.expertMode : false
@@ -40,6 +41,7 @@ Item {
     signal homeRefreshRequested()
     signal scenarioRequested(string name)
     signal deviceRoomRequested(string deviceId, string roomId)
+    signal cameraRequested(string action, var params)
     signal networkScanRequested()
     signal networkScanFastRequested()
 
@@ -53,6 +55,9 @@ Item {
             break
         case "floorplan":
             selectedSection = 3
+            break
+        case "cameras":
+            selectedSection = 4
             break
         default:
             selectedSection = 0
@@ -187,6 +192,13 @@ Item {
             FloorPlanPage {
                 id: floorPlanTab
                 floorModel: root.floorModel
+            }
+
+            CamerasPage {
+                id: camerasTab
+                onCameraRequested: function(action, params) {
+                    root.cameraRequested(action, params || {})
+                }
             }
         }
     }

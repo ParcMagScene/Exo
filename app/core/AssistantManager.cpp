@@ -457,6 +457,19 @@ void AssistantManager::requestDeviceRoom(const QString &deviceId,
     m_toolDispatcher->requestAssignRoom(deviceId, roomId);
 }
 
+void AssistantManager::requestCamera(const QString &action, const QJsonObject &params)
+{
+    if (!m_toolDispatcher) {
+        QJsonObject err;
+        err[QStringLiteral("status")] = QStringLiteral("error");
+        err[QStringLiteral("message")] = QStringLiteral("Service outils non disponible");
+        err[QStringLiteral("action")] = action;
+        emit cameraResult(err);
+        return;
+    }
+    m_toolDispatcher->requestCamera(action, params);
+}
+
 // Slots
 
 void AssistantManager::onWeatherUpdate()

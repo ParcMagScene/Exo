@@ -133,3 +133,9 @@ config/homegraph_ha_links.json
 # Pieces choisies dans la GUI EXO (id_origin -> piece)
 config/homegraph_room_overrides.json
 
+# Video-surveillance EZVIZ : session, etat surveillance et enregistrements locaux
+.venv_camera/
+config/ezviz_session.json
+config/ezviz_surveillance.json
+data/cameras/
+

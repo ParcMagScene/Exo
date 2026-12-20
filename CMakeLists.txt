@@ -232,6 +232,7 @@ qt_add_qml_module(RaspberryAssistant
         qml/pages/FloorPlanPage.qml
         qml/pages/MaisonPage.qml
         qml/pages/ReseauPage.qml
+        qml/pages/CamerasPage.qml
         # ── Pages Expert (Refonte UI v2.0) ──
         qml/pages/ObservabilityPage.qml
         qml/pages/PipelinePageExpert.qml
@@ -291,6 +292,7 @@ qt_add_qml_module(RaspberryAssistant
         qml/icons/settings.svg
         qml/icons/maison.svg
         qml/icons/reseau.svg
+        qml/icons/camera.svg
         qml/icons/cognition.svg
         qml/icons/securite.svg
         qml/icons/simulation.svg

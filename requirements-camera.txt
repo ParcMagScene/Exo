@@ -1,0 +1,6 @@
+# EXO Video-surveillance — venv dedie .venv_camera (Python 3.13 standard)
+# Le venv principal .venv est un build free-threading : pas de wheels crypto.
+# Installer : python -m venv .venv_camera
+#             .venv_camera\Scripts\python.exe -m pip install -r requirements-camera.txt
+pyEzvizApi[streaming]>=2.9.1
+websockets>=15

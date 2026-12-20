@@ -32,6 +32,14 @@ QtObject {
             ]
         },
         {
+            id: "videosurveillance",
+            label: "VIDÉO-SURVEILLANCE",
+            icon: "icons/camera.svg",
+            items: [
+                { name: "cameras", icon: "icons/camera.svg", label: "Caméras" }
+            ]
+        },
+        {
             id: "reseau",
             label: "RÉSEAU",
             icon: "icons/reseau.svg",
@@ -109,6 +117,14 @@ QtObject {
             icon: "icons/maison.svg",
             items: [
                 { name: "maison", icon: "icons/maison.svg", label: "Maison & Réseau" }
+            ]
+        },
+        {
+            id: "videosurveillance",
+            label: "VIDÉO-SURVEILLANCE",
+            icon: "icons/camera.svg",
+            items: [
+                { name: "cameras", icon: "icons/camera.svg", label: "Caméras" }
             ]
         },
         {

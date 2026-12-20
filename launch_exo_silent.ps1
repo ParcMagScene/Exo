@@ -400,6 +400,9 @@ function Start-EXO {
     $pythonStt    = Join-Path $script:ProjectDir '.venv_stt_tts\Scripts\python.exe'
     $pythonVenv   = Join-Path $script:ProjectDir '.venv\Scripts\python.exe'
     $pythonOrpheus = Join-Path $script:ProjectDir 'services\orpheus\venv\Scripts\python.exe'
+    # Camera EZVIZ : venv dedie (pyezvizapi + crypto absents du venv free-threading).
+    $pythonCamera = Join-Path $script:ProjectDir '.venv_camera\Scripts\python.exe'
+    if (-not (Test-Path $pythonCamera)) { $pythonCamera = $pythonVenv }
 
     if (-not (Test-Path $pythonStt))  { Write-Launcher "venv_stt_tts manquant : $pythonStt" -Level 'FAIL' }
     if (-not (Test-Path $pythonVenv)) { Write-Launcher "venv manquant : $pythonVenv"        -Level 'FAIL' }
@@ -525,7 +528,7 @@ function Start-EXO {
     # Connecteurs domotique optionnels, avant HomeGraph qui les interroge.
     # Sans cles (.env) ni fichier d'appareils (echo), ils restent inertes :
     # 0 appareil, aucun appel reseau.
-    Start-EXOService -Name 'Camera'    -Python $pythonVenv `
+    Start-EXOService -Name 'Camera'    -Python $pythonCamera `
         -Script 'python/domotique/camera_service.py'    -Port 8786 -HealthTimeoutSeconds 0
     Start-EXOService -Name 'Samsung'   -Python $pythonVenv `
         -Script 'python/domotique/samsung_service.py'   -Port 8787 -HealthTimeoutSeconds 0

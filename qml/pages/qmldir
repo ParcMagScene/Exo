@@ -6,6 +6,7 @@ LogsPage 1.0 LogsPage.qml
 FloorPlanPage 1.0 FloorPlanPage.qml
 MaisonPage 1.0 MaisonPage.qml
 ReseauPage 1.0 ReseauPage.qml
+CamerasPage 1.0 CamerasPage.qml
 ObservabilityPage 1.0 ObservabilityPage.qml
 PipelinePageExpert 1.0 PipelinePageExpert.qml
 VisionPageExpert 1.0 VisionPageExpert.qml

@@ -37,6 +37,7 @@ public:
                               const QJsonObject &params = {});
     void requestRunScenario(const QString &name);
     void requestAssignRoom(const QString &deviceId, const QString &roomId);
+    void requestCamera(const QString &action, const QJsonObject &params = {});
 
     QWebSocket *toolSocket(const QString &service) const;
 
@@ -46,6 +47,7 @@ signals:
     void deviceCommandResult(const QJsonObject &result);
     void scenarioResult(const QJsonObject &result);
     void roomAssigned(const QJsonObject &result);
+    void cameraResult(const QJsonObject &result);
 
 private:
     void dispatchToolToService(const QString &service,
