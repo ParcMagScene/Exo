@@ -280,7 +280,7 @@ function Remove-EXOOrphanWorkers {
        exo_pids.json (orphelins de boots precedents ou de double-spawn).
        Ne touche jamais a Orpheus (services\orpheus\).
     #>
-    $exoPorts = @(8765,8766,8767,8768,8770,8771,8772,8773,8774,8775,8776,8777,8778,8779,8780,8783,8784,8785,8790)
+    $exoPorts = @(8765,8766,8767,8768,8770,8771,8772,8773,8774,8775,8776,8777,8778,8779,8780,8783,8784,8785,8786,8787,8789,8790)
     $listeners = @{}
     foreach ($p in $exoPorts) {
         $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -522,6 +522,15 @@ function Start-EXO {
         -Script 'python/news/news_server.py'           -Port 8774 -HealthTimeoutSeconds 0
     Start-EXOService -Name 'Knowledge' -Python $pythonVenv `
         -Script 'python/knowledge/knowledge_server.py' -Port 8775 -HealthTimeoutSeconds 0
+    # Connecteurs domotique optionnels, avant HomeGraph qui les interroge.
+    # Sans cles (.env) ni fichier d'appareils (echo), ils restent inertes :
+    # 0 appareil, aucun appel reseau.
+    Start-EXOService -Name 'Camera'    -Python $pythonVenv `
+        -Script 'python/domotique/camera_service.py'    -Port 8786 -HealthTimeoutSeconds 0
+    Start-EXOService -Name 'Samsung'   -Python $pythonVenv `
+        -Script 'python/domotique/samsung_service.py'   -Port 8787 -HealthTimeoutSeconds 0
+    Start-EXOService -Name 'Echo'      -Python $pythonVenv `
+        -Script 'python/domotique/echo_service.py'      -Port 8789 -HealthTimeoutSeconds 0
 
     # =======================================================================
     #  GUI EXO (RaspberryAssistant.exe) — Qt affiche sa propre fenetre.
@@ -651,7 +660,7 @@ function Stop-EXO {
 
     # 4) Filet ULTIME : balayer tous les ports EXO et tuer le owner restant.
     #    Couvre les workers dont le PID n'a jamais ete capture dans le store.
-    $exoPorts = @(8765,8766,8767,8768,8770,8771,8772,8773,8774,8775,8776,8777,8778,8779,8780,8783,8784,8785,8790)
+    $exoPorts = @(8765,8766,8767,8768,8770,8771,8772,8773,8774,8775,8776,8777,8778,8779,8780,8783,8784,8785,8786,8787,8789,8790)
     foreach ($p in $exoPorts) {
         $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($c -and $c.OwningProcess -gt 0) {
