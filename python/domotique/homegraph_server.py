@@ -93,11 +93,13 @@ class HomeGraphManager:
             env_map = os.getenv("EXO_HOMEGRAPH_HA_MAP", "")
             self._ha_map_path = Path(env_map) if env_map else DEFAULT_HA_MAP_PATH
         self._connector_urls: dict[str, str] = {
-            "domotic":  os.getenv("EXO_DOMOTIC_URL", "ws://localhost:8785"),
-            "camera":   os.getenv("EXO_CAMERA_URL", "ws://localhost:8786"),
-            "samsung":  os.getenv("EXO_SAMSUNG_URL", "ws://localhost:8787"),
-            "echo":     os.getenv("EXO_ECHO_URL", "ws://localhost:8789"),
-            "network":  os.getenv("EXO_NETWORK_URL", "ws://localhost:8790"),
+            # 127.0.0.1 direct : avec localhost, Windows essaie ::1 d'abord et
+            # perd ~2 s par connexion quand le service n'ecoute qu'en IPv4.
+            "domotic":  os.getenv("EXO_DOMOTIC_URL", "ws://127.0.0.1:8785"),
+            "camera":   os.getenv("EXO_CAMERA_URL", "ws://127.0.0.1:8786"),
+            "samsung":  os.getenv("EXO_SAMSUNG_URL", "ws://127.0.0.1:8787"),
+            "echo":     os.getenv("EXO_ECHO_URL", "ws://127.0.0.1:8789"),
+            "network":  os.getenv("EXO_NETWORK_URL", "ws://127.0.0.1:8790"),
         }
         # v2 modules
         self._cache = DomoticCache(default_ttl=30.0)

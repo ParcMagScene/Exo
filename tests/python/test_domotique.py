@@ -88,6 +88,15 @@ class TestHomeGraphManager:
     def setup_method(self):
         self.hg = HomeGraphManager()
 
+    def test_connector_default_urls_use_ipv4(self, monkeypatch):
+        # Avec "localhost", Windows essaie ::1 puis perd ~2 s par commande.
+        for var in ("EXO_DOMOTIC_URL", "EXO_CAMERA_URL", "EXO_SAMSUNG_URL",
+                    "EXO_ECHO_URL", "EXO_NETWORK_URL"):
+            monkeypatch.delenv(var, raising=False)
+        hg = HomeGraphManager()
+        assert all(url.startswith("ws://127.0.0.1:")
+                   for url in hg._connector_urls.values())
+
     def test_merge_devices(self):
         devices = [
             {
