@@ -17,6 +17,7 @@ Item {
     property var devices: []        // [{id_exo, name, type, room_id, state, online, source}]
     property var scenarios: []      // [{name, description, builtin}]
     property string selectedRoom: "" // filtre pièce active ("" = toutes)
+    property string selectedType: "" // filtre type actif ("" = tous)
 
     signal deviceCommand(string deviceId, string command, var params)
     signal refreshRequested()
@@ -59,6 +60,29 @@ Item {
             "iot": "Objet connecté", "unknown": "Inconnu"
         };
         return labels[type] || type || "Inconnu";
+    }
+
+    // ── Types présents dans les appareils (filtre type) ──
+    readonly property var availableTypes: {
+        var seen = {};
+        var list = [];
+        for (var i = 0; i < devices.length; i++) {
+            var t = devices[i].type || "unknown";
+            if (!seen[t]) {
+                seen[t] = true;
+                list.push({ id: t, label: deviceTypeLabel(t) });
+            }
+        }
+        list.sort(function(a, b) { return a.label.localeCompare(b.label); });
+        return list;
+    }
+
+    // ── Appareils visibles (filtres pièce ET type cumulés) ──
+    readonly property var filteredDevices: {
+        return devices.filter(function(d) {
+            return (selectedRoom === "" || d.room_id === selectedRoom)
+                && (selectedType === "" || (d.type || "unknown") === selectedType);
+        });
     }
 
     ColumnLayout {
@@ -114,6 +138,13 @@ Item {
             Row {
                 spacing: Theme.spacing8
 
+                Text {
+                    text: "Pièce :"
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: Theme.fontSM
+                    color: Theme.textMuted
+                }
+
                 // "Tout"
                 Rectangle {
                     width: labelAll.implicitWidth + 24
@@ -163,6 +194,72 @@ Item {
             }
         }
 
+        // ── Barre de types (filtre, cumulable avec la pièce) ──
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 40
+            ScrollBar.horizontal.policy: ScrollBar.AsNeeded
+            ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+
+            Row {
+                spacing: Theme.spacing8
+
+                Text {
+                    text: "Type :"
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: Theme.fontSM
+                    color: Theme.textMuted
+                }
+
+                // "Tout"
+                Rectangle {
+                    width: labelTypeAll.implicitWidth + 24
+                    height: 32
+                    radius: Theme.radius8
+                    color: root.selectedType === "" ? Theme.accent : Theme.bgElevated
+                    border.color: Theme.border
+
+                    Text {
+                        id: labelTypeAll
+                        anchors.centerIn: parent
+                        text: SettingsLabels.t("common.all")
+                        font.pixelSize: Theme.fontSM
+                        color: root.selectedType === "" ? "#FFF" : Theme.textSecondary
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.selectedType = ""
+                    }
+                }
+
+                Repeater {
+                    model: root.availableTypes
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: labelType.implicitWidth + 24
+                        height: 32
+                        radius: Theme.radius8
+                        color: root.selectedType === modelData.id ? Theme.accent : Theme.bgElevated
+                        border.color: Theme.border
+
+                        Text {
+                            id: labelType
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            font.pixelSize: Theme.fontSM
+                            color: root.selectedType === modelData.id ? "#FFF" : Theme.textSecondary
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectedType = modelData.id
+                        }
+                    }
+                }
+            }
+        }
+
         // ── Grille d'appareils ──
         ScrollView {
             Layout.fillWidth: true
@@ -176,9 +273,7 @@ Item {
                 rowSpacing: Theme.spacing12
 
                 Repeater {
-                    model: root.devices.filter(function(d) {
-                        return root.selectedRoom === "" || d.room_id === root.selectedRoom;
-                    })
+                    model: root.filteredDevices
 
                     delegate: Rectangle {
                         required property var modelData
@@ -319,12 +414,12 @@ Item {
             spacing: Theme.spacing16
 
             Text {
-                text: root.devices.length + " appareils"
+                text: root.filteredDevices.length + " appareils"
                 font.pixelSize: Theme.fontSM
                 color: Theme.textMuted
             }
             Text {
-                text: root.devices.filter(function(d) { return d.online; }).length + " en ligne"
+                text: root.filteredDevices.filter(function(d) { return d.online; }).length + " en ligne"
                 font.pixelSize: Theme.fontSM
                 color: Theme.success
             }

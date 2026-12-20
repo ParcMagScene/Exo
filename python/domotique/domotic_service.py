@@ -148,6 +148,8 @@ class DomoticService:
                 ws, 1, {"type": "config/entity_registry/list"})
             devices = await self._ws_request(
                 ws, 2, {"type": "config/device_registry/list"})
+            areas = await self._ws_request(
+                ws, 3, {"type": "config/area_registry/list"})
         self._entity_registry = {
             e["entity_id"]: e for e in entities
             if isinstance(e, dict) and e.get("entity_id")
@@ -156,6 +158,11 @@ class DomoticService:
             d["id"]: d for d in devices
             if isinstance(d, dict) and d.get("id")
         }
+        self._areas = [
+            {"id": a["area_id"], "name": (a.get("name") or "").strip()}
+            for a in areas
+            if isinstance(a, dict) and a.get("area_id")
+        ]
 
     @staticmethod
     async def _ws_request(ws, req_id: int, payload: dict) -> list:
@@ -193,6 +200,12 @@ class DomoticService:
         return mac, ip
 
     # ── Device mapping ──────────────────────────────
+
+    def _ha_entity_area_id(self, eid: str) -> str:
+        """Retourne l'area HA d'une entite (entite, sinon son device)."""
+        reg = self._entity_registry.get(eid, {})
+        dev = self._device_registry.get(reg.get("device_id", ""), {})
+        return reg.get("area_id") or dev.get("area_id") or ""
 
     def _ha_entity_to_device(self, entity: dict) -> dict:
         """Convert HA entity to EXO device format."""
@@ -265,7 +278,7 @@ class DomoticService:
             "source": source,
             "type": dtype,
             "name": attrs.get("friendly_name", eid),
-            "room_id": attrs.get("area_id", ""),
+            "room_id": self._ha_entity_area_id(eid),
             "capabilities": caps,
             "state": dev_state,
             "online": online,
@@ -451,12 +464,8 @@ class DomoticService:
         """List HA areas (rooms)."""
         if not self.has_ha:
             return []
-        # HA areas are accessible via WS API, not REST. Use config endpoint.
-        config = await self._ha_get("config")
-        if config:
-            # Areas not directly in config REST, return empty
-            return self._areas
-        return []
+        await self._load_registries()
+        return list(self._areas)
 
     async def apply_command(self, device_id: str, command: str,
                              **params) -> dict:
@@ -516,7 +525,8 @@ async def handle_client(ws, svc: DomoticService) -> None:
 
             if action == "list_devices":
                 devices = await svc.list_devices()
-                await ws.send(json.dumps({"ok": True, "data": {"devices": devices}}))
+                rooms = await svc.list_areas()
+                await ws.send(json.dumps({"ok": True, "data": {"devices": devices, "rooms": rooms}}))
 
             elif action == "list_scenes":
                 scenes = await svc.list_scenes()
