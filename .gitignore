@@ -137,5 +137,6 @@ config/homegraph_room_overrides.json
 .venv_camera/
 config/ezviz_session.json
 config/ezviz_surveillance.json
+config/ezviz_keys.json
 data/cameras/
 

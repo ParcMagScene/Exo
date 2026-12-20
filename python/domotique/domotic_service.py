@@ -212,6 +212,16 @@ class DomoticService:
     TAPO_HIDDEN_SUFFIXES = ("_led", "_auto_off_enabled", "_auto_update_enabled")
     # Capteurs systeme Home Assistant (integrations sun, backup) : ils ne
     # correspondent a aucun equipement reel et sont masques de la page Appareils.
+    # Entites de reglage ou de diagnostic HA : pas des equipements.
+    HIDDEN_ENTITY_CATEGORIES = ("config", "diagnostic")
+    # Doublon media connu : entite Cast hors ligne quand une autre integration
+    # expose deja un media_player du meme type (TV, barre de son).
+    DUPLICATE_MEDIA_PLATFORM = "cast"
+    # Ordre de choix quand un appareil HA expose plusieurs entites.
+    DOMAIN_PRIORITY = {
+        "light": 0, "cover": 1, "climate": 2, "media_player": 3,
+        "camera": 4, "switch": 5, "sensor": 6,
+    }
     SYSTEM_SENSOR_PLATFORMS = ("sun", "backup")
     # Repli si le registre HA n'est pas charge : identifiants par defaut exacts.
     SYSTEM_SENSOR_IDS = (
@@ -253,9 +263,45 @@ class DomoticService:
             return True
         return eid in self.SYSTEM_SENSOR_IDS
 
+    def _ha_entity_category(self, eid: str) -> str:
+        """Categorie HA d'une entite (config, diagnostic, vide)."""
+        reg = self._entity_registry.get(eid, {})
+        return str(reg.get("entity_category") or "").lower()
+
+    def _ha_entity_device_id(self, eid: str) -> str:
+        """Identifiant de l'appareil HA qui porte l'entite."""
+        reg = self._entity_registry.get(eid, {})
+        return str(reg.get("device_id") or "")
+
+    def _ha_media_player_duplicates(self, selected: list[tuple[str, dict, dict]]) -> set[str]:
+        """Entites media_player Cast hors ligne en double d'une autre integration."""
+        media = []
+        for eid, entity, dev in selected:
+            if not eid.startswith("media_player."):
+                continue
+            reg = self._entity_registry.get(eid, {})
+            platform = str(reg.get("platform") or "").lower()
+            media.append((eid, entity, dev, platform))
+        drop: set[str] = set()
+        for eid, entity, dev, platform in media:
+            if platform != self.DUPLICATE_MEDIA_PLATFORM:
+                continue
+            if str(entity.get("state") or "").lower() != "unavailable":
+                continue
+            has_other = any(
+                other_eid != eid and other_dev.get("type") == dev.get("type")
+                and other_platform and other_platform != platform
+                for other_eid, _, other_dev, other_platform in media
+            )
+            if has_other:
+                drop.add(eid)
+        return drop
+
     def _ha_entity_hidden(self, eid: str) -> bool:
-        """Masque les capteurs systeme, les entites Tapo secondaires et les
-        capteurs d'appareils Tapo."""
+        """Masque les capteurs systeme, les reglages et diagnostics HA, les
+        entites Tapo secondaires et les capteurs d'appareils Tapo."""
+        if self._ha_entity_category(eid) in self.HIDDEN_ENTITY_CATEGORIES:
+            return True
         if self._ha_entity_is_system_sensor(eid):
             return True
         if not (eid.startswith("sensor.") or eid.endswith(self.TAPO_HIDDEN_SUFFIXES)):
@@ -350,7 +396,9 @@ class DomoticService:
             await self._load_registries()
             states = await self._ha_get("states")
             if states:
-                devices = []
+                # Une seule carte par appareil HA.
+                chosen: dict[str, tuple[tuple[int, str], str, dict, dict]] = {}
+                selected: list[tuple[str, dict, dict]] = []
                 for entity in states:
                     eid = entity.get("entity_id", "")
                     domain = eid.split(".")[0]
@@ -360,9 +408,26 @@ class DomoticService:
                     if self._ha_entity_hidden(eid):
                         continue
                     dev = self._ha_entity_to_device(entity)
-                    devices.append(dev)
+                    did = self._ha_entity_device_id(eid)
+                    if not did:
+                        selected.append((eid, entity, dev))
+                        continue
+                    rank = (self.DOMAIN_PRIORITY.get(domain, 9), eid)
+                    prev = chosen.get(did)
+                    if prev is None or rank < prev[0]:
+                        chosen[did] = (rank, eid, entity, dev)
+                for _, eid, entity, dev in chosen.values():
+                    selected.append((eid, entity, dev))
+                # Doublons medias : Cast hors ligne + autre integration du
+                # meme type (TV, barre de son).
+                dropped = self._ha_media_player_duplicates(selected)
+                result = []
+                for eid, entity, dev in selected:
+                    if eid in dropped:
+                        continue
                     self._cache[eid] = entity
-                return devices
+                    result.append(dev)
+                return result
         return list(self._cache.values())
 
     async def get_state(self, device_id: str) -> dict | None:

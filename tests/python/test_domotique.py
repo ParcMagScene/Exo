@@ -2181,6 +2181,78 @@ class TestHomeGraphHALinks:
         assert links["mac:28:E6:A9:61:C9:7A"] == "ha:media_player.tele_tq65qe1dauxxc"
         assert links["ip:192.168.1.16"] == "ha:media_player.tele_tq65qe1dauxxc"
 
+    def test_soundbar_linked_to_ha_media_player_without_mac(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:media_player.q_series_soundbar",
+            source="other", type="soundbar", name="Q-Series Soundbar",
+            capabilities=["mute", "on_off", "source", "volume"],
+            state={"on": False, "volume": 20}, vendor="Samsung",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="B0:E4:5C:34:B1:16", ip="192.168.1.15", type="soundbar",
+            name="Barre de son", vendor="Samsung Electronics Co.,Ltd",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        assert net["ha_entity"] == "ha:media_player.q_series_soundbar"
+        assert {"mute", "on_off", "source", "volume"} <= set(net["capabilities"])
+        assert net["state"]["volume"] == 20
+        # La carte HA liee disparait de la page Appareils.
+        names = [d["name"] for d in hg.list_gui_devices()]
+        assert "Barre de son" in names
+        assert "Q-Series Soundbar" not in names
+
+    def test_gui_devices_keeps_two_real_tvs(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:media_player.tele_salon", source="other", type="tv",
+                name="Télé salon", capabilities=["on_off"], state={"on": False},
+                room_id="salon",
+            ),
+            self._ha_light(
+                id_origin="ha:media_player.tele_salon_2", source="other", type="tv",
+                name="Télé salon 2", capabilities=["on_off"], state={"on": False},
+                room_id="salon",
+            ),
+        ])
+        names = [d["name"] for d in hg.list_gui_devices()]
+        # Deux vraies TV dans la meme piece : aucune n'est masquee.
+        assert "Télé salon" in names
+        assert "Télé salon 2" in names
+
+    def test_prune_missing_ha_removes_only_absent_entities(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(id_origin="ha:light.salon", name="Salon"),
+            self._ha_light(
+                id_origin="ha:media_player.tele", source="other", type="tv",
+                name="Télé", capabilities=["on_off"], state={"on": False},
+            ),
+        ])
+        removed = hg.prune_missing_ha([
+            {"id_origin": "ha:light.salon"},
+        ])
+        assert removed == 1
+        origins = {d["id_origin"] for d in hg.list_devices()}
+        assert "ha:light.salon" in origins
+        assert "ha:media_player.tele" not in origins
+
+    def test_gui_devices_keeps_distinct_media_players(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:media_player.tv_salon", source="other", type="tv",
+            name="Télé salon", capabilities=["on_off"], state={},
+            room_id="salon",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="AA:BB:CC:DD:EE:11", ip="192.168.1.31", type="tv",
+            name="Télé chambre", room_id="chambre",
+        )])
+        names = [d["name"] for d in hg.list_gui_devices()]
+        assert "Télé salon" in names and "Télé chambre" in names
+
     @pytest.mark.asyncio
     async def test_gui_state_hides_ha_card_linked_to_network(self, tmp_path):
         from domotique.homegraph_server import handle_client
@@ -2337,6 +2409,128 @@ class TestHomeGraphHALinks:
         assert by_name["Applique Salon"]["vendor"] == "TP-Link"
         # Un vendor deja connu par le lookup OUI n'est pas ecrase par HA.
         assert by_name["Lampe cuisine"]["vendor"] == "OUI Vendor"
+
+    def test_camera_linked_to_ha_camera_by_name(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_rooms([{"id": "salon", "name": "Salon"}])
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:camera.salon_1", source="other", type="camera",
+            name="Salon 1", capabilities=["snapshot", "stream"],
+            state={"on": True}, room_id="salon",
+            mac="0c:a6:4c:27:95:59", ip="",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="0C:A6:4C:05:18:B4", ip="192.168.1.31", type="camera",
+            name="Caméra Salon 1", source="network",
+        )])
+        hg.sync_ha_links()
+        net = next(d for d in hg.list_devices()
+                   if d["source"] == "network" and d["type"] == "camera")
+        assert net["ha_entity"] == "ha:camera.salon_1"
+        assert {"snapshot", "stream"} <= set(net["capabilities"])
+        assert net["room_id"] == "salon"
+        names = [d["name"] for d in hg.list_gui_devices()
+                 if d["type"] == "camera"]
+        assert names == ["Caméra Salon 1"]
+
+    def test_camera_linked_by_explicit_name_rule(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:camera.ext_ouest", source="other", type="camera",
+                name="EXT Ouest", capabilities=["snapshot"], state={"on": True},
+                mac="94:ec:13:63:84:02",
+            ),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="94:EC:13:28:79:C8", ip="192.168.1.30",
+                             type="camera", name="Caméra Exterieur", source="network"),
+        ])
+        hg.sync_ha_links()
+        by_name = {d["name"]: d for d in hg.list_gui_devices()
+                   if d["type"] == "camera"}
+        assert set(by_name) == {"Caméra Exterieur"}
+        assert by_name["Caméra Exterieur"]["ha_entity"] == "ha:camera.ext_ouest"
+
+    def test_gui_hides_cloud_camera_duplicate_of_network_camera(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:camera.ext_ouest", source="other", type="camera",
+            name="EXT Ouest", capabilities=["snapshot", "stream"],
+            state={"on": True}, room_id="salon",
+            mac="94:ec:13:63:84:02",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="94:EC:13:28:79:C8", ip="192.168.1.30", type="camera",
+            name="Caméra Exterieur", source="network",
+        )])
+        hg.merge_devices("camera", [{
+            "id": "ezviz:BE3540663", "id_origin": "ezviz:BE3540663",
+            "source": "ezviz", "type": "camera", "name": "EXT Ouest",
+            "ip": "192.168.1.30", "mac": "94:EC:13:63:84:02",
+            "cloud": True,
+        }])
+        hg.sync_ha_links()
+        cams = [d for d in hg.list_gui_devices() if d["type"] == "camera"]
+        assert [d["source"] for d in cams] == ["network"]
+        # La carte cloud reste dans le store complet (commandes EZVIZ).
+        all_cams = [d for d in hg.list_devices() if d["type"] == "camera"]
+        assert any(d["source"] == "ezviz" for d in all_cams)
+
+    def test_camera_not_linked_when_only_one_left_each_side(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:camera.salon_1", source="other", type="camera",
+            name="Salon 1", capabilities=["snapshot"], state={"on": True},
+            mac="0c:a6:4c:27:95:59",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="94:EC:13:28:79:C8", ip="192.168.1.30",
+            type="camera", name="Caméra Inconnue", source="network",
+        )])
+        hg.sync_ha_links()
+        # Un seul reste de chaque cote, mais aucun nom ne correspond : pas de lien.
+        net = next(d for d in hg.list_devices() if d["source"] == "network")
+        assert net["ha_entity"] == ""
+        assert len([d for d in hg.list_gui_devices()
+                    if d["type"] == "camera"]) == 2
+
+    def test_cameras_not_linked_when_ambiguous(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(id_origin="ha:camera.a", source="other", type="camera",
+                           name="Caméra A", capabilities=[], state={}, mac="AA:01"),
+            self._ha_light(id_origin="ha:camera.b", source="other", type="camera",
+                           name="Caméra B", capabilities=[], state={}, mac="AA:02"),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="BB:01", ip="192.168.1.41", type="camera",
+                             name="Caméra X", source="network"),
+            self._net_device(mac="BB:02", ip="192.168.1.42", type="camera",
+                             name="Caméra Y", source="network"),
+        ])
+        hg.sync_ha_links()
+        nets = [d for d in hg.list_devices() if d["source"] == "network"]
+        assert all(not d["ha_entity"] for d in nets)
+        assert len([d for d in hg.list_gui_devices() if d["type"] == "camera"]) == 4
+
+    def test_ezviz_network_camera_merged_into_network_card(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("network", [self._net_device(
+            id_origin="0C:A6:4C:05:18:B4", mac="0C:A6:4C:05:18:B4",
+            ip="192.168.1.31", type="camera", name="Caméra Salon 1",
+            source="network",
+        )])
+        hg.merge_devices("camera", [{
+            "id": "net:0C:A6:4C:05:18:B4",
+            "id_origin": "0C:A6:4C:05:18:B4",
+            "source": "network", "type": "camera",
+            "name": "Caméra Salon 1", "mac": "0C:A6:4C:05:18:B4",
+            "ip": "192.168.1.31", "vendor": "EZVIZ", "cloud": False,
+        }])
+        cams = [d for d in hg.list_gui_devices() if d["type"] == "camera"]
+        assert len(cams) == 1
+        assert cams[0]["source"] == "network"
 
 
 # ═══════════════════════════════════════════════════════
@@ -2643,6 +2837,116 @@ class TestDomoticServiceHARegistries:
                        "ha:switch.platine_auto_update_enabled",
                        "ha:sensor.platine_voltage"):
             assert hidden not in ids
+
+    @pytest.mark.asyncio
+    async def test_list_devices_one_card_per_ha_device(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        svc._entity_registry = {
+            "light.salon_salon": {"entity_id": "light.salon_salon", "platform": "hue", "device_id": "d_room"},
+            "sensor.salon_salon_illuminance": {"entity_id": "sensor.salon_salon_illuminance", "platform": "hue", "device_id": "d_room"},
+            "sensor.salon_entree_temperature": {"entity_id": "sensor.salon_entree_temperature", "platform": "hue", "device_id": "d_entree"},
+            "sensor.salon_entree_illuminance": {"entity_id": "sensor.salon_entree_illuminance", "platform": "hue", "device_id": "d_entree"},
+            "sensor.salon_entree_battery": {"entity_id": "sensor.salon_entree_battery", "platform": "hue", "device_id": "d_entree", "entity_category": "diagnostic"},
+            "switch.salon_entree_motion_sensor_enabled": {"entity_id": "switch.salon_entree_motion_sensor_enabled", "platform": "hue", "device_id": "d_entree", "entity_category": "config"},
+            "light.cuisine": {"entity_id": "light.cuisine", "platform": "hue", "device_id": "d_cuisine"},
+        }
+        states = [
+            {"entity_id": "light.salon_salon", "state": "off", "attributes": {}},
+            {"entity_id": "sensor.salon_salon_illuminance", "state": "unknown", "attributes": {}},
+            {"entity_id": "sensor.salon_entree_temperature", "state": "21", "attributes": {}},
+            {"entity_id": "sensor.salon_entree_illuminance", "state": "2", "attributes": {}},
+            {"entity_id": "sensor.salon_entree_battery", "state": "100", "attributes": {}},
+            {"entity_id": "switch.salon_entree_motion_sensor_enabled", "state": "on", "attributes": {}},
+            {"entity_id": "light.cuisine", "state": "off", "attributes": {}},
+        ]
+
+        async def fake_get(endpoint):
+            return states
+
+        async def fake_load_registries():
+            return None
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_load_registries", fake_load_registries)
+        ids = {d["id_origin"] for d in await svc.list_devices()}
+        # Un seul carte par appareil HA.
+        assert "ha:light.salon_salon" in ids
+        assert "ha:sensor.salon_salon_illuminance" not in ids
+        assert "ha:light.cuisine" in ids
+        entree = [i for i in ids if i in (
+            "ha:sensor.salon_entree_temperature",
+            "ha:sensor.salon_entree_illuminance")]
+        assert len(entree) == 1
+        # Reglages et diagnostic HA : masques.
+        assert "ha:sensor.salon_entree_battery" not in ids
+        assert "ha:switch.salon_entree_motion_sensor_enabled" not in ids
+
+    @pytest.mark.asyncio
+    async def test_list_devices_hides_media_player_duplicate(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        svc._entity_registry = {
+            "media_player.tele": {"entity_id": "media_player.tele", "platform": "cast", "device_id": "d_cast"},
+            "media_player.tele_tq65qe1dauxxc": {"entity_id": "media_player.tele_tq65qe1dauxxc", "platform": "samsungtv", "device_id": "d_samsung"},
+        }
+        svc._device_registry = {
+            "d_cast": {"id": "d_cast", "area_id": ""},
+            "d_samsung": {"id": "d_samsung", "area_id": "salon"},
+        }
+        states = [
+            {"entity_id": "media_player.tele", "state": "unavailable",
+             "attributes": {"friendly_name": "Télé"}},
+            {"entity_id": "media_player.tele_tq65qe1dauxxc", "state": "off",
+             "attributes": {"friendly_name": "Télé (TQ65QE1DAUXXC)"}},
+        ]
+
+        async def fake_get(endpoint):
+            return states
+
+        async def fake_load_registries():
+            return None
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_load_registries", fake_load_registries)
+        ids = {d["id_origin"] for d in await svc.list_devices()}
+        assert "ha:media_player.tele_tq65qe1dauxxc" in ids
+        assert "ha:media_player.tele" not in ids
+
+    @pytest.mark.asyncio
+    async def test_list_devices_keeps_two_real_tvs(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        svc._entity_registry = {
+            "media_player.tele_salon": {"entity_id": "media_player.tele_salon", "platform": "cast", "device_id": "d_cast"},
+            "media_player.tele_salon_2": {"entity_id": "media_player.tele_salon_2", "platform": "samsungtv", "device_id": "d_samsung"},
+        }
+        svc._device_registry = {
+            "d_cast": {"id": "d_cast", "area_id": "salon"},
+            "d_samsung": {"id": "d_samsung", "area_id": "salon"},
+        }
+        states = [
+            {"entity_id": "media_player.tele_salon", "state": "off",
+             "attributes": {"friendly_name": "Télé salon"}},
+            {"entity_id": "media_player.tele_salon_2", "state": "off",
+             "attributes": {"friendly_name": "Télé salon 2"}},
+        ]
+
+        async def fake_get(endpoint):
+            return states
+
+        async def fake_load_registries():
+            return None
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_load_registries", fake_load_registries)
+        ids = {d["id_origin"] for d in await svc.list_devices()}
+        # Deux vraies TV (meme piece, noms proches, toutes deux actives) : visibles.
+        assert "ha:media_player.tele_salon" in ids
+        assert "ha:media_player.tele_salon_2" in ids
 
     def test_system_sensors_hidden(self):
         svc = DomoticService()

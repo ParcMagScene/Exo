@@ -3,4 +3,5 @@
 # Installer : python -m venv .venv_camera
 #             .venv_camera\Scripts\python.exe -m pip install -r requirements-camera.txt
 pyEzvizApi[streaming]>=2.9.1
+imageio-ffmpeg>=0.5
 websockets>=15

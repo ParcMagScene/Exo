@@ -29,7 +29,7 @@ Item {
     property string snapshotImage: ""
     property string streamUrl: ""
     property bool muted: true
-    property var recordingSerials: ({})
+    property var recordingIds: ({})
     property string pendingPtzStop: ""
 
     signal cameraRequested(string action, var params)
@@ -86,13 +86,21 @@ Item {
         root.cameraRequested("state", {})
     }
 
+    function startLiveFor(cam) {
+        if (cam && root.canCommand(cam) && root.streamUrl === "")
+            root.sendToSelected("get_stream_url", { quality: 2 })
+    }
+
     function selectCamera(cam) {
-        if (!cam || root.selectedId === cam.id)
+        if (!cam)
             return
-        root.selectedId = cam.id
-        root.snapshotImage = ""
-        root.streamUrl = ""
-        root.pendingPtzStop = ""
+        if (root.selectedId !== cam.id) {
+            root.selectedId = cam.id
+            root.snapshotImage = ""
+            root.streamUrl = ""
+            root.pendingPtzStop = ""
+        }
+        root.startLiveFor(cam)
     }
 
     function canCommand(cam) {
@@ -104,9 +112,17 @@ Item {
         return cam !== null && cam.switches ? cam.switches[name] === true : false
     }
 
+    function cameraLabel(cam) {
+        return cam ? (cam.display_name || cam.name || cam.serial || "") : ""
+    }
+
+    function cameraChannel(cam) {
+        return cam && cam.channel ? cam.channel : 1
+    }
+
     function isRecordingSelected() {
         var cam = root.selectedCamera
-        return cam !== null && cam.serial !== "" && root.recordingSerials[cam.serial] === true
+        return cam !== null && cam.serial !== "" && root.recordingIds[cam.id] === true
     }
 
     function sendToSelected(action, params) {
@@ -119,12 +135,16 @@ Item {
         }
         var p = params || {}
         p.serial = cam.serial
+        p.channel = root.cameraChannel(cam)
         root.busy = true
         root.cameraRequested(action, p)
     }
 
     function ptzPulse(command) {
+        var cam = root.selectedCamera
         root.pendingPtzStop = command
+        ptzStopTimer.serial = cam ? cam.serial : ""
+        ptzStopTimer.channel = root.cameraChannel(cam)
         root.sendToSelected("ptz", { command: command, action: "START" })
     }
 
@@ -148,16 +168,20 @@ Item {
         var rec = {}
         for (var i = 0; i < root.cameras.length; i++) {
             if (root.cameras[i].recording)
-                rec[root.cameras[i].serial] = true
+                rec[root.cameras[i].id] = true
         }
-        root.recordingSerials = rec
+        root.recordingIds = rec
         var found = false
         for (var j = 0; j < root.cameras.length; j++) {
             if (root.cameras[j].id === root.selectedId)
                 found = true
         }
-        if (!found)
-            root.selectedId = root.cameras.length > 0 ? root.cameras[0].id : ""
+        if (!found) {
+            if (root.cameras.length > 0)
+                root.selectCamera(root.cameras[0])
+            else
+                root.selectedId = ""
+        }
         if (result.error)
             root.setStatus(result.error, true)
     }
@@ -243,11 +267,13 @@ Item {
         id: ptzStopTimer
         interval: 400
         property string command: ""
+        property string serial: ""
+        property int channel: 1
         onTriggered: {
-            var cam = root.selectedCamera
-            if (cam && root.canCommand(cam)) {
+            if (serial !== "") {
                 root.busy = true
-                root.cameraRequested("ptz", { serial: cam.serial, command: command, action: "STOP" })
+                root.cameraRequested("ptz", { serial: serial, channel: channel,
+                                             command: command, action: "STOP" })
             }
         }
     }
@@ -396,7 +422,7 @@ Item {
                                         color: modelData.online ? Theme.success : Theme.error
                                     }
                                     Text {
-                                        text: modelData.name
+                                        text: root.cameraLabel(modelData)
                                         font.pixelSize: Theme.fontSmall
                                         font.weight: Font.DemiBold
                                         color: Theme.textPrimary
@@ -464,6 +490,7 @@ Item {
                         anchors.fill: parent
                         visible: root.streamUrl !== ""
                         source: root.streamUrl
+                        autoPlay: true
                         muted: root.muted
                         loops: root.streamUrl.indexOf("file:") === 0 ? 1 : MediaPlayer.Infinite
                         fillMode: VideoOutput.PreserveAspectFit
@@ -514,7 +541,7 @@ Item {
                     visible: root.selectedCamera !== null
 
                     Text {
-                        text: root.selectedCamera ? root.selectedCamera.name : ""
+                        text: root.cameraLabel(root.selectedCamera)
                         font.pixelSize: Theme.fontMD
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
@@ -564,9 +591,7 @@ Item {
                         enabled: root.canCommand(root.selectedCamera) && !root.busy
                         onClicked: {
                             if (root.isRecordingSelected()) {
-                                root.busy = true
-                                root.cameraRequested("record_stop",
-                                                     { serial: root.selectedCamera.serial })
+                                root.sendToSelected("record_stop", {})
                             } else {
                                 root.sendToSelected("record_start", { duration: 30 })
                             }

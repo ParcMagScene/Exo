@@ -58,6 +58,8 @@ class FakeClient:
             "SN2": {"data": {"alarmList": []}},
         }
         self.fail_defence = set()
+        self.media_key = "cle-test-123"
+        self.fail_mfa = False
 
     def login(self):
         self.calls.append(("login",))
@@ -81,8 +83,16 @@ class FakeClient:
     def sound_alarm(self, serial, enable):
         self.calls.append(("siren", serial, enable))
 
-    def ptz_control(self, command, serial, action):
-        self.calls.append(("ptz", command, serial, action))
+    def ptz_control(self, command, serial, action, *, channel=1):
+        self.calls.append(("ptz", command, serial, action, channel))
+
+    def get_cam_key(self, serial, max_retries=0, smscode=None):
+        self.calls.append(("cam_key", serial, max_retries, smscode))
+        if self.fail_mfa:
+            class EzvizAuthVerificationCode(Exception):
+                pass
+            raise EzvizAuthVerificationCode("MFA code required")
+        return self.media_key
 
     def get_alarminfo(self, serial, limit=1):
         self.calls.append(("alarms", serial, limit))
@@ -107,8 +117,10 @@ def make_service(tmp_path, client=None, configured=True, network=None):
         region="eu",
         session_path=tmp_path / "session.json",
         surveillance_path=tmp_path / "surveillance.json",
+        media_keys_path=tmp_path / "keys.json",
         recordings_dir=tmp_path / "recordings",
         client_factory=lambda token: fake,
+        stream_port=0,
     )
 
     async def fake_network():
@@ -154,6 +166,61 @@ class TestCameraServiceState:
         assert ("load_cameras", False) in fake.calls
 
     @pytest.mark.asyncio
+    async def test_camera_entries_carry_homegraph_source(self, tmp_path):
+        svc, _ = make_service(tmp_path, configured=False)
+        cams = {c["mac"]: c for c in (await svc.dispatch("state"))["data"]["cameras"]}
+        net = cams["0C:A6:4C:05:18:B4"]
+        assert net["type"] == "camera"
+        assert net["source"] == "network"
+        assert net["id_origin"] == "0C:A6:4C:05:18:B4"
+
+        svc, fake = make_service(tmp_path)
+        cams = {c["serial"]: c for c in (await svc.dispatch("state"))["data"]["cameras"] if c["cloud"]}
+        snack = cams["SN1"]
+        assert snack["type"] == "camera"
+        assert snack["source"] == "ezviz"
+        assert snack["id_origin"] == "ezviz:SN1"
+        assert "SN2" in cams
+
+    @pytest.mark.asyncio
+    async def test_network_cameras_only_from_network_source(self, tmp_path, monkeypatch):
+        import json as _json
+
+        class _FakeWs:
+            def __init__(self):
+                self.sent = ""
+                self.msgs = [
+                    _json.dumps({"type": "ready"}),
+                    _json.dumps({"data": {"devices": [
+                        {"id_origin": "net:1", "type": "camera", "source": "network",
+                         "mac": "AA:BB:CC:DD:EE:01", "name": "Cam reseau"},
+                        {"id_origin": "ha:camera.salon", "type": "camera", "source": "other",
+                         "mac": "AA:BB:CC:DD:EE:02", "name": "Salon"},
+                        {"id_origin": "net:3", "type": "camera", "source": "ezviz",
+                         "mac": "AA:BB:CC:DD:EE:03", "name": "Cam EZVIZ"},
+                        {"id_origin": "net:4", "type": "tv", "source": "network"},
+                    ]}}),
+                ]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def recv(self):
+                return self.msgs.pop(0)
+
+            async def send(self, raw):
+                self.sent = raw
+
+        monkeypatch.setattr("domotique.camera_service.websockets.connect",
+                            lambda url, **kw: _FakeWs())
+        svc, _ = make_service(tmp_path, configured=False)
+        cams = await CameraService._network_cameras(svc)
+        assert [c["name"] for c in cams] == ["Cam reseau"]
+
+    @pytest.mark.asyncio
     async def test_login_failure_reported_not_raised(self, tmp_path):
         class BadClient(FakeClient):
             def login(self):
@@ -191,30 +258,79 @@ class TestCameraCommands:
         assert ("save_image", "SN1", 1) in fake.calls
 
     @pytest.mark.asyncio
-    async def test_stream_url_uses_live_address_endpoint(self, tmp_path):
+    async def test_stream_url_returns_local_mpegts_proxy(self, tmp_path, monkeypatch):
         svc, fake = make_service(tmp_path)
+
+        def fake_stream(serial, output, channel=1):
+            output.write(b"\x47" + b"\x00" * 187)
+            output.flush()
+
+        monkeypatch.setattr(svc, "_stream_to", fake_stream)
         res = await svc.dispatch("get_stream_url", {"serial": "SN1"})
         assert res["ok"] is True
-        assert res["data"]["url"] == "https://hls.example/live.m3u8"
-        url, payload = fake._session.posts[-1]
-        assert url == "https://apiieu.ezvizlife.com/api/lapp/v2/live/address/get"
-        assert payload["deviceSerial"] == "SN1"
-        assert payload["protocol"] == 2
+        data = res["data"]
+        assert data["protocol"] == "mpegts"
+        assert data["url"].startswith("http://127.0.0.1:")
+        assert data["url"].endswith("/stream/SN1.ts")
+        # Plus d'appel a l'ancien endpoint HLS.
+        assert fake._session.posts == []
 
     @pytest.mark.asyncio
-    async def test_stream_url_error_when_cloud_refuses(self, tmp_path):
+    async def test_stream_proxy_serves_mpegts_bytes(self, tmp_path, monkeypatch):
+        import urllib.request
+
+        svc, _ = make_service(tmp_path)
+        payload = b"\x47" + b"\x00" * 187
+        seen = []
+
+        def fake_stream(serial, output, channel=1):
+            seen.append(serial)
+            output.write(payload)
+            output.flush()
+
+        monkeypatch.setattr(svc, "_stream_to", fake_stream)
+        res = await svc.dispatch("get_stream_url", {"serial": "SN1"})
+        url = res["data"]["url"]
+
+        def fetch():
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                return resp.status, resp.headers.get("Content-Type"), resp.read()
+
+        import asyncio
+        status, ctype, body = await asyncio.to_thread(fetch)
+        assert status == 200
+        assert ctype == "video/MP2T"
+        assert body == payload
+        assert seen == ["SN1"]
+
+    def test_media_key_cached_and_mfa_error(self, tmp_path):
         svc, fake = make_service(tmp_path)
-        fake._session = FakeSession({"meta": {"code": 10002}, "data": None})
+        assert svc._media_key("SN1") == "cle-test-123"
+        assert svc._media_key("SN1") == "cle-test-123"
+        # Deuxieme lecture : cache local, pas de nouvel appel cloud.
+        assert [c for c in fake.calls if c[0] == "cam_key"] == [
+            ("cam_key", "SN1", 1, None)]
+        assert json.loads((tmp_path / "keys.json").read_text()) == {
+            "SN1": "cle-test-123"}
+        svc2, fake2 = make_service(tmp_path)
+        fake2.fail_mfa = True
+        with pytest.raises(Exception) as exc:
+            svc2._media_key("SN2")
+        assert "verification EZVIZ requis" in str(exc.value)
+
+    @pytest.mark.asyncio
+    async def test_stream_url_refused_without_account(self, tmp_path):
+        svc, _ = make_service(tmp_path, configured=False)
         res = await svc.dispatch("get_stream_url", {"serial": "SN1"})
         assert res["ok"] is False
-        assert "Flux direct indisponible" in res["error"]
+        assert "non configure" in res["error"]
 
     @pytest.mark.asyncio
     async def test_ptz_commands(self, tmp_path):
         svc, fake = make_service(tmp_path)
         res = await svc.dispatch("ptz", {"serial": "SN1", "command": "left", "action": "start"})
         assert res["ok"] is True
-        assert ("ptz", "LEFT", "SN1", "START") in fake.calls
+        assert ("ptz", "LEFT", "SN1", "START", 1) in fake.calls
         bad = await svc.dispatch("ptz", {"serial": "SN1", "command": "EXPLODE"})
         assert bad["ok"] is False
 
@@ -297,12 +413,11 @@ class TestCameraRecordings:
             svc.delete_recording("notes.txt")
 
     @pytest.mark.asyncio
-    async def test_record_start_requires_stream_url(self, tmp_path):
-        svc, fake = make_service(tmp_path)
-        fake._session = FakeSession({"meta": {"code": 10002}, "data": None})
+    async def test_record_start_requires_account(self, tmp_path):
+        svc, _ = make_service(tmp_path, configured=False)
         res = await svc.dispatch("record_start", {"serial": "SN1", "duration": 30})
         assert res["ok"] is False
-        assert "Flux direct indisponible" in res["error"]
+        assert "non configure" in res["error"]
 
     @pytest.mark.asyncio
     async def test_record_start_stop_and_exclusion(self, tmp_path, monkeypatch):
@@ -311,7 +426,7 @@ class TestCameraRecordings:
         async def fake_url(serial, quality=2):
             return {"serial": serial, "url": "https://hls.example/live.m3u8"}
 
-        monkeypatch.setattr(svc, "_live_url_sync", lambda serial, quality=2: "https://hls.example/live.m3u8")
+        monkeypatch.setattr(svc, "_proxy_url_sync", lambda serial, channel=1: "http://127.0.0.1:8791/stream/SN1.ts")
         monkeypatch.setattr(svc, "_record_loop", lambda *a, **k: None)
         res = await svc.dispatch("record_start", {"serial": "SN1", "duration": 20})
         assert res["ok"] is True

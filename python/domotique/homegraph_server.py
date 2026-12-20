@@ -16,8 +16,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -73,6 +75,12 @@ SOURCE_CONNECTOR: dict[DeviceSource, str] = {
     DeviceSource.EZVIZ: "camera",
     DeviceSource.SAMSUNG: "samsung",
     DeviceSource.ECHO: "echo",
+}
+
+# Correspondances explicites de noms de cameras (cle reseau -> cle HA).
+# Pas de repli automatique : deux cameras differentes ne doivent pas etre liees.
+CAMERA_NAME_ALIASES: dict[str, str] = {
+    "exterieur": "ext ouest",
 }
 
 # Delai entre deux tentatives de reconnexion au websocket Home Assistant.
@@ -145,14 +153,30 @@ class HomeGraphManager:
 
     def list_gui_devices(self) -> list[dict]:
         """Page Appareils : masque la carte HA quand une carte reseau est
-        deja liee a la meme entite HA (evite le doublon)."""
+        deja liee a la meme entite HA, et la carte cloud EZVIZ quand une carte
+        reseau represente deja la meme camera (meme IP ou meme MAC)."""
+        network_cams = [
+            d for d in self._devices.values()
+            if d.source == DeviceSource.NETWORK and d.type == DeviceType.CAMERA
+        ]
+        net_cam_ips = {d.ip for d in network_cams if d.ip}
+        net_cam_macs = {
+            normalize_mac(d.mac) for d in network_cams if normalize_mac(d.mac)
+        }
         linked = {
             d.ha_entity for d in self._devices.values()
             if d.source == DeviceSource.NETWORK and d.ha_entity
         }
+        hidden_cloud_cams = {
+            d.id_exo for d in self._devices.values()
+            if d.source == DeviceSource.EZVIZ and d.type == DeviceType.CAMERA
+            and ((d.ip and d.ip in net_cam_ips)
+                 or (normalize_mac(d.mac) in net_cam_macs))
+        }
         return [
             d.to_dict() for d in self._devices.values()
             if not (d.id_origin.startswith("ha:") and d.id_origin in linked)
+            and d.id_exo not in hidden_cloud_cams
         ]
 
     def list_devices_by_room(self, room_id: str) -> list[dict]:
@@ -586,6 +610,16 @@ class HomeGraphManager:
             return "domotic", ha_ref, ha_ref
         return connector, dev.id_origin, ""
 
+    @staticmethod
+    def _camera_name_key(name: str) -> str:
+        """Nom de camera normalise (sans accent ni prefixe "camera")."""
+        text = unicodedata.normalize("NFKD", str(name or ""))
+        text = text.encode("ascii", "ignore").decode("ascii").lower()
+        tokens = re.findall(r"[a-z0-9]+", text)
+        if tokens and tokens[0] in ("camera", "cam", "cameras"):
+            tokens = tokens[1:]
+        return " ".join(tokens)
+
     def sync_ha_links(self) -> int:
         """Copie capacites et etat HA sur les appareils reseau lies.
 
@@ -626,14 +660,13 @@ class HomeGraphManager:
                 self._ha_links.setdefault(f"ip:{dev.ip}", dev.id_origin)
 
         linked = 0
-        for key, ref in self._ha_links.items():
-            kind, _, value = key.partition(":")
-            net = (net_by_mac.get(normalize_mac(value)) if kind == "mac"
-                   else net_by_ip.get(value))
-            if net is None:
-                continue
+        linked_refs = {
+            d.ha_entity for d in self._devices.values()
+            if d.source == DeviceSource.NETWORK and d.ha_entity
+        }
+
+        def apply_ha_link(net: Device, ha: Device | None, ref: str) -> bool:
             before = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
-            ha = ha_by_origin.get(ref)
             if ha is not None:
                 net.capabilities |= set(ha.capabilities)
                 net.state.update(ha.state)
@@ -651,8 +684,80 @@ class HomeGraphManager:
                     net.vendor = ha.vendor
             net.ha_entity = ref
             after = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
-            if after != before:
+            return after != before
+
+        for key, ref in self._ha_links.items():
+            kind, _, value = key.partition(":")
+            net = (net_by_mac.get(normalize_mac(value)) if kind == "mac"
+                   else net_by_ip.get(value))
+            if net is None:
+                continue
+            if apply_ha_link(net, ha_by_origin.get(ref), ref):
                 linked += 1
+            linked_refs.add(ref)
+
+        # TV / barre de son vues par le scan reseau mais exposees par HA sans
+        # MAC ni IP (integration Cast) : lien par type et fabricant, si unique.
+        for net in self._devices.values():
+            if net.source != DeviceSource.NETWORK or net.ha_entity:
+                continue
+            if net.type not in (DeviceType.TV, DeviceType.SOUNDBAR):
+                continue
+            nkey = str(net.vendor or "").strip().lower().replace(",", " ").split()
+            if not nkey:
+                continue
+            candidates = [
+                ha for ha in ha_by_origin.values()
+                if ha.id_origin.startswith("ha:media_player.")
+                and ha.id_origin not in linked_refs
+                and ha.type == net.type
+                and str(ha.vendor or "").strip().lower().replace(",", " ").split()[:1]
+                == nkey[:1]
+            ]
+            if len(candidates) != 1:
+                continue
+            ha = candidates[0]
+            if apply_ha_link(net, ha, ha.id_origin):
+                linked += 1
+            linked_refs.add(ha.id_origin)
+
+        # Cameras : le scan reseau et l'integration HA EZVIZ exposent la
+        # meme camera avec des MAC differentes. Lien par nom normalise ou
+        # correspondance explicite uniquement (aucun repli par reste).
+        net_cams = [
+            d for d in self._devices.values()
+            if d.source == DeviceSource.NETWORK
+            and d.type == DeviceType.CAMERA and not d.ha_entity
+        ]
+        ha_cams = [
+            d for d in self._devices.values()
+            if d.id_origin.startswith("ha:camera.")
+            and d.id_origin not in linked_refs
+        ]
+
+        def link_camera(net: Device, ha: Device) -> None:
+            nonlocal linked
+            if apply_ha_link(net, ha, ha.id_origin):
+                linked += 1
+            linked_refs.add(ha.id_origin)
+
+        by_net_key: dict[str, list[Device]] = {}
+        for net in net_cams:
+            key = self._camera_name_key(net.name)
+            if key:
+                by_net_key.setdefault(key, []).append(net)
+        by_ha_key: dict[str, list[Device]] = {}
+        for ha in ha_cams:
+            key = self._camera_name_key(ha.name)
+            if key:
+                by_ha_key.setdefault(key, []).append(ha)
+        for key, nets in by_net_key.items():
+            target = CAMERA_NAME_ALIASES.get(key, key)
+            has = by_ha_key.get(target, [])
+            if len(nets) == 1 and len(has) == 1:
+                net, ha = nets[0], has[0]
+                if not net.ha_entity and ha.id_origin not in linked_refs:
+                    link_camera(net, ha)
         if linked:
             self._save_offline_devices()
         return linked
@@ -767,6 +872,27 @@ class HomeGraphManager:
         if count:
             self._save_offline_devices()
         return count
+
+    def prune_missing_ha(self, devices: list[dict]) -> int:
+        """Retire les appareils HA absents de la liste domotic (entites masquees)."""
+        present = set()
+        for raw in devices:
+            origin = (raw.get("id_origin") or raw.get("id")
+                      or raw.get("mac") or raw.get("ip") or "")
+            if origin:
+                present.add(origin)
+        removed = 0
+        for id_exo, dev in list(self._devices.items()):
+            if not dev.id_origin.startswith("ha:") or dev.id_origin in present:
+                continue
+            self._devices.pop(id_exo, None)
+            room = self._rooms.get(dev.room_id)
+            if room is not None and id_exo in room.device_ids:
+                room.device_ids.remove(id_exo)
+            removed += 1
+        if removed:
+            self._save_offline_devices()
+        return removed
 
     def mark_missing_offline(self, source: str, devices: list[dict]) -> int:
         """Marque hors ligne les appareils absents de plusieurs scans consecutifs.
@@ -959,6 +1085,8 @@ class HomeGraphManager:
                 if rooms:
                     self.merge_rooms(rooms)
                 merged = self.merge_devices(name, devices)
+                if name == "domotic" and devices:
+                    self.prune_missing_ha(devices)
                 results[name] = {"status": "ok", "merged": merged}
             else:
                 results[name] = {"status": "error", "msg": resp.get("error", "")}
