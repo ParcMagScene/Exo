@@ -2181,6 +2181,65 @@ class TestHomeGraphHALinks:
         assert links["mac:28:E6:A9:61:C9:7A"] == "ha:media_player.tele_tq65qe1dauxxc"
         assert links["ip:192.168.1.16"] == "ha:media_player.tele_tq65qe1dauxxc"
 
+    @pytest.mark.asyncio
+    async def test_gui_state_hides_ha_card_linked_to_network(self, tmp_path):
+        from domotique.homegraph_server import handle_client
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:switch.platine", source="other", type="plug",
+                name="Platine", capabilities=["on_off"], state={"on": True},
+                mac="20:23:51:fd:be:7e", ip="192.168.1.20",
+            ),
+            self._ha_light(
+                id_origin="ha:light.cuisine", source="other", type="light",
+                name="Cuisine",
+            ),
+        ])
+        hg.merge_devices("network", [self._net_device(
+            mac="20:23:51:FD:BE:7E", ip="192.168.1.20", type="plug",
+            name="Prise Platine",
+        )])
+        hg.sync_ha_links()
+        ws = _FakeWS([json.dumps({"action": "gui_state"})])
+        await handle_client(ws, hg)
+        names = [d["name"] for d in ws.sent[1]["data"]["devices"]]
+        assert "Prise Platine" in names
+        assert "Cuisine" in names
+        # Carte HA liee a une carte reseau : absente de la page Appareils.
+        assert "Platine" not in names
+        # Le store complet garde les deux cartes (commandes, scenarios).
+        all_names = [d["name"] for d in hg.list_devices()]
+        assert "Platine" in all_names and "Prise Platine" in all_names
+
+    def test_network_plug_linked_to_ha_light_becomes_light(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:light.applique", source="other", type="light",
+                name="Applique", mac="30:68:93:ce:b8:9f", ip="192.168.1.22",
+            ),
+            self._ha_light(
+                id_origin="ha:switch.bureau", source="other", type="plug",
+                name="Bureau", capabilities=["on_off"], state={"on": True},
+                mac="e4:fa:c4:a9:d9:27", ip="192.168.1.24",
+            ),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="30:68:93:CE:B8:9F", ip="192.168.1.22",
+                             type="plug", name="Applique Salon"),
+            self._net_device(mac="E4:FA:C4:A9:D9:27", ip="192.168.1.24",
+                             type="plug", name="Prise Bureau"),
+        ])
+        hg.sync_ha_links()
+        by_name = {d["name"]: d for d in hg.list_devices()
+                   if d["source"] == "network"}
+        # Ampoule vue "plug" par le scan reseau : la carte suit l'entite HA.
+        assert by_name["Applique Salon"]["type"] == "light"
+        assert by_name["Applique Salon"]["ha_entity"] == "ha:light.applique"
+        # Une vraie prise garde son type plug.
+        assert by_name["Prise Bureau"]["type"] == "plug"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests DomoticService — MAC/IP depuis les registres HA
@@ -2434,6 +2493,69 @@ class TestDomoticServiceHARegistries:
             "attributes": {"brightness": 0},
         })
         assert light_off["state"]["brightness"] == 0
+
+    @pytest.mark.asyncio
+    async def test_list_devices_hides_tapo_secondary_entities_and_sensors(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        svc._entity_registry = {
+            "switch.platine": {"entity_id": "switch.platine", "platform": "tplink", "device_id": "d1"},
+            "switch.platine_led": {"entity_id": "switch.platine_led", "platform": "tplink", "device_id": "d1"},
+            "switch.platine_auto_off_enabled": {"entity_id": "switch.platine_auto_off_enabled", "platform": "tplink", "device_id": "d1"},
+            "switch.platine_auto_update_enabled": {"entity_id": "switch.platine_auto_update_enabled", "platform": "tplink", "device_id": "d1"},
+            "sensor.platine_voltage": {"entity_id": "sensor.platine_voltage", "platform": "tplink", "device_id": "d1"},
+            "sensor.livebox_debit": {"entity_id": "sensor.livebox_debit", "platform": "livebox", "device_id": "d2"},
+            "switch.autre_prise_led": {"entity_id": "switch.autre_prise_led", "platform": "other", "device_id": "d3"},
+            "switch.salon_entree_motion_sensor_enabled": {"entity_id": "switch.salon_entree_motion_sensor_enabled", "platform": "hue", "device_id": "d4"},
+        }
+        svc._device_registry = {
+            "d1": {"id": "d1", "connections": [["mac", "20:23:51:fd:be:7e"]]},
+        }
+        states = [
+            {"entity_id": "switch.platine", "state": "on", "attributes": {}},
+            {"entity_id": "switch.platine_led", "state": "on", "attributes": {}},
+            {"entity_id": "switch.platine_auto_off_enabled", "state": "off", "attributes": {}},
+            {"entity_id": "switch.platine_auto_update_enabled", "state": "on", "attributes": {}},
+            {"entity_id": "sensor.platine_voltage", "state": "230", "attributes": {}},
+            {"entity_id": "sensor.livebox_debit", "state": "500", "attributes": {}},
+            {"entity_id": "switch.autre_prise_led", "state": "on", "attributes": {}},
+            {"entity_id": "switch.salon_entree_motion_sensor_enabled", "state": "off", "attributes": {}},
+        ]
+
+        async def fake_get(endpoint):
+            assert endpoint == "states"
+            return states
+
+        async def fake_load_registries():
+            return None
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        monkeypatch.setattr(svc, "_load_registries", fake_load_registries)
+        devs = await svc.list_devices()
+        ids = {d["id_origin"] for d in devs}
+        # Entite principale Tapo et entites d'autres integrations : visibles.
+        assert "ha:switch.platine" in ids
+        assert "ha:sensor.livebox_debit" in ids
+        assert "ha:switch.autre_prise_led" in ids
+        assert "ha:switch.salon_entree_motion_sensor_enabled" in ids
+        # Reglages Tapo et capteurs d'appareils Tapo : masques.
+        for hidden in ("ha:switch.platine_led",
+                       "ha:switch.platine_auto_off_enabled",
+                       "ha:switch.platine_auto_update_enabled",
+                       "ha:sensor.platine_voltage"):
+            assert hidden not in ids
+
+    def test_tapo_fallback_uses_device_manufacturer(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "sensor.aquarium_voltage": {"entity_id": "sensor.aquarium_voltage", "platform": "", "device_id": "d1"},
+        }
+        svc._device_registry = {
+            "d1": {"id": "d1", "manufacturer": "TP-Link", "identifiers": [["tplink", "abc"]]},
+        }
+        assert svc._ha_entity_hidden("sensor.aquarium_voltage") is True
+        assert svc._ha_entity_hidden("sensor.livebox_debit") is False
 
 
 # ═══════════════════════════════════════════════════════
