@@ -382,10 +382,14 @@ class DomoticService:
         if "volume" in payload:
             service_data["volume_level"] = payload["volume"] / 100
 
-        before = await self._ha_get(f"states/{eid}")
+        before = (await self._ha_get(f"states/{eid}")
+                  if domain != "scene" else None)
         result = await self._ha_post(f"services/{service}", service_data)
         if result is None:
             return {"ok": False, "error": "Échec de l'appel au service HA"}
+        if domain == "scene":
+            # Une scene n'a pas d'etat cible : l'acceptation du service suffit.
+            return {"ok": True}
 
         # Confirmation : HA peut accepter la commande puis echouer ensuite
         # (ex. volet Somfy en ACCESS_DENIED). On relit l'etat reel peu apres.
@@ -412,6 +416,24 @@ class DomoticService:
         return {"ok": False,
                 "error": "La commande n'a pas eu d'effet (état inchangé)",
                 "state": real_state}
+
+    async def list_scenes(self) -> list[dict]:
+        """Liste les scenes Home Assistant (entites scene.*)."""
+        if not self.has_ha:
+            return []
+        states = await self._ha_get("states")
+        scenes = []
+        for entity in states or []:
+            eid = str(entity.get("entity_id") or "")
+            if not eid.startswith("scene."):
+                continue
+            attrs = entity.get("attributes") or {}
+            scenes.append({
+                "entity_id": eid,
+                "name": attrs.get("friendly_name") or eid,
+                "group_name": attrs.get("group_name") or "",
+            })
+        return sorted(scenes, key=lambda s: s["name"].casefold())
 
     async def list_areas(self) -> list[dict]:
         """List HA areas (rooms)."""
@@ -446,8 +468,8 @@ class DomoticService:
 
     def capabilities(self) -> list[str]:
         """Capacités du service."""
-        return ["list_devices", "get_state", "set_state", "apply_command",
-                "list_areas", "capabilities", "metadata"]
+        return ["list_devices", "list_scenes", "get_state", "set_state",
+                "apply_command", "list_areas", "capabilities", "metadata"]
 
     def metadata(self) -> dict:
         """Métadonnées du service."""
@@ -483,6 +505,10 @@ async def handle_client(ws, svc: DomoticService) -> None:
             if action == "list_devices":
                 devices = await svc.list_devices()
                 await ws.send(json.dumps({"ok": True, "data": {"devices": devices}}))
+
+            elif action == "list_scenes":
+                scenes = await svc.list_scenes()
+                await ws.send(json.dumps({"ok": True, "data": {"scenes": scenes}}))
 
             elif action == "get_state":
                 state = await svc.get_state(params.get("device_id", ""))

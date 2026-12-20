@@ -2223,6 +2223,48 @@ class TestDomoticServiceHARegistries:
         res = await svc.set_state("ha:cover.baie", {"position": 50})
         assert res == {"ok": True, "state": {"on": True, "position": 50}}
 
+    @pytest.mark.asyncio
+    async def test_list_scenes_filters_scene_domain(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+
+        async def fake_get(endpoint):
+            assert endpoint == "states"
+            return [
+                {"entity_id": "light.salon", "state": "off", "attributes": {}},
+                {"entity_id": "scene.salon_lumineux", "state": "unknown",
+                 "attributes": {"friendly_name": "Salon Lumineux",
+                                "group_name": "Salon"}},
+                {"entity_id": "scene.cuisine_attenue", "state": "unknown",
+                 "attributes": {"friendly_name": "Cuisine Attenue"}},
+            ]
+
+        monkeypatch.setattr(svc, "_ha_get", fake_get)
+        scenes = await svc.list_scenes()
+        assert [s["entity_id"] for s in scenes] == [
+            "scene.cuisine_attenue", "scene.salon_lumineux"]
+        assert scenes[1]["name"] == "Salon Lumineux"
+        assert scenes[1]["group_name"] == "Salon"
+
+    @pytest.mark.asyncio
+    async def test_set_state_scene_calls_scene_turn_on(self, monkeypatch):
+        svc = DomoticService()
+        svc._ha_url = "http://ha"
+        svc._ha_token = "tok"
+        sent = {}
+
+        async def fake_post(endpoint, data):
+            sent["endpoint"] = endpoint
+            sent["data"] = data
+            return []
+
+        monkeypatch.setattr(svc, "_ha_post", fake_post)
+        res = await svc.set_state("ha:scene.salon_lumineux", {"on": True})
+        assert sent == {"endpoint": "services/scene/turn_on",
+                        "data": {"entity_id": "scene.salon_lumineux"}}
+        assert res == {"ok": True}
+
     def test_entity_none_attributes_do_not_crash(self):
         svc = DomoticService()
         # Entites Overkiz : brightness/color_temp/rgb_color peuvent valoir None.
@@ -2349,4 +2391,56 @@ class TestHomeGraphHASync:
         assert hg.apply_ha_state_event("light.absent", {
             "state": "on", "attributes": {},
         }) is False
+
+
+# ═══════════════════════════════════════════════════════
+#  Tests HomeGraph — scènes Home Assistant (Hue)
+# ═══════════════════════════════════════════════════════
+
+class TestHomeGraphScenes:
+    @staticmethod
+    def _hg(tmp_path):
+        return HomeGraphManager(state_path=tmp_path / "state.json",
+                                ha_map_path=tmp_path / "links.json")
+
+    @pytest.mark.asyncio
+    async def test_ha_scenes_loaded_listed_and_run(self, monkeypatch, tmp_path):
+        hg = self._hg(tmp_path)
+        calls = []
+
+        async def fake_query(connector, action, params=None, timeout=10):
+            calls.append((connector, action, params))
+            if action == "list_scenes":
+                return {"ok": True, "data": {"scenes": [
+                    {"entity_id": "scene.salon_lumineux",
+                     "name": "Salon Lumineux", "group_name": "Salon"},
+                    {"entity_id": "", "name": "Ignoree"},
+                ]}}
+            return {"ok": True}
+
+        monkeypatch.setattr(hg, "_query_connector", fake_query)
+        assert await hg.refresh_ha_scenes() == 1
+        scenarios = hg.list_scenarios()
+        assert "cinema" in [s["name"] for s in scenarios]
+        assert {"name": "Salon Lumineux", "description": "Salon",
+                "builtin": False} in scenarios
+        res = await hg.run_scenario("salon lumineux")
+        assert res == {"ok": True, "scenario": "Salon Lumineux"}
+        assert calls[-1] == ("domotic", "apply_command",
+                             {"device_id": "ha:scene.salon_lumineux",
+                              "command": "turn_on"})
+
+    @pytest.mark.asyncio
+    async def test_ha_scene_failure_is_reported(self, monkeypatch, tmp_path):
+        hg = self._hg(tmp_path)
+        hg._ha_scenes = [{"entity_id": "scene.salon_lumineux",
+                          "name": "Salon Lumineux"}]
+
+        async def fake_query(connector, action, params=None, timeout=10):
+            return {"ok": False, "error": "refus"}
+
+        monkeypatch.setattr(hg, "_query_connector", fake_query)
+        res = await hg.run_scenario("Salon Lumineux")
+        assert res["ok"] is False
+        assert res["error"] == "refus"
 

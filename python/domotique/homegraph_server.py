@@ -87,6 +87,8 @@ class HomeGraphManager:
         self._links: list[Link] = []
         # Correspondance MAC/IP -> entite Home Assistant ("ha:<entity_id>").
         self._ha_links: dict[str, str] = {}
+        # Scenes Home Assistant (Hue) : [{"entity_id", "name", "group_name"}].
+        self._ha_scenes: list[dict] = []
         if ha_map_path is not None:
             self._ha_map_path: Path | None = Path(ha_map_path)
         else:
@@ -272,13 +274,54 @@ class HomeGraphManager:
         """Retourne les stats de l'EventManager."""
         return self._events.stats()
 
+    async def refresh_ha_scenes(self) -> int:
+        """Charge les scenes Home Assistant via domotic (nom + entite)."""
+        resp = await self._query_connector("domotic", "list_scenes")
+        if not resp or not resp.get("ok"):
+            return 0
+        scenes = (resp.get("data") or {}).get("scenes") or []
+        self._ha_scenes = [
+            s for s in scenes
+            if isinstance(s, dict) and s.get("name") and s.get("entity_id")
+        ]
+        return len(self._ha_scenes)
+
     def list_scenarios(self) -> list[dict]:
-        """Retourne la liste des scénarios disponibles."""
-        return self._scenarios.list_scenarios()
+        """Retourne les scénarios EXO et les scènes Home Assistant."""
+        data = self._scenarios.list_scenarios()
+        for scene in self._ha_scenes:
+            data.append({
+                "name": scene["name"],
+                "description": scene.get("group_name") or "Scène Home Assistant",
+                "builtin": False,
+            })
+        return data
+
+    def _find_ha_scene(self, name: str) -> dict | None:
+        """Retrouve une scene HA par son nom (sans tenir compte de la casse)."""
+        key = name.strip().casefold()
+        for scene in self._ha_scenes:
+            if scene["name"].strip().casefold() == key:
+                return scene
+        return None
 
     async def run_scenario(self, name: str, devices: list[str] | None = None) -> dict:
-        """Exécute un scénario."""
+        """Exécute un scénario EXO ou une scène Home Assistant."""
+        if self._scenarios.get_scenario(name) is None:
+            scene = self._find_ha_scene(name)
+            if scene is not None:
+                return await self._run_ha_scene(scene)
         return await self._scenarios.run_scenario(name, devices or list(self._devices.keys()))
+
+    async def _run_ha_scene(self, scene: dict) -> dict:
+        resp = await self._query_connector("domotic", "apply_command", {
+            "device_id": f"ha:{scene['entity_id']}",
+            "command": "turn_on",
+        })
+        if resp and resp.get("ok"):
+            return {"ok": True, "scenario": scene["name"]}
+        return {"ok": False, "scenario": scene["name"],
+                "error": (resp or {}).get("error", "Scène non exécutée")}
 
     async def run_discovery(self) -> dict:
         """Lance un scan réseau complet via le DiscoveryManager."""
@@ -829,6 +872,7 @@ class HomeGraphManager:
             results["network"] = {"status": "unreachable"}
 
         self.sync_ha_links()
+        await self.refresh_ha_scenes()
         log.info("Refresh complete: %d devices, %d rooms, %d links",
                  len(self._devices), len(self._rooms), len(self._links))
         return results
