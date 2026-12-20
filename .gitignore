@@ -126,3 +126,7 @@ cache/
 # Etat local HomeGraph
 config/homegraph_state.json
 
+# Liens locaux appareils reseau -> entites Home Assistant
+# (copier le modele config/homegraph_ha_links.example.json)
+config/homegraph_ha_links.json
+

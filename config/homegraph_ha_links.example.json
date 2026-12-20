@@ -1,0 +1,10 @@
+{
+  "_comment": "Modele de config/homegraph_ha_links.json. Copier ce fichier sous le nom config/homegraph_ha_links.json puis remplacer les valeurs. mac et/ou ip identifient l'appareil reseau ; entity_id est l'entite Home Assistant cible (le prefixe ha: est ajoute). Format plat aussi accepte : {\"AA:BB:CC:DD:EE:FF\": \"cover.salon\"}.",
+  "links": [
+    {
+      "mac": "AA:BB:CC:DD:EE:FF",
+      "ip": "192.168.1.50",
+      "entity_id": "cover.salon_baie_vitree"
+    }
+  ]
+}
