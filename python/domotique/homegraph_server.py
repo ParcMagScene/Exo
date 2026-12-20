@@ -34,6 +34,7 @@ from domotique.domotic_cache import DomoticCache
 from domotique.event_manager import EventManager
 from domotique.scenario_manager import ScenarioManager
 from domotique.discovery_manager import DiscoveryManager
+from domotique.ha_state import ha_state_from_entity
 
 log = logging.getLogger("homegraph")
 logging.basicConfig(level=logging.INFO,
@@ -71,6 +72,9 @@ SOURCE_CONNECTOR: dict[DeviceSource, str] = {
     DeviceSource.SAMSUNG: "samsung",
     DeviceSource.ECHO: "echo",
 }
+
+# Delai entre deux tentatives de reconnexion au websocket Home Assistant.
+HA_RECONNECT_DELAY = 5.0
 
 
 class HomeGraphManager:
@@ -153,6 +157,63 @@ class HomeGraphManager:
         except RuntimeError:
             pass  # no running loop (sync context)
         return True
+
+    def apply_ha_state_event(self, entity_id: str,
+                             new_state: dict | None) -> bool:
+        """Applique un evenement state_changed de HA au graphe.
+
+        Met a jour l'appareil HA (id_origin "ha:<entity_id>") et les appareils
+        qui lui sont lies (ex. appareil reseau lie a une entite volet).
+        Retourne True si un etat a change.
+        """
+        ref = f"ha:{entity_id}"
+        ha_dev: Device | None = None
+        linked: list[Device] = []
+        for dev in self._devices.values():
+            if dev.id_origin == ref:
+                ha_dev = dev
+            elif dev.ha_entity == ref:
+                linked.append(dev)
+        if ha_dev is None and not linked:
+            return False
+
+        state: dict | None = None
+        online = False
+        if new_state is not None:
+            state, online = ha_state_from_entity(entity_id, new_state)
+
+        changed = False
+        if ha_dev is not None:
+            if state is not None and ha_dev.state != state:
+                # Remplace l'etat : retire les cles obsoletes (brightness, color).
+                ha_dev.state.clear()
+                ha_dev.state.update(state)
+                changed = True
+            if ha_dev.online != online:
+                ha_dev.online = online
+                changed = True
+            if changed:
+                ha_dev.last_seen = time.time()
+                self._cache.set_state(ha_dev.id_exo, ha_dev.state)
+                self._emit_state_event(ha_dev)
+        if state is not None:
+            for dev in linked:
+                if dev.state != state:
+                    dev.state.clear()
+                    dev.state.update(state)
+                    self._cache.set_state(dev.id_exo, dev.state)
+                    self._emit_state_event(dev)
+                    changed = True
+        if changed:
+            self._save_offline_devices()
+        return changed
+
+    def _emit_state_event(self, dev: Device) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._events.on_event(dev.id_exo, dev.state))
+        except RuntimeError:
+            pass  # no running loop (sync context)
 
     def _store_state(self, dev: Device, new_state: dict) -> None:
         """Applique un nouvel etat local et met le cache a jour."""
@@ -1038,6 +1099,76 @@ async def startup_refresh(hg: HomeGraphManager, delay_s: float = 2.0) -> None:
         log.warning("Startup refresh echoue : %s", e)
 
 
+async def _ha_subscribe_states(ws, token: str) -> None:
+    """Authentifie une connexion WS HA et s'abonne a state_changed."""
+    async for raw in ws:
+        msg = json.loads(raw)
+        mtype = msg.get("type")
+        if mtype == "auth_required":
+            await ws.send(json.dumps({"type": "auth", "access_token": token}))
+        elif mtype == "auth_ok":
+            break
+        elif mtype == "auth_invalid":
+            raise RuntimeError("authentification HA refusee")
+    await ws.send(json.dumps({
+        "id": 1, "type": "subscribe_events", "event_type": "state_changed",
+    }))
+    async for raw in ws:
+        msg = json.loads(raw)
+        if msg.get("id") == 1 and msg.get("type") == "result":
+            if not msg.get("success"):
+                raise RuntimeError(f"abonnement state_changed refuse: {msg.get('error')}")
+            return
+
+
+async def resync_ha_states_from_domotic(hg: HomeGraphManager) -> None:
+    """Rattrape les etats HA via domotic (sans scan reseau)."""
+    resp = await hg._query_connector("domotic", "list_devices")
+    if not resp or not resp.get("ok"):
+        return
+    devices = (resp.get("data") or {}).get("devices", [])
+    if not devices:
+        return
+    merged = hg.merge_devices("domotic", devices)
+    hg.sync_ha_links()
+    log.info("HA event sync: rattrapage domotic (%d appareils)", merged)
+
+
+async def ha_event_sync_loop(hg: HomeGraphManager,
+                             reconnect_delay: float = HA_RECONNECT_DELAY) -> None:
+    """Synchronise les etats HomeGraph depuis les evenements Home Assistant.
+
+    Ecoute state_changed via le websocket HA. A chaque (re)connexion, un
+    rattrapage via domotic couvre les changements manques pendant une coupure.
+    """
+    while True:
+        base = (os.getenv("EXO_HA_URL") or os.getenv("HA_URL") or "").rstrip("/")
+        token = os.getenv("EXO_HA_TOKEN") or os.getenv("HA_TOKEN") or ""
+        if not (base and token):
+            log.info("HA event sync: Home Assistant non configure, synchro auto desactivee")
+            return
+        ws_url = base.replace("https://", "wss://").replace("http://", "ws://") + "/api/websocket"
+        try:
+            async with websockets.connect(ws_url, ping_interval=20, ping_timeout=20,
+                                          max_size=None) as ws:
+                await _ha_subscribe_states(ws, token)
+                log.info("HA event sync: abonne aux evenements state_changed")
+                await resync_ha_states_from_domotic(hg)
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("type") != "event":
+                        continue
+                    data = (msg.get("event") or {}).get("data") or {}
+                    entity_id = data.get("entity_id")
+                    if entity_id:
+                        hg.apply_ha_state_event(entity_id, data.get("new_state"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("HA event sync: %s (reconnexion dans %.0fs)", e, reconnect_delay)
+        await asyncio.sleep(reconnect_delay)
+
+
 async def main() -> None:
     import argparse
     parser = argparse.ArgumentParser(description="EXO HomeGraph Manager")
@@ -1059,6 +1190,7 @@ async def main() -> None:
     log.info("HomeGraph running on ws://%s:%d", args.host, args.port)
     # Premier chargement en arriere-plan : la liste des appareils est prete peu apres le demarrage.
     asyncio.create_task(startup_refresh(hg))
+    asyncio.create_task(ha_event_sync_loop(hg))
     await asyncio.Future()
 
 

@@ -2045,9 +2045,10 @@ class TestHomeGraphHALinks:
         assert "on_off" in net["capabilities"]
 
     @pytest.mark.asyncio
-    async def test_ws_link_ha_entity_and_list_links(self):
+    async def test_ws_link_ha_entity_and_list_links(self, tmp_path):
         from domotique.homegraph_server import handle_client
-        hg = HomeGraphManager()
+        # Fichier de liens vide : le test ne depend pas de la config locale.
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
 
         ws = _FakeWS([
             json.dumps({"action": "link_ha_entity", "params": {
@@ -2174,4 +2175,85 @@ class TestDomoticServiceHARegistries:
             "attributes": {"brightness": 0},
         })
         assert light_off["state"]["brightness"] == 0
+
+
+# ═══════════════════════════════════════════════════════
+#  Tests HomeGraph — synchronisation des etats HA (state_changed)
+# ═══════════════════════════════════════════════════════
+
+class TestHomeGraphHASync:
+    @staticmethod
+    def _hg(tmp_path):
+        return HomeGraphManager(state_path=tmp_path / "state.json",
+                                ha_map_path=tmp_path / "links.json")
+
+    def test_light_state_event_replaces_state(self, tmp_path):
+        hg = self._hg(tmp_path)
+        hg.merge_devices("domotic", [{
+            "id_origin": "ha:light.salon", "source": "other", "type": "light",
+            "name": "Salon", "capabilities": ["on_off", "brightness", "color"],
+            "state": {"on": False},
+        }])
+        assert hg.apply_ha_state_event("light.salon", {
+            "state": "on",
+            "attributes": {"brightness": 128, "rgb_color": [255, 0, 0]},
+        }) is True
+        dev = hg.list_devices()[0]
+        assert dev["state"] == {"on": True, "brightness": 50, "color": [255, 0, 0]}
+        # Extinction : les cles absentes de HA doivent disparaitre de l'etat.
+        assert hg.apply_ha_state_event("light.salon", {
+            "state": "off",
+            "attributes": {"brightness": None, "rgb_color": None},
+        }) is True
+        assert hg.get_device(dev["id_exo"])["state"] == {"on": False}
+
+    def test_cover_state_event_position_and_unavailable(self, tmp_path):
+        hg = self._hg(tmp_path)
+        hg.merge_devices("domotic", [{
+            "id_origin": "ha:cover.baie", "source": "other", "type": "shutter",
+            "name": "Baie", "capabilities": ["on_off", "position"],
+            "state": {"on": False, "position": 0},
+        }])
+        hg.apply_ha_state_event("cover.baie", {
+            "state": "open", "attributes": {"current_position": 65},
+        })
+        assert hg.list_devices()[0]["state"] == {"on": True, "position": 65}
+        hg.apply_ha_state_event("cover.baie", {
+            "state": "unavailable", "attributes": {"current_position": None},
+        })
+        dev = hg.list_devices()[0]
+        assert dev["state"] == {"on": False, "position": 0}
+        assert dev["online"] is False
+
+    def test_state_event_propagates_to_linked_network_device(self, tmp_path):
+        hg = self._hg(tmp_path)
+        hg.merge_devices("domotic", [{
+            "id_origin": "ha:cover.baie", "source": "other", "type": "shutter",
+            "name": "Baie", "capabilities": ["on_off", "position"],
+            "state": {"on": False, "position": 0},
+        }])
+        hg.merge_devices("network", [{
+            "id_origin": "mac:AA:BB:CC:DD:EE:01", "source": "network",
+            "type": "unknown", "name": "Somfy box", "capabilities": [],
+            "mac": "AA:BB:CC:DD:EE:01", "state": {},
+        }])
+        hg.register_ha_link(mac="AA:BB:CC:DD:EE:01", entity_id="cover.baie")
+        hg.sync_ha_links()
+        hg.apply_ha_state_event("cover.baie", {
+            "state": "open", "attributes": {"current_position": 65},
+        })
+        net = next(d for d in hg.list_devices() if d["source"] == "network")
+        assert net["state"] == {"on": True, "position": 65}
+        # Entite HA indisponible : l'appareil reseau reste en ligne.
+        hg.apply_ha_state_event("cover.baie", {
+            "state": "unavailable", "attributes": {},
+        })
+        net = next(d for d in hg.list_devices() if d["source"] == "network")
+        assert net["online"] is True
+
+    def test_unknown_entity_event_is_ignored(self, tmp_path):
+        hg = self._hg(tmp_path)
+        assert hg.apply_ha_state_event("light.absent", {
+            "state": "on", "attributes": {},
+        }) is False
 

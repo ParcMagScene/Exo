@@ -22,6 +22,7 @@ from pathlib import Path
 import aiohttp
 import websockets
 
+from domotique.ha_state import ha_state_from_entity
 from domotique.models import find_mac, normalize_mac
 from shared.singleton_guard import ensure_single_instance
 from shared.base_service import init_v9
@@ -191,7 +192,6 @@ class DomoticService:
         """Convert HA entity to EXO device format."""
         eid = entity.get("entity_id", "")
         attrs = entity.get("attributes", {})
-        state = entity.get("state", "unavailable")
         mac, ip = self._ha_entity_network_ids(eid, entity)
 
         # Determine source from entity domain
@@ -239,28 +239,8 @@ class DomoticService:
         elif domain == "camera":
             caps.extend(["snapshot", "stream"])
 
-        # State dict
-        if domain == "cover":
-            position = attrs.get("current_position")
-            dev_state = {
-                "on": state == "open",
-                "position": position if position is not None else 0,
-            }
-        else:
-            dev_state = {"on": state not in ("off", "unavailable", "unknown")}
-        # Certaines entites (ex. Overkiz) annoncent des attributs a None : ne pas planter dessus.
-        if attrs.get("brightness") is not None:
-            dev_state["brightness"] = round(attrs["brightness"] / 255 * 100)
-        if attrs.get("color_temp") is not None:
-            dev_state["color_temp"] = attrs["color_temp"]
-        if attrs.get("rgb_color") is not None:
-            dev_state["color"] = attrs["rgb_color"]
-        if attrs.get("volume_level") is not None:
-            dev_state["volume"] = round(attrs["volume_level"] * 100)
-        if attrs.get("temperature") is not None:
-            dev_state["temp"] = attrs["temperature"]
-        if attrs.get("source") is not None:
-            dev_state["source"] = attrs["source"]
+        # State dict (conversion partagee avec HomeGraph).
+        dev_state, online = ha_state_from_entity(eid, entity)
 
         return {
             "id_origin": f"ha:{eid}",
@@ -270,7 +250,7 @@ class DomoticService:
             "room_id": attrs.get("area_id", ""),
             "capabilities": caps,
             "state": dev_state,
-            "online": state != "unavailable",
+            "online": online,
             "mac": mac,
             "ip": ip,
         }
