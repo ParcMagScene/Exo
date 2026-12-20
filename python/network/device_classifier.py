@@ -13,14 +13,14 @@ log = logging.getLogger("networkmap.classifier")
 
 # Types supportés
 DEVICE_TYPES = [
-    "router", "pc", "phone", "tv", "camera", "speaker",
-    "light", "plug", "nas", "printer", "litter", "shutter",
+    "router", "pc", "phone", "tv", "camera", "speaker", "soundbar",
+    "light", "plug", "nas", "printer", "litter", "shutter", "bridge",
     "iot", "unknown",
 ]
 
 # Règles vendor → type
 _VENDOR_RULES: list[tuple[list[str], str]] = [
-    (["philips", "signify"], "light"),
+    (["philips", "signify"], "bridge"),
     (["tp-link", "tapo"], "plug"),
     (["amazon"], "speaker"),
     (["samsung"], "tv"),
@@ -41,12 +41,14 @@ _HOSTNAME_RULES: list[tuple[list[str], str]] = [
     (["litière", "litiere", "litter"], "litter"),
     (["somfy", "volet", "blind", "shutter"], "shutter"),
     (["echo", "amazon", "alexa"], "speaker"),
+    (["barre de son", "soundbar"], "soundbar"),
     (["tv", "samsung", "lg", "bravia", "roku", "chromecast"], "tv"),
     (["phone", "iphone", "android", "galaxy", "pixel"], "phone"),
     (["pc", "desktop", "laptop", "workstation"], "pc"),
     (["nas", "synology", "qnap"], "nas"),
     (["cam", "ezviz", "hikvision", "dahua"], "camera"),
-    (["hue", "philips", "signify", "bulb", "lamp"], "light"),
+    (["hue", "philips", "signify"], "bridge"),
+    (["bulb", "lamp"], "light"),
     (["tapo", "plug", "switch", "sonoff"], "plug"),
     (["printer", "epson", "canon", "hp-"], "printer"),
     (["esp", "tuya", "shelly", "zigbee"], "iot"),
@@ -54,7 +56,7 @@ _HOSTNAME_RULES: list[tuple[list[str], str]] = [
 
 # Services mDNS → type  
 _SERVICE_RULES: dict[str, str] = {
-    "_hue._tcp": "light",
+    "_hue._tcp": "bridge",
     "_googlecast._tcp": "tv",
     "_homekit._tcp": "iot",
     "_alexa._tcp": "speaker",

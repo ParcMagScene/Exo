@@ -16,7 +16,7 @@ log = logging.getLogger("networkmap.mdns")
 
 # Services mDNS connus
 KNOWN_SERVICES = {
-    "_hue._tcp": "light",
+    "_hue._tcp": "bridge",
     "_googlecast._tcp": "tv",
     "_homekit._tcp": "iot",
     "_alexa._tcp": "speaker",
@@ -106,12 +106,13 @@ class MDNSScanner:
         hl = hostname.lower()
         rules = [
             (["echo", "amazon", "alexa"], "speaker"),
+            (["barre de son", "soundbar"], "soundbar"),
             (["tv", "samsung", "lg", "bravia"], "tv"),
             (["phone", "iphone", "android", "galaxy"], "phone"),
             (["pc", "desktop", "laptop", "workstation"], "pc"),
             (["nas", "synology", "qnap"], "nas"),
             (["cam", "ezviz", "hikvision", "dahua"], "camera"),
-            (["hue", "philips", "signify"], "light"),
+            (["hue", "philips", "signify"], "bridge"),
             (["tapo", "plug", "sonoff"], "plug"),
             (["printer", "epson", "canon", "hp-"], "printer"),
         ]
