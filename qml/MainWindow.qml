@@ -35,6 +35,7 @@ ApplicationWindow {
      property bool startupFallbackVisible: false
      property bool startupFallbackLogged: false
     property bool startupSplashBypassed: false
+    property bool reseauRefreshPending: false
     property bool servicesReady: typeof serviceSupervisor !== 'undefined'
                                  ? (serviceSupervisor.allReady
                                     || (typeof safeBootController !== 'undefined' && safeBootController.safeBootEnabled))
@@ -139,6 +140,13 @@ ApplicationWindow {
                 homePage.maisonPanel.scenarios = result.scenarios || []
                 homePage.reseauPanel.devices = devices
                 homePage.reseauPanel.rooms = rooms
+            }
+            // Seul le rafraîchissement lancé depuis la page Réseau termine son attente.
+            if (mainWindow.reseauRefreshPending) {
+                mainWindow.reseauRefreshPending = false
+                homePage.reseauPanel.refreshing = false
+                homePage.reseauPanel.refreshError = result.status === "success"
+                        ? "" : (result.message || "Rafraîchissement impossible")
             }
         }
 
@@ -408,6 +416,15 @@ ApplicationWindow {
                     onHomeRefreshRequested: {
                         if (typeof assistantManager !== 'undefined')
                             assistantManager.requestHomeGraph(true)
+                    }
+                    onReseauRefreshRequested: {
+                        if (typeof assistantManager === 'undefined') {
+                            homePage.reseauPanel.refreshing = false
+                            homePage.reseauPanel.refreshError = "Service HomeGraph non disponible"
+                            return
+                        }
+                        mainWindow.reseauRefreshPending = true
+                        assistantManager.requestHomeGraph(true)
                     }
                     onScenarioRequested: function(name) {
                         if (typeof assistantManager !== 'undefined')

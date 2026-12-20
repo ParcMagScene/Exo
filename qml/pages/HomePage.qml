@@ -39,6 +39,7 @@ Item {
 
     signal deviceCommand(string deviceId, string command, var params)
     signal homeRefreshRequested()
+    signal reseauRefreshRequested()
     signal scenarioRequested(string name)
     signal deviceRoomRequested(string deviceId, string roomId)
     signal cameraRequested(string action, var params)
@@ -186,6 +187,10 @@ Item {
                 onDeviceCommand: function(deviceId, command, params) {
                     root.deviceCommand(deviceId, command, params || {})
                 }
+                onDeviceRoomRequested: function(deviceId, roomId) {
+                    root.deviceRoomRequested(deviceId, roomId)
+                }
+                onRefreshRequested: root.reseauRefreshRequested()
             }
 
             FloorPlanPage {

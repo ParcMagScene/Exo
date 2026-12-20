@@ -18,8 +18,57 @@ Item {
     property string selectedId: ""
     property bool commandPending: false
     property string commandError: ""
+    property bool refreshing: false
+    property string refreshError: ""
+    property string searchText: ""
+    property string typeFilter: ""
+    property bool offlineOnly: false
+    property int matchCount: 0
+    property int nowTick: 0
+
+    readonly property bool filterActive: root.searchText.trim().length > 0 ||
+                                         root.typeFilter !== "" || root.offlineOnly
+    readonly property bool noResults: root.filterActive && root.matchCount === 0 &&
+                                      (root.devices || []).length > 0
 
     signal deviceCommand(string deviceId, string command, var params)
+    signal deviceRoomRequested(string deviceId, string roomId)
+    signal refreshRequested()
+
+    readonly property int onlineCount: {
+        var devs = root.devices || []
+        var n = 0
+        for (var i = 0; i < devs.length; i++)
+            if (devs[i] && devs[i].online !== false) n++
+        return n
+    }
+    readonly property int offlineCount: Math.max(0, (root.devices || []).length - onlineCount)
+
+    readonly property var typeOptions: {
+        var labels = ({
+            "light": "Lumière", "plug": "Prise", "switch": "Interrupteur",
+            "shutter": "Volet", "camera": "Caméra", "speaker": "Enceinte",
+            "soundbar": "Barre de son", "tv": "Télévision", "sensor": "Capteur",
+            "bridge": "Pont", "heater": "Chauffage", "litter": "Litière",
+            "phone": "Téléphone", "pc": "Ordinateur", "nas": "NAS",
+            "printer": "Imprimante"
+        })
+        var seen = ({})
+        var opts = [{ value: "", label: "Tous les types" }]
+        var devs = root.devices || []
+        for (var i = 0; i < devs.length; i++) {
+            var t = String(devs[i] && devs[i].type || "").toLowerCase()
+            if (!t || t === "router" || seen[t]) continue
+            seen[t] = true
+            opts.push({ value: t, label: labels[t] || t })
+        }
+        opts.sort(function(a, b) {
+            if (a.value === "") return -1
+            if (b.value === "") return 1
+            return a.label.localeCompare(b.label)
+        })
+        return opts
+    }
 
     readonly property var selectedCard: {
         if (!selectedId) return null
@@ -63,7 +112,37 @@ Item {
 
     onDevicesChanged: rebuild()
     onRoomsChanged: rebuild()
+    onSearchTextChanged: rebuild()
+    onTypeFilterChanged: rebuild()
+    onOfflineOnlyChanged: rebuild()
     Component.onCompleted: rebuild()
+
+    function pad2(n) {
+        return n < 10 ? "0" + n : String(n)
+    }
+
+    function agoText(ts) {
+        if (!ts || ts <= 0) return ""
+        var secs = Math.max(0, Math.floor(Date.now() / 1000 - ts))
+        if (secs < 60) return "moins d'une minute"
+        var mins = Math.floor(secs / 60)
+        if (mins < 60) return mins + " min"
+        var hours = Math.floor(mins / 60)
+        if (hours < 24) return hours + " h"
+        var dt = new Date(ts * 1000)
+        return "le " + root.pad2(dt.getDate()) + "/" + root.pad2(dt.getMonth() + 1) +
+               " à " + root.pad2(dt.getHours()) + ":" + root.pad2(dt.getMinutes())
+    }
+
+    function activityLabel(dev, tick) {
+        if (!dev) return "—"
+        var t = root.agoText(dev.last_seen)
+        if (!t) return "—"
+        var isDate = t.indexOf("le ") === 0
+        if (dev.online === false)
+            return "Hors ligne depuis " + t
+        return isDate ? ("Vu " + t) : ("Vu il y a " + t)
+    }
 
     function deviceIcon(d) {
         return root.deviceIcons[String(d && d.type || "").toLowerCase()] || "📦"
@@ -118,6 +197,7 @@ Item {
         }
 
         if (devs.length === 0) {
+            root.matchCount = 0
             root.layout = { cards: [], lines: [], curves: [], legend: [], width: 0, height: 0 }
             return
         }
@@ -163,17 +243,45 @@ Item {
             children[pid].push(d)
         }
 
+        // Filtres d'affichage : recherche (nom, IP, MAC, pièce), type, hors ligne.
+        var q = root.searchText.trim().toLowerCase()
+        var filtering = root.filterActive
+        var matched = ({})
+        var matchedCount = 0
+        if (filtering) {
+            for (i = 0; i < devs.length; i++) {
+                d = devs[i]
+                if (!d) continue
+                var hay = (String(d.name || "") + " " + String(d.ip || "") + " " +
+                           String(d.mac || "") + " " +
+                           (roomMap[d.room_id] || "")).toLowerCase()
+                if (q && hay.indexOf(q) < 0) continue
+                if (root.typeFilter && String(d.type || "").toLowerCase() !== root.typeFilter) continue
+                if (root.offlineOnly && d.online !== false) continue
+                matched[d.id_exo] = true
+                matchedCount++
+            }
+        }
+
         var rootKids = children[rootId] || []
         var hubBlocks = []
         var direct = []
         for (i = 0; i < rootKids.length; i++) {
             var kid = rootKids[i]
             var grandKids = children[kid.id_exo] || []
-            if (grandKids.length > 0)
-                hubBlocks.push({ hub: kid, kids: grandKids })
-            else
+            if (grandKids.length > 0) {
+                var kept = []
+                for (var g = 0; g < grandKids.length; g++) {
+                    if (!filtering || matched[grandKids[g].id_exo])
+                        kept.push(grandKids[g])
+                }
+                if (!filtering || matched[kid.id_exo] || kept.length > 0)
+                    hubBlocks.push({ hub: kid, kids: kept })
+            } else if (!filtering || matched[kid.id_exo]) {
                 direct.push(kid)
+            }
         }
+        root.matchCount = filtering ? matchedCount : devs.length
 
         var cards = []
         var lines = []
@@ -340,13 +448,61 @@ Item {
             }
 
             Text {
-                text: root.layout.cards.length + " appareils"
+                text: root.onlineCount + " en ligne"
                 font.pixelSize: Theme.fontSmall
-                color: Theme.textMuted
+                color: Theme.success
+                Layout.alignment: Qt.AlignBottom
+            }
+
+            Text {
+                text: "· " + root.offlineCount + " hors ligne"
+                font.pixelSize: Theme.fontSmall
+                color: root.offlineCount > 0 ? Theme.error : Theme.textMuted
                 Layout.alignment: Qt.AlignBottom
             }
 
             Item { Layout.fillWidth: true }
+
+            Rectangle {
+                Layout.preferredHeight: 30
+                implicitWidth: refreshRow.implicitWidth + Theme.spacing16
+                radius: Theme.radiusLarge
+                color: refreshMouse.enabled
+                       ? (refreshMouse.containsMouse ? Theme.bgHover : Theme.bgElevated)
+                       : Theme.bgActive
+                border.color: Theme.border
+                border.width: 1
+
+                RowLayout {
+                    id: refreshRow
+                    anchors.centerIn: parent
+                    spacing: Theme.spacing6
+
+                    Text {
+                        text: "⟳"
+                        font.pixelSize: 15
+                        color: Theme.textSecondary
+                    }
+                    Text {
+                        text: root.refreshing ? "Rafraîchissement…" : "Rafraîchir"
+                        font.pixelSize: Theme.fontSmall
+                        color: Theme.textPrimary
+                    }
+                }
+
+                MouseArea {
+                    id: refreshMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !root.refreshing
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        root.refreshError = ""
+                        root.refreshing = true
+                        root.refreshRequested()
+                    }
+                }
+            }
 
             Repeater {
                 model: root.layout.legend
@@ -364,6 +520,124 @@ Item {
                         text: modelData.label
                         font.pixelSize: Theme.fontMicro
                         color: Theme.textSecondary
+                    }
+                }
+            }
+        }
+
+        // ── Recherche et filtres ──
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing8
+
+            TextField {
+                id: searchField
+                Layout.preferredWidth: 320
+                Layout.preferredHeight: 30
+                placeholderText: "Rechercher (nom, IP, MAC, pièce)"
+                font.pixelSize: Theme.fontSmall
+                color: Theme.textPrimary
+                selectByMouse: true
+                onTextChanged: root.searchText = text
+                background: Rectangle {
+                    color: Theme.bgInput
+                    radius: Theme.radiusSmall
+                    border.color: searchField.activeFocus ? Theme.borderFocus : Theme.border
+                }
+            }
+
+            ComboBox {
+                id: typeCombo
+                Layout.preferredWidth: 170
+                Layout.preferredHeight: 30
+                model: root.typeOptions
+                textRole: "label"
+                valueRole: "value"
+                onActivated: root.typeFilter = currentValue
+            }
+
+            Rectangle {
+                Layout.preferredHeight: 30
+                implicitWidth: offlineRow.implicitWidth + Theme.spacing16
+                radius: 15
+                color: root.offlineOnly ? Theme.errorDim
+                       : (offlineMouse.containsMouse ? Theme.bgHover : Theme.bgElevated)
+                border.color: root.offlineOnly ? Theme.error : Theme.border
+                border.width: 1
+
+                RowLayout {
+                    id: offlineRow
+                    anchors.centerIn: parent
+                    spacing: Theme.spacing6
+
+                    Rectangle {
+                        implicitWidth: 8
+                        implicitHeight: 8
+                        radius: 4
+                        color: Theme.error
+                    }
+                    Text {
+                        text: "Hors ligne"
+                        font.pixelSize: Theme.fontSmall
+                        color: Theme.textPrimary
+                    }
+                }
+                MouseArea {
+                    id: offlineMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.offlineOnly = !root.offlineOnly
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Text {
+                visible: root.refreshError.length > 0
+                text: root.refreshError
+                font.pixelSize: Theme.fontMicro
+                color: Theme.error
+                elide: Text.ElideRight
+                Layout.maximumWidth: 260
+            }
+
+            Text {
+                visible: root.filterActive
+                text: root.matchCount + (root.matchCount > 1 ? " résultats" : " résultat")
+                font.pixelSize: Theme.fontSmall
+                color: Theme.textSecondary
+            }
+
+            Rectangle {
+                visible: root.filterActive
+                Layout.preferredHeight: 30
+                implicitWidth: resetRow.implicitWidth + Theme.spacing16
+                radius: Theme.radiusLarge
+                color: resetMouse.containsMouse ? Theme.bgHover : Theme.bgElevated
+                border.color: Theme.border
+                border.width: 1
+
+                RowLayout {
+                    id: resetRow
+                    anchors.centerIn: parent
+
+                    Text {
+                        text: "Effacer les filtres"
+                        font.pixelSize: Theme.fontSmall
+                        color: Theme.textPrimary
+                    }
+                }
+                MouseArea {
+                    id: resetMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        searchField.text = ""
+                        typeCombo.currentIndex = 0
+                        root.typeFilter = ""
+                        root.offlineOnly = false
                     }
                 }
             }
@@ -625,13 +899,51 @@ Item {
                             font.pixelSize: Theme.fontMicro
                             color: Theme.textMuted
                         }
-                        Text {
+                        Item {
                             Layout.fillWidth: true
-                            text: infoPanel.card && infoPanel.card.roomName
-                                  ? infoPanel.card.roomName : "—"
-                            font.pixelSize: Theme.fontSmall
-                            color: Theme.textPrimary
-                            elide: Text.ElideRight
+                            Layout.preferredHeight: 22
+                            readonly property bool canPick: !!infoPanel.dev &&
+                                infoPanel.dev.id_exo !== "__root__"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Theme.radiusSmall
+                                color: roomPickMouse.containsMouse ? Theme.bgHover : "transparent"
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 4
+                                width: parent.width - 20
+                                text: infoPanel.card && infoPanel.card.roomName
+                                      ? infoPanel.card.roomName : "Choisir…"
+                                font.pixelSize: Theme.fontSmall
+                                color: infoPanel.card && infoPanel.card.roomName
+                                       ? Theme.textPrimary : Theme.textMuted
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 4
+                                visible: parent.canPick
+                                text: "▾"
+                                font.pixelSize: Theme.fontMicro
+                                color: Theme.textSecondary
+                            }
+                            MouseArea {
+                                id: roomPickMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: parent.canPick
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    roomPicker.deviceId = infoPanel.dev.id_exo
+                                    roomPicker.deviceName = infoPanel.card.displayName
+                                    roomPicker.currentRoomId = infoPanel.dev.room_id || ""
+                                    roomPicker.open()
+                                }
+                            }
                         }
 
                         Text {
@@ -686,6 +998,20 @@ Item {
                                 elide: Text.ElideRight
                             }
                         }
+
+                        Text {
+                            text: "Activité"
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textMuted
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.activityLabel(infoPanel.dev, root.nowTick)
+                            font.pixelSize: Theme.fontSmall
+                            color: infoPanel.dev && infoPanel.dev.online === false
+                                   ? Theme.error : Theme.textSecondary
+                            wrapMode: Text.WordWrap
+                        }
                     }
 
                     Rectangle {
@@ -737,18 +1063,20 @@ Item {
 
             ColumnLayout {
                 anchors.centerIn: parent
-                visible: root.layout.cards.length === 0
+                visible: root.layout.cards.length === 0 || root.noResults
                 spacing: Theme.spacing6
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Aucun équipement"
+                    text: root.noResults ? "Aucun résultat" : "Aucun équipement"
                     font.pixelSize: Theme.fontH3
                     color: Theme.textSecondary
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Les équipements découverts apparaissent ici automatiquement."
+                    text: root.noResults
+                          ? "Modifiez la recherche ou effacez les filtres."
+                          : "Les équipements découverts apparaissent ici automatiquement."
                     font.pixelSize: Theme.fontSmall
                     color: Theme.textMuted
                 }
@@ -759,5 +1087,79 @@ Item {
     Connections {
         target: root
         function onLayoutChanged() { wires.requestPaint() }
+    }
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: root.visible
+        onTriggered: root.nowTick++
+    }
+
+    Popup {
+        id: roomPicker
+        property string deviceId: ""
+        property string deviceName: ""
+        property string currentRoomId: ""
+
+        modal: true
+        focus: true
+        width: 280
+        height: Math.min(420, pickerColumn.implicitHeight + Theme.spacing12 * 2)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        padding: Theme.spacing12
+        x: Math.round((root.width - width) / 2)
+        y: Math.round((root.height - height) / 2)
+
+        background: Rectangle {
+            color: Theme.bgElevated
+            radius: Theme.radius12
+            border.color: Theme.border
+            border.width: 1
+        }
+
+        contentItem: ColumnLayout {
+            id: pickerColumn
+            spacing: Theme.spacing4
+
+            Text {
+                text: "Pièce de " + roomPicker.deviceName
+                font.pixelSize: Theme.fontMD
+                font.weight: Font.DemiBold
+                color: Theme.textPrimary
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+
+            Repeater {
+                model: root.rooms
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    radius: Theme.radius8
+                    color: modelData.id === roomPicker.currentRoomId ? Theme.accent
+                           : (roomItemMouse.containsMouse ? Theme.bgHover : "transparent")
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing8
+                        text: modelData.name || modelData.id
+                        font.pixelSize: Theme.fontSM
+                        color: modelData.id === roomPicker.currentRoomId ? "#FFF" : Theme.textPrimary
+                    }
+                    MouseArea {
+                        id: roomItemMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            roomPicker.close()
+                            root.deviceRoomRequested(roomPicker.deviceId, modelData.id)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
