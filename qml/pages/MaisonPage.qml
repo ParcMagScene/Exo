@@ -22,6 +22,7 @@ Item {
     signal deviceCommand(string deviceId, string command, var params)
     signal refreshRequested()
     signal scenarioRequested(string name)
+    signal deviceRoomRequested(string deviceId, string roomId)
 
     // ── Icône d'un appareil ──
     function deviceIcon(device) {
@@ -329,7 +330,7 @@ Item {
 
                             // Fabricant / MAC / IP
                             Text {
-                                text: "Fabricant : " + (modelData.vendor || "Inconnu")
+                                text: "Fabricant : " + (modelData.vendor || "—")
                                 font.pixelSize: Theme.fontXS
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
@@ -374,6 +375,25 @@ Item {
                             RowLayout {
                                 spacing: Theme.spacing4
                                 Layout.fillWidth: true
+
+                                // Changer la pièce
+                                Rectangle {
+                                    width: 56; height: 28
+                                    radius: Theme.radius8
+                                    color: Theme.bgActive
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "Pièce"
+                                        font.pixelSize: Theme.fontXS
+                                        color: Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openRoomPicker(
+                                            modelData.id_exo, modelData.name, modelData.room_id)
+                                    }
+                                }
 
                                 // Toggle ON/OFF
                                 Rectangle {
@@ -499,6 +519,78 @@ Item {
 
                             ToolTip.visible: scenarioMa.containsMouse
                             ToolTip.text: modelData.description || modelData.name
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Sélecteur de pièce (popup partagé par toutes les cartes) ──
+    function openRoomPicker(deviceId, deviceName, roomId) {
+        roomPicker.deviceId = deviceId;
+        roomPicker.deviceName = deviceName || "";
+        roomPicker.currentRoomId = roomId || "";
+        roomPicker.open();
+    }
+
+    Popup {
+        id: roomPicker
+        property string deviceId: ""
+        property string deviceName: ""
+        property string currentRoomId: ""
+
+        modal: true
+        focus: true
+        width: 280
+        height: Math.min(420, pickerColumn.implicitHeight + Theme.spacing12 * 2)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        padding: Theme.spacing12
+
+        background: Rectangle {
+            color: Theme.bgElevated
+            radius: Theme.radius12
+            border.color: Theme.border
+            border.width: 1
+        }
+
+        contentItem: ColumnLayout {
+            id: pickerColumn
+            spacing: Theme.spacing4
+
+            Text {
+                text: "Pièce de " + roomPicker.deviceName
+                font.pixelSize: Theme.fontMD
+                font.weight: Font.DemiBold
+                color: Theme.textPrimary
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+
+            Repeater {
+                model: root.rooms
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    radius: Theme.radius8
+                    color: modelData.id === roomPicker.currentRoomId ? Theme.accent : "transparent"
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing8
+                        text: modelData.name || modelData.id
+                        font.pixelSize: Theme.fontSM
+                        color: modelData.id === roomPicker.currentRoomId ? "#FFF" : Theme.textPrimary
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var pickedRoom = modelData.id;
+                            var pickedDevice = roomPicker.deviceId;
+                            roomPicker.close();
+                            root.deviceRoomRequested(pickedDevice, pickedRoom);
                         }
                     }
                 }

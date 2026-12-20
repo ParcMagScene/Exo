@@ -52,6 +52,8 @@ OFFLINE_AFTER_MISSED_SCANS = 2
 DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_state.json"
 # Fichier optionnel de correspondance MAC/IP -> entite Home Assistant.
 DEFAULT_HA_MAP_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_ha_links.json"
+# Fichier local des pieces choisies dans la GUI EXO (id_origin -> room_id).
+DEFAULT_ROOM_OVERRIDES_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_room_overrides.json"
 
 # Connecteur -> source par defaut, quand l'appareil n'annonce pas de source valide.
 CONNECTOR_DEFAULT_SOURCE: dict[str, DeviceSource] = {
@@ -81,12 +83,21 @@ class HomeGraphManager:
     """Modèle unifié de la maison connectée — v2."""
 
     def __init__(self, state_path: str | Path | None = None,
-                 ha_map_path: str | Path | None = None) -> None:
+                 ha_map_path: str | Path | None = None,
+                 room_overrides_path: str | Path | None = None) -> None:
         self._devices: dict[str, Device] = {}
         self._rooms: dict[str, Room] = {}
         self._links: list[Link] = []
         # Correspondance MAC/IP -> entite Home Assistant ("ha:<entity_id>").
         self._ha_links: dict[str, str] = {}
+        # Pieces choisies dans la GUI EXO : id_origin -> room_id.
+        self._room_overrides: dict[str, str] = {}
+        if room_overrides_path is not None:
+            self._room_overrides_path: Path | None = Path(room_overrides_path)
+        else:
+            env_overrides = os.getenv("EXO_HOMEGRAPH_ROOM_OVERRIDES", "")
+            self._room_overrides_path = (
+                Path(env_overrides) if env_overrides else DEFAULT_ROOM_OVERRIDES_PATH)
         # Scenes Home Assistant (Hue) : [{"entity_id", "name", "group_name"}].
         self._ha_scenes: list[dict] = []
         if ha_map_path is not None:
@@ -114,6 +125,9 @@ class HomeGraphManager:
 
         # Correspondances MAC/IP -> entite HA (fichier optionnel).
         self._load_ha_links()
+
+        # Pieces choisies dans la GUI EXO (fichier local).
+        self._load_room_overrides()
 
         # Persistance des appareils hors ligne
         self._state_path = Path(state_path) if state_path else None
@@ -424,6 +438,58 @@ class HomeGraphManager:
             room.device_ids.append(id_exo)
         return True
 
+    def set_device_room(self, id_exo: str, room_id: str) -> bool:
+        """Changement de piece choisi par l'utilisateur : applique et persiste."""
+        if not self.assign_device_to_room(id_exo, room_id):
+            return False
+        dev = self._devices.get(id_exo)
+        if dev is not None and dev.id_origin:
+            self._room_overrides[dev.id_origin] = room_id
+            self._save_room_overrides()
+        return True
+
+    def _load_room_overrides(self) -> None:
+        """Charge les pieces choisies dans la GUI (fichier local)."""
+        path = self._room_overrides_path
+        if not path or not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning("HomeGraph room overrides load error: %s", e)
+            return
+        rooms = raw.get("rooms") if isinstance(raw, dict) else None
+        if not isinstance(rooms, dict):
+            return
+        for origin, room_id in rooms.items():
+            if isinstance(origin, str) and isinstance(room_id, str) and origin and room_id:
+                self._room_overrides[origin] = room_id
+
+    def _save_room_overrides(self) -> None:
+        if not self._room_overrides_path:
+            return
+        try:
+            self._room_overrides_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._room_overrides_path.with_name(
+                self._room_overrides_path.name + ".tmp")
+            tmp.write_text(
+                json.dumps({"rooms": self._room_overrides}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp.replace(self._room_overrides_path)
+        except Exception as e:
+            log.warning("HomeGraph room overrides save error: %s", e)
+
+    def _apply_room_overrides(self) -> None:
+        """Reapplique apres un refresh les pieces choisies dans la GUI."""
+        if not self._room_overrides:
+            return
+        by_origin = {d.id_origin: d for d in self._devices.values() if d.id_origin}
+        for origin, room_id in self._room_overrides.items():
+            dev = by_origin.get(origin)
+            if dev is not None:
+                self.assign_device_to_room(dev.id_exo, room_id)
+
     # ── Correspondance MAC/IP -> entite Home Assistant ──
 
     @staticmethod
@@ -577,6 +643,12 @@ class HomeGraphManager:
                     net.type = DeviceType.LIGHT
                 elif net.type == DeviceType.UNKNOWN and ha.type != DeviceType.UNKNOWN:
                     net.type = ha.type
+                if not net.room_id and ha.room_id:
+                    # La carte reseau prend la piece de l'entite HA liee.
+                    self.assign_device_to_room(net.id_exo, ha.room_id)
+                if not net.vendor and ha.vendor:
+                    # Fabricant depuis HA quand le lookup OUI n'en a pas.
+                    net.vendor = ha.vendor
             net.ha_entity = ref
             after = (set(net.capabilities), net.ha_entity, dict(net.state), net.type)
             if after != before:
@@ -907,6 +979,7 @@ class HomeGraphManager:
             results["network"] = {"status": "unreachable"}
 
         self.sync_ha_links()
+        self._apply_room_overrides()
         await self.refresh_ha_scenes()
         log.info("Refresh complete: %d devices, %d rooms, %d links",
                  len(self._devices), len(self._rooms), len(self._links))
@@ -1024,8 +1097,15 @@ async def handle_client(ws, hg: HomeGraphManager) -> None:
                 await ws.send(json.dumps({"ok": True, "data": room}))
 
             elif action == "assign_room":
-                ok = hg.assign_device_to_room(params.get("id_exo", ""), params.get("room_id", ""))
-                await ws.send(json.dumps({"ok": ok}))
+                id_exo = params.get("id_exo", "")
+                room_id = params.get("room_id", "")
+                ok = hg.set_device_room(id_exo, room_id)
+                payload: dict = {"ok": ok}
+                if ok:
+                    payload["data"] = {"assigned": True, "id_exo": id_exo, "room_id": room_id}
+                else:
+                    payload["error"] = "Appareil ou piece introuvable"
+                await ws.send(json.dumps(payload))
 
             elif action == "get_network_links":
                 links = hg.get_network_links()

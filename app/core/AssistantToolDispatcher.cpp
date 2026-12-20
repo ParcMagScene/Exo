@@ -91,7 +91,7 @@ void AssistantToolDispatcher::requestNetworkScan(bool fast)
     });
 }
 
-void AssistantToolDispatcher::requestHomeGraph()
+void AssistantToolDispatcher::requestHomeGraph(bool refresh)
 {
     QString guiId = QStringLiteral("gui_") + QUuid::createUuid().toString(QUuid::Id128);
     m_guiToolCalls.insert(guiId);
@@ -110,12 +110,16 @@ void AssistantToolDispatcher::requestHomeGraph()
 
     QJsonObject request;
     request[QStringLiteral("action")] = QStringLiteral("gui_state");
-    request[QStringLiteral("params")] = QJsonObject();
+    QJsonObject hgParams;
+    if (refresh)
+        hgParams[QStringLiteral("refresh")] = true;
+    request[QStringLiteral("params")] = hgParams;
     exo::safeio::wsSafeSend(ws,
         QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)),
         "homegraph/gui_state");
 
-    hAssistant() << "État HomeGraph demandé par GUI";
+    hAssistant() << (refresh ? "Rafraichissement HomeGraph demande par GUI"
+                             : "État HomeGraph demandé par GUI");
 
     QTimer::singleShot(HOMEGRAPH_TIMEOUT_MS, this, [this, guiId]() {
         if (m_guiToolCalls.remove(guiId)) {
@@ -171,6 +175,52 @@ void AssistantToolDispatcher::requestDeviceCommand(const QString &deviceId,
             err[QStringLiteral("status")] = QStringLiteral("error");
             err[QStringLiteral("message")] = QStringLiteral("Timeout commande appareil");
             emit deviceCommandResult(err);
+        }
+    });
+}
+
+void AssistantToolDispatcher::requestAssignRoom(const QString &deviceId,
+                                                const QString &roomId)
+{
+    QString guiId = QStringLiteral("gui_") + QUuid::createUuid().toString(QUuid::Id128);
+    m_guiToolCalls.insert(guiId);
+    m_guiCallKinds.insert(guiId, QStringLiteral("room"));
+
+    auto *ws = m_toolSockets.value(QStringLiteral("homegraph"));
+    if (!ws || !ws->isValid()) {
+        QJsonObject err;
+        err[QStringLiteral("status")] = QStringLiteral("error");
+        err[QStringLiteral("message")] = QStringLiteral("Service HomeGraph non disponible");
+        m_guiToolCalls.remove(guiId);
+        m_guiCallKinds.remove(guiId);
+        emit roomAssigned(err);
+        return;
+    }
+
+    m_pendingToolCalls.insert(QStringLiteral("homegraph"), guiId);
+
+    QJsonObject roomParams;
+    roomParams[QStringLiteral("id_exo")] = deviceId;
+    roomParams[QStringLiteral("room_id")] = roomId;
+
+    QJsonObject request;
+    request[QStringLiteral("action")] = QStringLiteral("assign_room");
+    request[QStringLiteral("params")] = roomParams;
+    exo::safeio::wsSafeSend(ws,
+        QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)),
+        "homegraph/assign_room");
+
+    hAssistant() << "Changement de piece GUI :" << deviceId << roomId;
+
+    QTimer::singleShot(DEVICE_COMMAND_TIMEOUT_MS, this, [this, guiId]() {
+        if (m_guiToolCalls.remove(guiId)) {
+            m_guiCallKinds.remove(guiId);
+            if (m_pendingToolCalls.value(QStringLiteral("homegraph")) == guiId)
+                m_pendingToolCalls.remove(QStringLiteral("homegraph"));
+            QJsonObject err;
+            err[QStringLiteral("status")] = QStringLiteral("error");
+            err[QStringLiteral("message")] = QStringLiteral("Timeout changement de piece");
+            emit roomAssigned(err);
         }
     });
 }
@@ -642,6 +692,11 @@ void AssistantToolDispatcher::onToolServiceMessage(const QString &service,
             result[QStringLiteral("status")] = QStringLiteral("error");
             result[QStringLiteral("message")] =
                 msg.value(QStringLiteral("error")).toString(QStringLiteral("Erreur inconnue"));
+        }
+
+        if (m_guiCallKinds.take(toolUseId) == QLatin1String("room")) {
+            emit roomAssigned(result);
+            return;
         }
 
         if (service == QLatin1String("network")) {

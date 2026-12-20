@@ -406,7 +406,7 @@ void AssistantManager::requestNetworkScan(bool fast)
     m_toolDispatcher->requestNetworkScan(fast);
 }
 
-void AssistantManager::requestHomeGraph()
+void AssistantManager::requestHomeGraph(bool refresh)
 {
     if (!m_toolDispatcher) {
         QJsonObject err;
@@ -415,7 +415,7 @@ void AssistantManager::requestHomeGraph()
         emit homeGraphReceived(err);
         return;
     }
-    m_toolDispatcher->requestHomeGraph();
+    m_toolDispatcher->requestHomeGraph(refresh);
 }
 
 void AssistantManager::requestDeviceCommand(const QString &deviceId,
@@ -442,6 +442,19 @@ void AssistantManager::requestRunScenario(const QString &name)
         return;
     }
     m_toolDispatcher->requestRunScenario(name);
+}
+
+void AssistantManager::requestDeviceRoom(const QString &deviceId,
+                                         const QString &roomId)
+{
+    if (!m_toolDispatcher) {
+        QJsonObject err;
+        err[QStringLiteral("status")] = QStringLiteral("error");
+        err[QStringLiteral("message")] = QStringLiteral("Service outils non disponible");
+        emit roomAssigned(err);
+        return;
+    }
+    m_toolDispatcher->requestAssignRoom(deviceId, roomId);
 }
 
 // Slots

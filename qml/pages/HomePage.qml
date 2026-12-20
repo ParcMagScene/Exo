@@ -39,6 +39,7 @@ Item {
     signal deviceCommand(string deviceId, string command, var params)
     signal homeRefreshRequested()
     signal scenarioRequested(string name)
+    signal deviceRoomRequested(string deviceId, string roomId)
     signal networkScanRequested()
     signal networkScanFastRequested()
 
@@ -171,6 +172,9 @@ Item {
                 onRefreshRequested: root.homeRefreshRequested()
                 onScenarioRequested: function(name) {
                     root.scenarioRequested(name)
+                }
+                onDeviceRoomRequested: function(deviceId, roomId) {
+                    root.deviceRoomRequested(deviceId, roomId)
                 }
             }
 

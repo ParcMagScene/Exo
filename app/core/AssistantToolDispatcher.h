@@ -31,11 +31,12 @@ public:
                         const QJsonObject &arguments);
 
     void requestNetworkScan(bool fast);
-    void requestHomeGraph();
+    void requestHomeGraph(bool refresh = false);
     void requestDeviceCommand(const QString &deviceId,
                               const QString &command,
                               const QJsonObject &params = {});
     void requestRunScenario(const QString &name);
+    void requestAssignRoom(const QString &deviceId, const QString &roomId);
 
     QWebSocket *toolSocket(const QString &service) const;
 
@@ -44,6 +45,7 @@ signals:
     void homeGraphReceived(const QJsonObject &result);
     void deviceCommandResult(const QJsonObject &result);
     void scenarioResult(const QJsonObject &result);
+    void roomAssigned(const QJsonObject &result);
 
 private:
     void dispatchToolToService(const QString &service,
@@ -63,4 +65,6 @@ private:
     // Audit P3.4 : tracking durée (service -> {toolUseId, startMs}) pour métriques
     QMap<QString, qint64> m_pendingStartTimes;
     QSet<QString> m_guiToolCalls;
+    // Type des requetes GUI en attente (ex. "room" pour assign_room).
+    QMap<QString, QString> m_guiCallKinds;
 };

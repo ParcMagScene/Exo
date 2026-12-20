@@ -161,6 +161,12 @@ ApplicationWindow {
                 assistantManager.requestHomeGraph()
         }
 
+        function onRoomAssigned(result) {
+            // Refresh after a room change from the devices page
+            if (result.status === "success" && typeof assistantManager !== 'undefined')
+                assistantManager.requestHomeGraph()
+        }
+
         // Important: couvre les réponses émises par AssistantManager (welcome + fast-path)
         // qui ne passent pas forcément par claudeAPI.
         function onClaudePartialResponse(partialText) {
@@ -399,6 +405,10 @@ ApplicationWindow {
                     onScenarioRequested: function(name) {
                         if (typeof assistantManager !== 'undefined')
                             assistantManager.requestRunScenario(name)
+                    }
+                    onDeviceRoomRequested: function(deviceId, roomId) {
+                        if (typeof assistantManager !== 'undefined')
+                            assistantManager.requestDeviceRoom(deviceId, roomId)
                     }
                     onNetworkScanRequested: {
                         if (typeof assistantManager !== 'undefined') {

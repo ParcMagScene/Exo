@@ -105,6 +105,8 @@ void AssistantConnectionBinder::bindSetupConnections(AssistantManager *manager,
                          manager, &AssistantManager::deviceCommandResult);
         QObject::connect(toolDispatcher, &AssistantToolDispatcher::scenarioResult,
                          manager, &AssistantManager::scenarioResult);
+        QObject::connect(toolDispatcher, &AssistantToolDispatcher::roomAssigned,
+                         manager, &AssistantManager::roomAssigned);
     }
 
     auto *eventBus = PipelineEventBus::instance();

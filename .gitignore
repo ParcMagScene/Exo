@@ -130,3 +130,6 @@ config/homegraph_state.json
 # (copier le modele config/homegraph_ha_links.example.json)
 config/homegraph_ha_links.json
 
+# Pieces choisies dans la GUI EXO (id_origin -> piece)
+config/homegraph_room_overrides.json
+

@@ -225,6 +225,15 @@ class DomoticService:
             return False
         return self._ha_entity_is_tapo(eid)
 
+    def _ha_entity_vendor(self, eid: str) -> str:
+        """Fabricant d'une entite HA depuis le registre des appareils."""
+        reg = self._entity_registry.get(eid, {}) or {}
+        dev = self._device_registry.get(reg.get("device_id", ""), {}) or {}
+        vendor = str(dev.get("manufacturer") or "").strip()
+        if not vendor or "unknown" in vendor.lower():
+            return ""
+        return vendor
+
     def _ha_entity_to_device(self, entity: dict) -> dict:
         """Convert HA entity to EXO device format."""
         eid = entity.get("entity_id", "")
@@ -302,6 +311,7 @@ class DomoticService:
             "online": online,
             "mac": mac,
             "ip": ip,
+            "vendor": self._ha_entity_vendor(eid),
         }
 
     # ── Public API ──────────────────────────────────

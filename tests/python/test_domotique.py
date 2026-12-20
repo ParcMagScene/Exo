@@ -2240,6 +2240,104 @@ class TestHomeGraphHALinks:
         # Une vraie prise garde son type plug.
         assert by_name["Prise Bureau"]["type"] == "plug"
 
+    def test_network_card_takes_room_of_linked_ha_entity(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json",
+                              room_overrides_path=tmp_path / "rooms.json")
+        hg.merge_rooms([{"id": "salon", "name": "Salon"},
+                        {"id": "chambre", "name": "Chambre"}])
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:light.applique", source="other", type="light",
+            name="Applique", room_id="salon",
+            mac="30:68:93:ce:b8:9f", ip="192.168.1.22",
+        )])
+        hg.merge_devices("network", [
+            self._net_device(mac="30:68:93:CE:B8:9F", ip="192.168.1.22",
+                             type="plug", name="Applique Salon"),
+            self._net_device(mac="AA:BB:CC:DD:EE:02", ip="192.168.1.23",
+                             type="plug", name="Prise Chambre", room_id="chambre"),
+        ])
+        hg.sync_ha_links()
+        by_name = {d["name"]: d for d in hg.list_devices()
+                   if d["source"] == "network"}
+        assert by_name["Applique Salon"]["room_id"] == "salon"
+        # Une carte reseau qui a deja une piece la garde.
+        assert by_name["Prise Chambre"]["room_id"] == "chambre"
+        salon = [r for r in hg.list_rooms() if r["id"] == "salon"][0]
+        assert by_name["Applique Salon"]["id_exo"] in salon["device_ids"]
+
+    @pytest.mark.asyncio
+    async def test_manual_room_persists_and_overrides_ha_room(self, tmp_path):
+        from domotique.homegraph_server import handle_client
+        links = tmp_path / "links.json"
+        overrides = tmp_path / "rooms.json"
+        hg = HomeGraphManager(ha_map_path=links, room_overrides_path=overrides)
+        hg.merge_rooms([{"id": "salon", "name": "Salon"},
+                        {"id": "chambre", "name": "Chambre"}])
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:light.applique", source="other", type="light",
+            name="Applique", room_id="salon",
+            mac="30:68:93:ce:b8:9f", ip="192.168.1.22",
+        )])
+        hg.merge_devices("network", [self._net_device(
+            mac="30:68:93:CE:B8:9F", ip="192.168.1.22",
+            type="plug", name="Applique Salon",
+        )])
+        hg.sync_ha_links()
+        net = [d for d in hg.list_devices() if d["source"] == "network"][0]
+        # Changement de piece via le WS (comme la GUI).
+        ws = _FakeWS([json.dumps({"action": "assign_room", "params": {
+            "id_exo": net["id_exo"], "room_id": "chambre",
+        }})])
+        await handle_client(ws, hg)
+        assert ws.sent[1]["ok"] is True
+        assert ws.sent[1]["data"]["assigned"] is True
+        assert overrides.exists()
+        # Apres un redemarrage + refresh, la piece choisie prime sur HA.
+        hg2 = HomeGraphManager(ha_map_path=links, room_overrides_path=overrides)
+        hg2.merge_rooms([{"id": "salon", "name": "Salon"},
+                         {"id": "chambre", "name": "Chambre"}])
+        hg2.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:light.applique", source="other", type="light",
+            name="Applique", room_id="salon",
+            mac="30:68:93:ce:b8:9f", ip="192.168.1.22",
+        )])
+        hg2.merge_devices("network", [self._net_device(
+            mac="30:68:93:CE:B8:9F", ip="192.168.1.22",
+            type="plug", name="Applique Salon",
+        )])
+        hg2.sync_ha_links()
+        hg2._apply_room_overrides()
+        net2 = [d for d in hg2.list_devices() if d["source"] == "network"][0]
+        assert net2["room_id"] == "chambre"
+
+    def test_network_card_takes_vendor_of_linked_ha_entity(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json",
+                              room_overrides_path=tmp_path / "rooms.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:light.applique", source="other", type="light",
+                name="Applique", vendor="TP-Link",
+                mac="30:68:93:ce:b8:9f", ip="192.168.1.22",
+            ),
+            self._ha_light(
+                id_origin="ha:light.cuisine", source="other", type="light",
+                name="Cuisine", vendor="Signify Netherlands B.V.",
+                mac="aa:bb:cc:dd:ee:09", ip="192.168.1.29",
+            ),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="30:68:93:CE:B8:9F", ip="192.168.1.22",
+                             type="plug", name="Applique Salon", vendor=""),
+            self._net_device(mac="AA:BB:CC:DD:EE:09", ip="192.168.1.29",
+                             type="plug", name="Lampe cuisine", vendor="OUI Vendor"),
+        ])
+        hg.sync_ha_links()
+        by_name = {d["name"]: d for d in hg.list_devices()
+                   if d["source"] == "network"}
+        assert by_name["Applique Salon"]["vendor"] == "TP-Link"
+        # Un vendor deja connu par le lookup OUI n'est pas ecrase par HA.
+        assert by_name["Lampe cuisine"]["vendor"] == "OUI Vendor"
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests DomoticService — MAC/IP depuis les registres HA
@@ -2556,6 +2654,23 @@ class TestDomoticServiceHARegistries:
         }
         assert svc._ha_entity_hidden("sensor.aquarium_voltage") is True
         assert svc._ha_entity_hidden("sensor.livebox_debit") is False
+
+    def test_entity_vendor_from_registry_manufacturer(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "light.salon": {"entity_id": "light.salon", "device_id": "d1"},
+            "light.autre": {"entity_id": "light.autre", "device_id": "d2"},
+        }
+        svc._device_registry = {
+            "d1": {"id": "d1", "manufacturer": "Signify Netherlands B.V."},
+            "d2": {"id": "d2", "manufacturer": "Unknown manufacturer"},
+        }
+        assert svc._ha_entity_to_device({
+            "entity_id": "light.salon", "state": "on", "attributes": {},
+        })["vendor"] == "Signify Netherlands B.V."
+        assert svc._ha_entity_to_device({
+            "entity_id": "light.autre", "state": "on", "attributes": {},
+        })["vendor"] == ""
 
 
 # ═══════════════════════════════════════════════════════

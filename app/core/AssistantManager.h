@@ -68,11 +68,12 @@ public:
     Q_INVOKABLE void stopListening();
     Q_INVOKABLE QString getWeatherSummary() const;
     Q_INVOKABLE void requestNetworkScan(bool fast = false);
-    Q_INVOKABLE void requestHomeGraph();
+    Q_INVOKABLE void requestHomeGraph(bool refresh = false);
     Q_INVOKABLE void requestDeviceCommand(const QString &deviceId,
                                            const QString &command,
                                            const QJsonObject &params = {});
     Q_INVOKABLE void requestRunScenario(const QString &name);
+    Q_INVOKABLE void requestDeviceRoom(const QString &deviceId, const QString &roomId);
     
     // Accès aux composants pour l'exposition QML  
     ClaudeAPI* claudeApi() const { return m_claudeApi; }
@@ -115,6 +116,7 @@ signals:
     void homeGraphReceived(const QJsonObject &result);
     void deviceCommandResult(const QJsonObject &result);
     void scenarioResult(const QJsonObject &result);
+    void roomAssigned(const QJsonObject &result);
     void safeBootChanged();
     void safeBootDecisionMadeChanged();
     void autoRepairChanged();
