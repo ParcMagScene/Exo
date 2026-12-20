@@ -632,14 +632,11 @@ void AssistantToolDispatcher::onToolServiceMessage(const QString &service,
 
     if (m_guiToolCalls.remove(toolUseId)) {
         QJsonObject result;
-        if (msg.value(QStringLiteral("ok")).toBool()) {
+        if (ok) {
             result = msg.value(QStringLiteral("data")).toObject();
-            // Certaines reponses (apply_command) n'ont pas d'enveloppe data :
-            // recopier les champs racine (state, ...) pour ne pas les perdre.
-            for (auto it = msg.begin(); it != msg.end(); ++it) {
-                if (it.key() != QLatin1String("ok") && it.key() != QLatin1String("data"))
-                    result.insert(it.key(), it.value());
-            }
+            // apply_command n'a pas d'enveloppe data : son etat est a la racine.
+            if (msg.contains(QStringLiteral("state")))
+                result[QStringLiteral("state")] = msg.value(QStringLiteral("state"));
             result[QStringLiteral("status")] = QStringLiteral("success");
         } else {
             result[QStringLiteral("status")] = QStringLiteral("error");
