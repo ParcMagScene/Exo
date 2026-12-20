@@ -100,6 +100,24 @@ function Get-WorkerPidForShim {
     return 0
 }
 
+function Get-ActiveServicePids {
+    <# Retourne les PIDs reels d'un service deja actif qui ecoute sur $Port :
+       worker = OwningProcess du port, shim = parent python du worker s'il existe. #>
+    param([int]$Port)
+    $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $conn -or $conn.OwningProcess -le 0) { return @{ ShimPid = 0; WorkerPid = 0 } }
+    $workerPid = [int]$conn.OwningProcess
+    $shimPid = $workerPid
+    try {
+        $worker = Get-CimInstance Win32_Process -Filter "ProcessId=$workerPid" -ErrorAction Stop
+        if ($worker -and $worker.ParentProcessId) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$worker.ParentProcessId)" -ErrorAction Stop
+            if ($parent -and $parent.Name -like 'python*') { $shimPid = [int]$parent.ProcessId }
+        }
+    } catch {}
+    return @{ ShimPid = $shimPid; WorkerPid = $workerPid }
+}
+
 function Save-EXOPidEntry {
     param(
         [string]$Name,
@@ -208,8 +226,10 @@ function Start-EXOService {
     $stdout = Join-Path $script:LogDir ("{0}.log"     -f $Name.ToLower())
     $stderr = Join-Path $script:LogDir ("{0}.err.log" -f $Name.ToLower())
 
-    if (Test-PortListening -Port $Port) {
-        Write-Launcher "$Name deja actif sur le port $Port (skip)" -Level 'INFO'
+    $active = Get-ActiveServicePids -Port $Port
+    if ($active.WorkerPid -gt 0) {
+        Save-EXOPidEntry -Name $Name -ProcessId $active.ShimPid -Port $Port -WorkerProcessId $active.WorkerPid
+        Write-Launcher "$Name deja actif sur le port $Port (skip, shim=$($active.ShimPid), worker=$($active.WorkerPid))" -Level 'INFO'
         return
     }
     if (-not (Test-Path $Python)) {
@@ -279,15 +299,29 @@ function Remove-EXOOrphanWorkers {
         }
     } catch {}
     $killed = 0; $freedMb = 0
-    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue
+    # Tous les interpretes Python (python.exe, python3.13t.exe, pythonw.exe...).
+    $procs = Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue
+    # Table enfant -> parent (python) pour remonter les shims.
+    $parents = @{}
+    foreach ($pr in $procs) { $parents[[int]$pr.ProcessId] = [int]$pr.ParentProcessId }
+    # Protege les listeners des ports EXO et leurs parents : le shim
+    # .venv\Scripts\python.exe n'ecoute pas, c'est son worker fils qui ecoute.
+    $protected = @{}
+    foreach ($lpid in @($listeners.Keys)) {
+        $cur = [int]$lpid
+        while ($cur -gt 0 -and -not $protected.ContainsKey($cur)) {
+            $protected[$cur] = $true
+            $cur = if ($parents.ContainsKey($cur)) { $parents[$cur] } else { 0 }
+        }
+    }
     foreach ($pr in $procs) {
         $cmd = if ($pr.CommandLine) { $pr.CommandLine } else { '' }
         # On ne cible que les workers EXO (chargent un script EXO connu).
         if ($cmd -notmatch 'D:[\\/]EXO[\\/](python|services)[\\/]') { continue }
         # Jamais Orpheus.
         if ($cmd -match 'services[\\/]orpheus[\\/]') { continue }
-        # On preserve les listeners actifs.
-        if ($listeners.ContainsKey([int]$pr.ProcessId)) { continue }
+        # On preserve les listeners actifs et leurs parents (shims).
+        if ($protected.ContainsKey([int]$pr.ProcessId)) { continue }
         # On preserve tout PID present dans exo_pids.json (shim ou worker connu).
         if ($known.ContainsKey([int]$pr.ProcessId)) { continue }
         # On preserve aussi tout child d'un shim connu (le worker_pid n'a
@@ -663,6 +697,7 @@ function Get-EXOStatus {
         [pscustomobject]@{
             Service   = $name
             PID       = $e.pid
+            WorkerPID = $e.worker_pid
             Port      = $e.port
             Alive     = $alive
             Listening = $listen
