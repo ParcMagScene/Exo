@@ -1932,7 +1932,12 @@ class TestHomeGraphHALinks:
         assert net["state"]["position"] == 30
 
     def test_parent_links_explicit_from_integration(self, tmp_path):
-        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hubs = tmp_path / "hubs.json"
+        hubs.write_text(json.dumps({
+            "hue": "ec:b5:fa:94:86:4b",
+            "overkiz": "30:76:F5:B0:A6:98",
+        }), encoding="utf-8")
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json", hubs_path=hubs)
         hg.merge_devices("domotic", [
             self._ha_light(
                 id_origin="ha:light.cuisine_evier", source="other", type="light",
@@ -1954,16 +1959,16 @@ class TestHomeGraphHALinks:
             self._net_device(mac="C8:7F:2B:C5:2F:D0", ip="192.168.1.1", type="router",
                              name="Livebox", vendor="INGRAM MICRO SERVICES"),
             self._net_device(mac="EC:B5:FA:94:86:4B", ip="192.168.1.10", type="bridge",
-                             name="Philips HUE HUB", vendor="Philips Lighting BV"),
+                             name="Boitier A", vendor="Fabricant A"),
             self._net_device(mac="30:76:F5:B0:A6:98", ip="192.168.1.11", type="shutter",
-                             name="Somfy box", vendor="Espressif Inc."),
+                             name="Boitier B", vendor="Fabricant B"),
             self._net_device(mac="88:29:BF:0F:38:C4", ip="192.168.1.12", type="speaker",
                              name="Echo Salon", vendor="Amazon Technologies Inc."),
         ])
         devs = {d["name"]: d for d in hg.list_devices()}
         router = devs["Livebox"]
-        hue_hub = devs["Philips HUE HUB"]
-        somfy_hub = devs["Somfy box"]
+        hue_hub = devs["Boitier A"]
+        somfy_hub = devs["Boitier B"]
         assert router["parent_id"] == ""
         assert hue_hub["parent_id"] == router["id_exo"]
         assert somfy_hub["parent_id"] == router["id_exo"]
@@ -1975,7 +1980,9 @@ class TestHomeGraphHALinks:
         assert devs["Orange Livebox Download speed"]["parent_id"] == ""
 
     def test_parent_links_missing_hub_falls_back_to_router(self, tmp_path):
-        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hubs = tmp_path / "hubs.json"
+        hubs.write_text(json.dumps({"hue": "AA:BB:CC:DD:EE:99"}), encoding="utf-8")
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json", hubs_path=hubs)
         hg.merge_devices("domotic", [
             self._ha_light(
                 id_origin="ha:light.salon", source="other", name="Salon",
@@ -2003,6 +2010,59 @@ class TestHomeGraphHALinks:
         assert devs["Illuminance"]["parent_id"] == router["id_exo"]
         # Capteur autonome de la box : toujours hors organigramme.
         assert devs["Debit Livebox"]["parent_id"] == ""
+
+    def test_parent_links_no_name_or_vendor_fallback(self, tmp_path):
+        hubs = tmp_path / "hubs.json"
+        hubs.write_text(json.dumps({"hue": "EC:B5:FA:94:86:4B"}), encoding="utf-8")
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json", hubs_path=hubs)
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:light.salon", source="other", name="Salon",
+                integration="hue",
+            ),
+            self._ha_light(
+                id_origin="ha:cover.salon", source="other", type="shutter",
+                name="Volet", integration="overkiz",
+                capabilities=["on_off", "position"], state={},
+            ),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="C8:7F:2B:C5:2F:D0", ip="192.168.1.1",
+                             type="router", name="Box"),
+            self._net_device(mac="EC:B5:FA:94:86:4B", ip="192.168.1.10",
+                             type="bridge", name="Hue sans config",
+                             vendor="Fabricant A"),
+            self._net_device(mac="30:76:F5:B0:A6:98", ip="192.168.1.11",
+                             type="shutter", name="Somfy box",
+                             vendor="Espressif Inc."),
+        ])
+        devs = {d["name"]: d for d in hg.list_devices()}
+        box = devs["Box"]
+        assert devs["Salon"]["parent_id"] == devs["Hue sans config"]["id_exo"]
+        # Integration absente de la config : aucun repli par nom ou vendeur.
+        assert devs["Volet"]["parent_id"] == box["id_exo"]
+
+    def test_hubs_config_accepts_id_exo(self, tmp_path):
+        hubs = tmp_path / "hubs.json"
+        hubs.write_text("{}", encoding="utf-8")
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json", hubs_path=hubs)
+        hg.merge_devices("domotic", [self._ha_light(
+            id_origin="ha:light.salon", source="other", name="Salon",
+            integration="hue",
+        )])
+        hg.merge_devices("network", [
+            self._net_device(mac="C8:7F:2B:C5:2F:D0", ip="192.168.1.1",
+                             type="router", name="Box"),
+            self._net_device(mac="EC:B5:FA:94:86:4B", ip="192.168.1.10",
+                             type="bridge", name="Boitier"),
+        ])
+        devs = {d["name"]: d for d in hg.list_devices()}
+        hub_id = devs["Boitier"]["id_exo"]
+        hubs.write_text(json.dumps({"hue": hub_id}), encoding="utf-8")
+        hg._load_hubs()
+        hg._refresh_parent_links()
+        devs = {d["name"]: d for d in hg.list_devices()}
+        assert devs["Salon"]["parent_id"] == hub_id
 
     def test_link_file_formats(self, tmp_path):
         flat = tmp_path / "flat.json"

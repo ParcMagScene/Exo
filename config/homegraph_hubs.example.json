@@ -1,0 +1,6 @@
+{
+  "_comment": "Modele de config/homegraph_hubs.json. Copier ce fichier sous le nom config/homegraph_hubs.json puis remplacer les valeurs. Chaque cle est une integration Home Assistant (platform) ; la valeur est une adresse MAC ou un identifiant de l'appareil reseau (id_exo ou id_origin).",
+  "hue": "AA:BB:CC:DD:EE:01",
+  "overkiz": "AA:BB:CC:DD:EE:02",
+  "somfy": "AA:BB:CC:DD:EE:02"
+}

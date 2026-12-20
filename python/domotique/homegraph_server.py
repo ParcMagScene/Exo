@@ -56,6 +56,8 @@ DEFAULT_STATE_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph
 DEFAULT_HA_MAP_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_ha_links.json"
 # Fichier local des pieces choisies dans la GUI EXO (id_origin -> room_id).
 DEFAULT_ROOM_OVERRIDES_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_room_overrides.json"
+# Fichier local des hubs/ponts (integration HA -> MAC ou identifiant reseau).
+DEFAULT_HUBS_PATH = Path(__file__).resolve().parents[2] / "config" / "homegraph_hubs.json"
 
 # Connecteur -> source par defaut, quand l'appareil n'annonce pas de source valide.
 CONNECTOR_DEFAULT_SOURCE: dict[str, DeviceSource] = {
@@ -83,14 +85,6 @@ CAMERA_NAME_ALIASES: dict[str, str] = {
     "exterieur": "ext ouest",
 }
 
-# Integration HA -> indices du boitier (hub/pont) porteur dans le reseau.
-# Le rattachement explicite (parent_id) est calcule ici pour les clients.
-HUB_ALIASES: dict[str, tuple[str, ...]] = {
-    "hue": ("hue", "philips", "signify"),
-    "overkiz": ("somfy", "overkiz"),
-    "somfy": ("somfy", "overkiz"),
-}
-
 # Delai entre deux tentatives de reconnexion au websocket Home Assistant.
 HA_RECONNECT_DELAY = 5.0
 
@@ -100,7 +94,8 @@ class HomeGraphManager:
 
     def __init__(self, state_path: str | Path | None = None,
                  ha_map_path: str | Path | None = None,
-                 room_overrides_path: str | Path | None = None) -> None:
+                 room_overrides_path: str | Path | None = None,
+                 hubs_path: str | Path | None = None) -> None:
         self._devices: dict[str, Device] = {}
         self._rooms: dict[str, Room] = {}
         self._links: list[Link] = []
@@ -108,6 +103,13 @@ class HomeGraphManager:
         self._ha_links: dict[str, str] = {}
         # Pieces choisies dans la GUI EXO : id_origin -> room_id.
         self._room_overrides: dict[str, str] = {}
+        # Hubs/ponts explicites : integration HA -> MAC ou identifiant reseau.
+        self._hubs: dict[str, str] = {}
+        if hubs_path is not None:
+            self._hubs_path: Path | None = Path(hubs_path)
+        else:
+            env_hubs = os.getenv("EXO_HOMEGRAPH_HUBS", "")
+            self._hubs_path = Path(env_hubs) if env_hubs else DEFAULT_HUBS_PATH
         if room_overrides_path is not None:
             self._room_overrides_path: Path | None = Path(room_overrides_path)
         else:
@@ -141,6 +143,9 @@ class HomeGraphManager:
 
         # Correspondances MAC/IP -> entite HA (fichier optionnel).
         self._load_ha_links()
+
+        # Hubs/ponts explicites (fichier local).
+        self._load_hubs()
 
         # Pieces choisies dans la GUI EXO (fichier local).
         self._load_room_overrides()
@@ -285,22 +290,44 @@ class HomeGraphManager:
         dev.last_seen = time.time()
         self._cache.set_state(dev.id_exo, dev.state)
 
+    def _load_hubs(self) -> None:
+        """Charge integration HA -> MAC ou identifiant du hub/pont."""
+        self._hubs = {}
+        path = self._hubs_path
+        if not path or not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning("HomeGraph hubs config load error: %s", e)
+            return
+        if not isinstance(raw, dict):
+            return
+        for integ, ref in raw.items():
+            key = str(integ or "").strip().lower()
+            if not key or key.startswith("_") or not isinstance(ref, str):
+                continue
+            value = ref.strip()
+            if value:
+                self._hubs[key] = value
+
     def _hub_for_integration(self, integration: str) -> Device | None:
-        tokens = HUB_ALIASES.get(integration)
-        if not tokens:
+        ref = self._hubs.get(integration)
+        if not ref:
             return None
+        ref_mac = normalize_mac(ref)
+        ref_upper = ref.upper()
         candidates = []
         for dev in self._devices.values():
-            if dev.source != DeviceSource.NETWORK or dev.type == DeviceType.ROUTER:
+            if dev.source != DeviceSource.NETWORK:
                 continue
-            label = f"{dev.name} {dev.vendor}".lower()
-            if any(token in label for token in tokens):
+            if ref_mac and normalize_mac(dev.mac) == ref_mac:
+                candidates.append(dev)
+            elif dev.id_exo == ref or dev.id_origin.strip().upper() == ref_upper:
                 candidates.append(dev)
         if not candidates:
             return None
-        candidates.sort(key=lambda d: (
-            d.type != DeviceType.BRIDGE, not d.online, d.id_exo
-        ))
+        candidates.sort(key=lambda d: (not d.online, d.id_exo))
         return candidates[0]
 
     def _refresh_parent_links(self) -> int:
@@ -318,7 +345,7 @@ class HomeGraphManager:
             else:
                 parent = ""
                 integ = (dev.integration or "").strip().lower()
-                if integ in HUB_ALIASES:
+                if integ in self._hubs:
                     if integ not in hubs:
                         hubs[integ] = self._hub_for_integration(integ)
                     hub = hubs[integ]
@@ -327,7 +354,7 @@ class HomeGraphManager:
                 if not parent and router is not None and dev is not router:
                     # Capteurs autonomes (ex. debit Livebox) : hors organigramme.
                     # Un capteur d'un hub absent reste visible sous la box.
-                    if dev.type != DeviceType.SENSOR or integ in HUB_ALIASES:
+                    if dev.type != DeviceType.SENSOR or integ in self._hubs:
                         parent = router.id_exo
             dev.parent_id = parent
             if dev.parent_id != old:

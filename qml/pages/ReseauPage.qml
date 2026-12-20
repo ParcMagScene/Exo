@@ -16,6 +16,10 @@ Item {
     property var rooms: []
     property var layout: ({ cards: [], lines: [], curves: [], legend: [], width: 0, height: 0 })
     property string selectedId: ""
+    property bool commandPending: false
+    property string commandError: ""
+
+    signal deviceCommand(string deviceId, string command, var params)
 
     readonly property var selectedCard: {
         if (!selectedId) return null
@@ -77,6 +81,29 @@ Item {
         if (root.switchableTypes[d.type] && st.on !== undefined)
             return st.on ? "En ligne · Allumé" : "En ligne · Éteint"
         return "En ligne"
+    }
+
+    function canControl(card) {
+        if (!card || !card.dev || card.dev.online === false) return false
+        return (card.dev.capabilities || []).indexOf("on_off") >= 0
+    }
+
+    function actionIsOn(card) {
+        return !!(card && card.dev && card.dev.state && card.dev.state.on)
+    }
+
+    function actionLabel(card) {
+        if (!card || !card.dev) return ""
+        if (card.dev.type === "shutter")
+            return root.actionIsOn(card) ? "Fermer" : "Ouvrir"
+        return root.actionIsOn(card) ? "Éteindre" : "Allumer"
+    }
+
+    function actionCommand(card) {
+        if (!card || !card.dev) return ""
+        if (card.dev.type === "shutter")
+            return root.actionIsOn(card) ? "close_cover" : "open_cover"
+        return root.actionIsOn(card) ? "turn_off" : "turn_on"
     }
 
     function rebuild() {
@@ -659,6 +686,51 @@ Item {
                                 elide: Text.ElideRight
                             }
                         }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        visible: root.canControl(infoPanel.card)
+                        radius: Theme.radiusLarge
+                        color: actionMouse.enabled
+                               ? (actionMouse.containsMouse ? Theme.accentHover : Theme.accent)
+                               : Theme.bgActive
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.commandPending
+                                  ? "Commande…"
+                                  : root.actionLabel(infoPanel.card)
+                            font.pixelSize: Theme.fontSmall
+                            font.weight: Font.DemiBold
+                            color: "#FFFFFF"
+                        }
+
+                        MouseArea {
+                            id: actionMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: !root.commandPending
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                var card = infoPanel.card
+                                if (!card || !card.dev) return
+                                root.commandPending = true
+                                root.commandError = ""
+                                root.deviceCommand(card.dev.id_exo,
+                                                   root.actionCommand(card), {})
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.commandError.length > 0
+                        text: root.commandError
+                        font.pixelSize: Theme.fontMicro
+                        color: Theme.error
+                        wrapMode: Text.WordWrap
                     }
                 }
             }

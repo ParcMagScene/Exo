@@ -143,6 +143,11 @@ ApplicationWindow {
         }
 
         function onDeviceCommandResult(result) {
+            if (homePage && homePage.reseauPanel) {
+                homePage.reseauPanel.commandPending = false
+                homePage.reseauPanel.commandError = result.status === "success"
+                        ? "" : (result.message || "Commande impossible")
+            }
             // Refresh home graph after a device command
             if (result.status === "success" && typeof assistantManager !== 'undefined')
                 assistantManager.requestHomeGraph()

@@ -183,6 +183,9 @@ Item {
 
             ReseauPage {
                 id: reseauTab
+                onDeviceCommand: function(deviceId, command, params) {
+                    root.deviceCommand(deviceId, command, params || {})
+                }
             }
 
             FloorPlanPage {

@@ -133,6 +133,10 @@ config/homegraph_ha_links.json
 # Pieces choisies dans la GUI EXO (id_origin -> piece)
 config/homegraph_room_overrides.json
 
+# Hubs/ponts HomeGraph : integration HA -> MAC ou identifiant du boitier
+# (copier le modele config/homegraph_hubs.example.json)
+config/homegraph_hubs.json
+
 # Video-surveillance EZVIZ : session, etat surveillance et enregistrements locaux
 .venv_camera/
 config/ezviz_session.json
