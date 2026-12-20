@@ -211,28 +211,28 @@ class DomoticService:
     # appareils Tapo : masques de la liste des appareils.
     TAPO_HIDDEN_SUFFIXES = ("_led", "_auto_off_enabled", "_auto_update_enabled")
 
+    def _ha_entity_vendor(self, eid: str) -> str:
+        """Fabricant d'une entite HA depuis le registre des appareils."""
+        reg = self._entity_registry.get(eid, {})
+        dev = self._device_registry.get(reg.get("device_id", ""), {})
+        vendor = str(dev.get("manufacturer") or "").strip()
+        # HA renseigne "Unknown manufacturer" pour certains appareils.
+        if not vendor or "unknown" in vendor.lower():
+            return ""
+        return vendor
+
     def _ha_entity_is_tapo(self, eid: str) -> bool:
         """Vrai si l'entite HA appartient a un appareil TP-Link/Tapo."""
-        reg = self._entity_registry.get(eid, {}) or {}
+        reg = self._entity_registry.get(eid, {})
         if reg.get("platform") == "tplink":
             return True
-        dev = self._device_registry.get(reg.get("device_id", ""), {}) or {}
-        return "tp-link" in str(dev.get("manufacturer") or "").lower()
+        return "tp-link" in self._ha_entity_vendor(eid).lower()
 
     def _ha_entity_hidden(self, eid: str) -> bool:
         """Masque les entites Tapo secondaires et les capteurs d'appareils Tapo."""
         if not (eid.startswith("sensor.") or eid.endswith(self.TAPO_HIDDEN_SUFFIXES)):
             return False
         return self._ha_entity_is_tapo(eid)
-
-    def _ha_entity_vendor(self, eid: str) -> str:
-        """Fabricant d'une entite HA depuis le registre des appareils."""
-        reg = self._entity_registry.get(eid, {}) or {}
-        dev = self._device_registry.get(reg.get("device_id", ""), {}) or {}
-        vendor = str(dev.get("manufacturer") or "").strip()
-        if not vendor or "unknown" in vendor.lower():
-            return ""
-        return vendor
 
     def _ha_entity_to_device(self, entity: dict) -> dict:
         """Convert HA entity to EXO device format."""
