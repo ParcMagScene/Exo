@@ -515,17 +515,6 @@ class HomeGraphManager:
         HA, de register_ha_link() ou du fichier de correspondance.
         Retourne le nombre d'appareils reseau mis a jour.
         """
-        ha_by_origin: dict[str, Device] = {}
-        for dev in self._devices.values():
-            if not dev.id_origin.startswith("ha:"):
-                continue
-            ha_by_origin[dev.id_origin] = dev
-            nmac = normalize_mac(dev.mac)
-            if nmac:
-                self._ha_links[f"mac:{nmac}"] = dev.id_origin
-            if dev.ip:
-                self._ha_links[f"ip:{dev.ip}"] = dev.id_origin
-
         net_by_mac: dict[str, Device] = {}
         net_by_ip: dict[str, Device] = {}
         for dev in self._devices.values():
@@ -536,6 +525,27 @@ class HomeGraphManager:
                 net_by_mac[nmac] = dev
             if dev.ip:
                 net_by_ip[dev.ip] = dev
+
+        ha_by_origin: dict[str, Device] = {}
+        for dev in self._devices.values():
+            if not dev.id_origin.startswith("ha:"):
+                continue
+            ha_by_origin[dev.id_origin] = dev
+            # Seules les entites HA controlables (hors capteurs et
+            # automatisations) peuvent representer un appareil reseau.
+            if "on_off" not in dev.capabilities or dev.type == DeviceType.AUTOMATION:
+                continue
+            nmac = normalize_mac(dev.mac)
+            net = (net_by_mac.get(nmac) if nmac else None) or (
+                net_by_ip.get(dev.ip) if dev.ip else None)
+            # Un pont ou un routeur (Hue Bridge, Livebox...) n'est pas un
+            # appareil domotique commandable : pas de lien automatique.
+            if net is not None and net.type in (DeviceType.ROUTER, DeviceType.BRIDGE):
+                continue
+            if nmac:
+                self._ha_links.setdefault(f"mac:{nmac}", dev.id_origin)
+            if dev.ip:
+                self._ha_links.setdefault(f"ip:{dev.ip}", dev.id_origin)
 
         linked = 0
         for key, ref in self._ha_links.items():
