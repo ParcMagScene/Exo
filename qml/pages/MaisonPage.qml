@@ -378,6 +378,7 @@ Item {
                                 // Toggle ON/OFF
                                 Rectangle {
                                     visible: (modelData.capabilities || []).indexOf("on_off") !== -1
+                                             && modelData.online !== false
                                     width: 60; height: 28
                                     radius: Theme.radius8
                                     color: (modelData.state && modelData.state.on)

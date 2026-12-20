@@ -81,7 +81,7 @@ class CameraService:
                 "source": "ezviz",
                 "type": "camera",
                 "name": dev.get("deviceName", serial),
-                "capabilities": ["on_off", "snapshot", "stream"],
+                "capabilities": ["snapshot", "stream"],
                 "state": {
                     "on": dev.get("status", 0) == 1,
                 },
@@ -125,10 +125,6 @@ class CameraService:
             return await self.get_snapshot(device_id)
         elif command == "stream":
             return await self.get_stream_url(device_id)
-        elif command == "turn_on":
-            return {"ok": True, "state": {"on": True}}
-        elif command == "turn_off":
-            return {"ok": True, "state": {"on": False}}
         return {"ok": False, "error": f"Unknown command: {command}"}
 
     def capabilities(self) -> list[str]:
