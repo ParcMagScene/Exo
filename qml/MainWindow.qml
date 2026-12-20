@@ -130,22 +130,15 @@ ApplicationWindow {
             mainWindow.appStatus = "Idle"
         }
 
-        function onNetworkScanCompleted(result) {
-            homePage.reseauPanel.scanning = false
-            if (result.status === "success") {
-                var nodes = result.devices || result.nodes || []
-                var topo = result.topology || {}
-                var links = topo.links || result.links || result.edges || []
-                homePage.reseauPanel.nodes = nodes
-                homePage.reseauPanel.links = links
-            }
-        }
-
         function onHomeGraphReceived(result) {
             if (result.status === "success") {
-                homePage.maisonPanel.devices = result.devices || []
-                homePage.maisonPanel.rooms = result.rooms || []
+                var devices = result.devices || []
+                var rooms = result.rooms || []
+                homePage.maisonPanel.devices = devices
+                homePage.maisonPanel.rooms = rooms
                 homePage.maisonPanel.scenarios = result.scenarios || []
+                homePage.reseauPanel.devices = devices
+                homePage.reseauPanel.rooms = rooms
             }
         }
 
@@ -331,7 +324,7 @@ ApplicationWindow {
                 console.log("[MainWindow] Navigation:", panelName, "→ index", index, "(mode:", isExpert ? "EXPERT" : "NORMAL", ")")
 
                 // Appels backend si nécessaire
-                if (panelName === "maison") {
+                if (panelName === "maison" || panelName === "reseau") {
                     if (typeof assistantManager !== 'undefined')
                         assistantManager.requestHomeGraph()
                 }
@@ -422,18 +415,6 @@ ApplicationWindow {
                     onCameraRequested: function(action, params) {
                         if (typeof assistantManager !== 'undefined')
                             assistantManager.requestCamera(action, params || {})
-                    }
-                    onNetworkScanRequested: {
-                        if (typeof assistantManager !== 'undefined') {
-                            homePage.reseauPanel.scanning = true
-                            assistantManager.requestNetworkScan(false)
-                        }
-                    }
-                    onNetworkScanFastRequested: {
-                        if (typeof assistantManager !== 'undefined') {
-                            homePage.reseauPanel.scanning = true
-                            assistantManager.requestNetworkScan(true)
-                        }
                     }
                 }
 

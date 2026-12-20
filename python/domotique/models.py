@@ -155,6 +155,8 @@ class Device:
     energy: dict = field(default_factory=dict)    # {"consumption_wh": ..., "power_w": ...}
     tags: list[str] = field(default_factory=list)
     ha_entity: str = ""  # id_origin de l'entite HA liee (ex: "ha:light.salon")
+    parent_id: str = ""  # id_exo du parent (box ou hub/pont) dans l'organigramme
+    integration: str = ""  # integration Home Assistant (hue, overkiz, ...)
 
     def to_dict(self) -> dict:
         d = {
@@ -178,6 +180,8 @@ class Device:
             "energy": dict(self.energy),
             "tags": list(self.tags),
             "ha_entity": self.ha_entity,
+            "parent_id": self.parent_id,
+            "integration": self.integration,
         }
         return d
 

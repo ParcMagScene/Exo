@@ -1931,6 +1931,79 @@ class TestHomeGraphHALinks:
         assert net["state"]["on"] is False
         assert net["state"]["position"] == 30
 
+    def test_parent_links_explicit_from_integration(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:light.cuisine_evier", source="other", type="light",
+                name="Évier", integration="hue", vendor="Signify Netherlands B.V.",
+            ),
+            self._ha_light(
+                id_origin="ha:cover.cuisine_fenetre_evier", source="other",
+                type="shutter", name="Fenêtre évier", integration="overkiz",
+                capabilities=["on_off", "position"], state={"on": True},
+                vendor="Somfy",
+            ),
+            self._ha_light(
+                id_origin="ha:sensor.orange_livebox_download_speed", source="other",
+                type="sensor", name="Orange Livebox Download speed",
+                integration="upnp", capabilities=[], state={}, vendor="Sagemcom",
+            ),
+        ])
+        hg.merge_devices("network", [
+            self._net_device(mac="C8:7F:2B:C5:2F:D0", ip="192.168.1.1", type="router",
+                             name="Livebox", vendor="INGRAM MICRO SERVICES"),
+            self._net_device(mac="EC:B5:FA:94:86:4B", ip="192.168.1.10", type="bridge",
+                             name="Philips HUE HUB", vendor="Philips Lighting BV"),
+            self._net_device(mac="30:76:F5:B0:A6:98", ip="192.168.1.11", type="shutter",
+                             name="Somfy box", vendor="Espressif Inc."),
+            self._net_device(mac="88:29:BF:0F:38:C4", ip="192.168.1.12", type="speaker",
+                             name="Echo Salon", vendor="Amazon Technologies Inc."),
+        ])
+        devs = {d["name"]: d for d in hg.list_devices()}
+        router = devs["Livebox"]
+        hue_hub = devs["Philips HUE HUB"]
+        somfy_hub = devs["Somfy box"]
+        assert router["parent_id"] == ""
+        assert hue_hub["parent_id"] == router["id_exo"]
+        assert somfy_hub["parent_id"] == router["id_exo"]
+        assert devs["Évier"]["parent_id"] == hue_hub["id_exo"]
+        assert devs["Évier"]["integration"] == "hue"
+        assert devs["Fenêtre évier"]["parent_id"] == somfy_hub["id_exo"]
+        assert devs["Fenêtre évier"]["integration"] == "overkiz"
+        assert devs["Echo Salon"]["parent_id"] == router["id_exo"]
+        assert devs["Orange Livebox Download speed"]["parent_id"] == ""
+
+    def test_parent_links_missing_hub_falls_back_to_router(self, tmp_path):
+        hg = HomeGraphManager(ha_map_path=tmp_path / "links.json")
+        hg.merge_devices("domotic", [
+            self._ha_light(
+                id_origin="ha:light.salon", source="other", name="Salon",
+                integration="hue",
+            ),
+            self._ha_light(
+                id_origin="ha:sensor.salon_illuminance", source="other",
+                type="sensor", name="Illuminance", integration="hue",
+                capabilities=[], state={},
+            ),
+            self._ha_light(
+                id_origin="ha:sensor.orange_livebox_download_speed", source="other",
+                type="sensor", name="Debit Livebox", integration="upnp",
+                capabilities=[], state={},
+            ),
+        ])
+        hg.merge_devices("network", [self._net_device(
+            mac="C8:7F:2B:C5:2F:D0", ip="192.168.1.1", type="router",
+            name="Livebox",
+        )])
+        devs = {d["name"]: d for d in hg.list_devices()}
+        router = devs["Livebox"]
+        # Pas de hub Hue : les appareils Hue restent visibles sous la box.
+        assert devs["Salon"]["parent_id"] == router["id_exo"]
+        assert devs["Illuminance"]["parent_id"] == router["id_exo"]
+        # Capteur autonome de la box : toujours hors organigramme.
+        assert devs["Debit Livebox"]["parent_id"] == ""
+
     def test_link_file_formats(self, tmp_path):
         flat = tmp_path / "flat.json"
         flat.write_text(json.dumps({
@@ -2561,6 +2634,22 @@ class TestDomoticServiceHARegistries:
         assert dev["mac"] == "AA:BB:CC:DD:EE:01"
         assert dev["ip"] == "192.168.1.10"
         assert set(dev["capabilities"]) == {"on_off", "brightness"}
+
+    def test_entity_integration_from_registry_platform(self):
+        svc = DomoticService()
+        svc._entity_registry = {
+            "light.salon": {"entity_id": "light.salon", "platform": "hue"},
+            "cover.cuisine": {"entity_id": "cover.cuisine", "platform": "overkiz"},
+        }
+        svc._device_registry = {}
+        light = svc._ha_entity_to_device({
+            "entity_id": "light.salon", "state": "on", "attributes": {},
+        })
+        cover = svc._ha_entity_to_device({
+            "entity_id": "cover.cuisine", "state": "open", "attributes": {},
+        })
+        assert light["integration"] == "hue"
+        assert cover["integration"] == "overkiz"
 
     def test_entity_mac_from_unique_id(self):
         svc = DomoticService()

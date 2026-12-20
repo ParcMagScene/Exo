@@ -4,38 +4,295 @@ import QtQuick.Layouts
 import "../theme"
 
 // ═══════════════════════════════════════════════════════
-//  ReseauPage v2 — Carte réseau dynamique (NetworkMap v2)
-//  Graph topologie, latence, classification, interactions
+//  ReseauPage — Organigramme du réseau
+//  Box → hubs/ponts → équipements (miniatures)
 // ═══════════════════════════════════════════════════════
 
 Item {
     id: root
 
-    // ── Données injectées depuis MainWindow ──
-    property var nodes: []       // [{mac, ip, vendor, name, type, online, latency_ms, is_gateway, is_exo}]
-    property var links: []       // [{from_id, to_id, type, latency_ms}]
-    property bool scanning: false
-    property var selectedNode: null
-    property string filterType: ""  // filtre par type
+    // Données injectées par MainWindow (HomeGraph)
+    property var devices: []
+    property var rooms: []
+    property var layout: ({ cards: [], lines: [], curves: [], legend: [], width: 0, height: 0 })
+    property string selectedId: ""
 
-    signal scanRequested()
-    signal scanFastRequested()
-    signal nodeClicked(var node)
-
-    // Types filtrables
-    readonly property var deviceTypes: [
-        "", "router", "pc", "phone", "tv", "camera",
-        "speaker", "light", "plug", "nas", "printer", "iot", "unknown"
-    ]
-
-    // Nœuds filtrés
-    property var filteredNodes: {
-        if (!filterType) return root.nodes;
-        var result = [];
-        for (var i = 0; i < root.nodes.length; i++) {
-            if (root.nodes[i].type === filterType) result.push(root.nodes[i]);
+    readonly property var selectedCard: {
+        if (!selectedId) return null
+        var cards = layout.cards || []
+        for (var i = 0; i < cards.length; i++) {
+            if (cards[i].dev && cards[i].dev.id_exo === selectedId)
+                return cards[i]
         }
-        return result;
+        return null
+    }
+
+    // Palette des branches
+    readonly property string cRouter: "#0078D4"
+    readonly property string sRouter: "#12304A"
+    readonly property string cHubA: "#E8A33D"
+    readonly property string sHubA: "#3A2F1C"
+    readonly property string cHubB: "#569CD6"
+    readonly property string sHubB: "#1F3044"
+    readonly property string cDirect: "#6E9E8A"
+    readonly property string sDirect: "#22302C"
+
+    readonly property int cardW: 118
+    readonly property int cardH: 104
+    readonly property int cardGX: 14
+    readonly property int cardGY: 12
+    readonly property int rootW: 138
+    readonly property int rootH: 108
+
+    readonly property var deviceIcons: ({
+        "router": "📶", "bridge": "🔗", "light": "💡", "plug": "🔌",
+        "switch": "🔌", "camera": "📷", "tv": "📺", "soundbar": "🔊",
+        "speaker": "🔊", "shutter": "🪟", "heater": "🔥", "sensor": "📡",
+        "litter": "🐈", "phone": "📱", "pc": "💻", "nas": "💾",
+        "printer": "🖨️", "automation": "⚙️", "unknown": "📦"
+    })
+
+    readonly property var switchableTypes: ({
+        "light": true, "plug": true, "switch": true,
+        "speaker": true, "soundbar": true, "tv": true, "heater": true
+    })
+
+    onDevicesChanged: rebuild()
+    onRoomsChanged: rebuild()
+    Component.onCompleted: rebuild()
+
+    function deviceIcon(d) {
+        return root.deviceIcons[String(d && d.type || "").toLowerCase()] || "📦"
+    }
+
+    function stateLabel(card) {
+        if (!card || !card.dev) return "—"
+        var d = card.dev
+        if (d.online === false) return "Hors ligne"
+        var st = d.state || {}
+        if (d.type === "shutter") {
+            if (st.on === true) return "En ligne · Ouvert"
+            if (st.on === false) return "En ligne · Fermé"
+        }
+        if (root.switchableTypes[d.type] && st.on !== undefined)
+            return st.on ? "En ligne · Allumé" : "En ligne · Éteint"
+        return "En ligne"
+    }
+
+    function rebuild() {
+        var devs = root.devices || []
+        var roomsList = root.rooms || []
+
+        var roomMap = ({})
+        for (var r = 0; r < roomsList.length; r++) {
+            var rm = roomsList[r]
+            if (rm && rm.id)
+                roomMap[rm.id] = String(rm.name || rm.id).trim()
+        }
+
+        if (devs.length === 0) {
+            root.layout = { cards: [], lines: [], curves: [], legend: [], width: 0, height: 0 }
+            return
+        }
+
+        function nm(d) { return String(d && d.name ? d.name : "").trim() }
+
+        // Index des appareils et racine : le routeur réseau.
+        var byId = ({})
+        for (var i = 0; i < devs.length; i++) {
+            if (devs[i] && devs[i].id_exo)
+                byId[devs[i].id_exo] = devs[i]
+        }
+        var router = null
+        for (i = 0; i < devs.length; i++) {
+            var d = devs[i]
+            if (d && d.source === "network" && d.type === "router" && !d.parent_id) {
+                router = d
+                break
+            }
+        }
+        var rootDev = router || {
+            id_exo: "__root__", name: "Réseau", type: "router", source: "network", online: true
+        }
+        var rootId = rootDev.id_exo
+
+        // Rattachement explicite fourni par HomeGraph (champ parent_id).
+        var children = ({})
+        var hasRouter = router !== null
+        for (i = 0; i < devs.length; i++) {
+            d = devs[i]
+            if (!d || d === router || d.id_exo === rootId) continue
+            var pid = d.parent_id || ""
+            if (!pid) {
+                // Sans box détectée : repli des appareils directs sous la racine virtuelle.
+                if (!hasRouter && d.type !== "sensor")
+                    pid = rootId
+                else
+                    continue
+            } else if (!byId[pid]) {
+                pid = rootId
+            }
+            if (!children[pid]) children[pid] = []
+            children[pid].push(d)
+        }
+
+        var rootKids = children[rootId] || []
+        var hubBlocks = []
+        var direct = []
+        for (i = 0; i < rootKids.length; i++) {
+            var kid = rootKids[i]
+            var grandKids = children[kid.id_exo] || []
+            if (grandKids.length > 0)
+                hubBlocks.push({ hub: kid, kids: grandKids })
+            else
+                direct.push(kid)
+        }
+
+        var cards = []
+        var lines = []
+        var curves = []
+        var legend = []
+
+        function addCard(dev, cx, y, role, color, soft, subtitle) {
+            var w = role === "root" ? root.rootW : root.cardW
+            var h = role === "root" ? root.rootH : root.cardH
+            cards.push({
+                dev: dev,
+                x: Math.round(cx - w / 2),
+                y: Math.round(y),
+                w: w,
+                h: h,
+                role: role,
+                color: color,
+                soft: soft,
+                icon: role === "hub" ? "🔗" : root.deviceIcon(dev),
+                displayName: nm(dev) || "Sans nom",
+                roomName: roomMap[dev && dev.room_id ? dev.room_id : ""] || "",
+                subtitle: subtitle || ""
+            })
+        }
+
+        var margin = 24
+        var blockGap = 44
+        var levelGap = 54
+        var busDrop = 26
+
+        var hubStyles = [
+            { color: root.cHubA, soft: root.sHubA },
+            { color: root.cHubB, soft: root.sHubB }
+        ]
+        for (i = 0; i < hubBlocks.length; i++) {
+            var style = hubStyles[i % hubStyles.length]
+            hubBlocks[i].color = style.color
+            hubBlocks[i].soft = style.soft
+        }
+
+        var defs = []
+        if (hubBlocks.length > 0) defs.push(hubBlocks[0])
+        if (direct.length > 0)
+            defs.push({ hub: null, kids: direct, color: root.cDirect, soft: root.sDirect })
+        for (i = 1; i < hubBlocks.length; i++) defs.push(hubBlocks[i])
+
+        var blocks = []
+        for (i = 0; i < defs.length; i++) {
+            var b = defs[i]
+            var n = b.kids.length
+            b.cols = n <= 1 ? 1 : (n <= 4 ? 2 : 3)
+            b.width = n > 0 ? b.cols * (root.cardW + root.cardGX) - root.cardGX : root.cardW
+            blocks.push(b)
+        }
+
+        var totalW = margin * 2
+        for (i = 0; i < blocks.length; i++)
+            totalW += blocks[i].width + (i > 0 ? blockGap : 0)
+        totalW = Math.max(totalW, root.rootW + margin * 2)
+
+        var rootCx = totalW / 2
+        var rootTop = margin
+        var rootBottom = rootTop + root.rootH
+        var branchTop = rootBottom + levelGap
+        var maxBottom = rootBottom
+
+        var cursorX = margin
+        for (i = 0; i < blocks.length; i++) {
+            b = blocks[i]
+            var bx = cursorX
+            var blockCenter = bx + b.width / 2
+            var gridTop = branchTop + (b.hub ? root.cardH + levelGap : 0)
+
+            if (b.hub) {
+                var count = b.kids.length
+                addCard(b.hub, blockCenter, branchTop, "hub", b.color, b.soft,
+                        count + (count > 1 ? " appareils" : " appareil"))
+                curves.push({
+                    x1: rootCx, y1: rootBottom,
+                    x2: blockCenter, y2: branchTop,
+                    color: b.color
+                })
+                maxBottom = Math.max(maxBottom, branchTop + root.cardH)
+            }
+
+            var centers = []
+            for (var k = 0; k < b.kids.length; k++) {
+                var col = k % b.cols
+                var row = Math.floor(k / b.cols)
+                var cx = bx + col * (root.cardW + root.cardGX) + root.cardW / 2
+                var cy = gridTop + row * (root.cardH + root.cardGY)
+                var kid = b.kids[k]
+                addCard(kid, cx, cy, "child", b.color, b.soft, roomMap[kid.room_id] || "")
+                centers.push(cx)
+                maxBottom = Math.max(maxBottom, cy + root.cardH)
+            }
+
+            if (b.kids.length > 0) {
+                var minX = centers[0]
+                var maxX = centers[0]
+                for (var c = 1; c < centers.length; c++) {
+                    if (centers[c] < minX) minX = centers[c]
+                    if (centers[c] > maxX) maxX = centers[c]
+                }
+                var busY = gridTop - busDrop
+                var stemX = Math.min(Math.max(blockCenter, minX), maxX)
+                if (b.hub) {
+                    lines.push({
+                        x1: blockCenter, y1: branchTop + root.cardH,
+                        x2: stemX, y2: busY, color: b.color
+                    })
+                } else {
+                    curves.push({
+                        x1: rootCx, y1: rootBottom,
+                        x2: stemX, y2: busY, color: b.color
+                    })
+                }
+                lines.push({ x1: minX, y1: busY, x2: maxX, y2: busY, color: b.color })
+                for (c = 0; c < centers.length; c++) {
+                    lines.push({
+                        x1: centers[c], y1: busY,
+                        x2: centers[c], y2: gridTop, color: b.color
+                    })
+                }
+            }
+            cursorX += b.width + blockGap
+        }
+
+        addCard(rootDev, rootCx, rootTop, "root", root.cRouter, root.sRouter, "Box Internet")
+
+        for (i = 0; i < blocks.length; i++) {
+            var blk = blocks[i]
+            legend.push({
+                label: blk.hub ? (nm(blk.hub) || "Hub") : "Wi-Fi direct",
+                color: blk.color
+            })
+        }
+
+        root.layout = {
+            cards: cards,
+            lines: lines,
+            curves: curves,
+            legend: legend,
+            width: Math.round(totalW),
+            height: Math.round(maxBottom + margin)
+        }
     }
 
     ColumnLayout {
@@ -46,7 +303,7 @@ Item {
         // ── En-tête ──
         RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.spacing8
+            spacing: Theme.spacing12
 
             Text {
                 text: "📶  Réseau"
@@ -56,7 +313,7 @@ Item {
             }
 
             Text {
-                text: root.nodes.length + " appareils"
+                text: root.layout.cards.length + " appareils"
                 font.pixelSize: Theme.fontSmall
                 color: Theme.textMuted
                 Layout.alignment: Qt.AlignBottom
@@ -64,63 +321,28 @@ Item {
 
             Item { Layout.fillWidth: true }
 
-            // Filtre par type
-            ComboBox {
-                id: typeFilter
-                model: root.deviceTypes
-                displayText: currentText || "Tous"
-                implicitWidth: 120
-                onCurrentTextChanged: root.filterType = currentText
-            }
+            Repeater {
+                model: root.layout.legend
+                delegate: RowLayout {
+                    required property var modelData
+                    spacing: Theme.spacing6
 
-            // Scan rapide
-            Rectangle {
-                width: fastLabel.implicitWidth + 24
-                height: 34
-                radius: Theme.radiusLarge
-                color: root.scanning ? Theme.bgActive : Theme.bgElevated
-                border.color: Theme.border
-
-                Text {
-                    id: fastLabel
-                    anchors.centerIn: parent
-                    text: "⚡ Rapide"
-                    font.pixelSize: Theme.fontSmall
-                    color: Theme.textPrimary
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: root.scanning ? Qt.WaitCursor : Qt.PointingHandCursor
-                    enabled: !root.scanning
-                    onClicked: root.scanFastRequested()
-                }
-            }
-
-            // Scan complet
-            Rectangle {
-                width: scanLabel.implicitWidth + 24
-                height: 34
-                radius: Theme.radiusLarge
-                color: root.scanning ? Theme.bgActive : Theme.accent
-                border.color: Theme.border
-
-                Text {
-                    id: scanLabel
-                    anchors.centerIn: parent
-                    text: root.scanning ? "Scan…" : "🔍 Scan complet"
-                    font.pixelSize: Theme.fontSmall
-                    color: "#FFF"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: root.scanning ? Qt.WaitCursor : Qt.PointingHandCursor
-                    enabled: !root.scanning
-                    onClicked: root.scanRequested()
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: modelData.color
+                    }
+                    Text {
+                        text: modelData.label
+                        font.pixelSize: Theme.fontMicro
+                        color: Theme.textSecondary
+                    }
                 }
             }
         }
 
-        // ── Zone graphe réseau ──
+        // ── Zone organigramme ──
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -129,352 +351,341 @@ Item {
             border.color: Theme.border
             clip: true
 
-            Canvas {
-                id: networkCanvas
+            Flickable {
+                id: flick
                 anchors.fill: parent
-                anchors.margins: 20
+                anchors.margins: Theme.spacing8
+                contentWidth: Math.max(width, root.layout.width)
+                contentHeight: Math.max(height, root.layout.height)
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
 
-                property var nodePositions: ({})
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                onPaint: {
-                    var ctx = getContext("2d");
-                    ctx.reset();
-                    var w = width;
-                    var h = height;
+                Item {
+                    id: graph
+                    width: root.layout.width
+                    height: root.layout.height
+                    x: Math.max(0, (flick.width - width) / 2)
+                    y: 0
 
-                    var displayNodes = root.filteredNodes;
+                    Canvas {
+                        id: wires
+                        anchors.fill: parent
 
-                    if (displayNodes.length === 0) {
-                        ctx.fillStyle = Theme.textMuted.toString();
-                        ctx.font = "14px sans-serif";
-                        ctx.textAlign = "center";
-                        ctx.fillText("Cliquer « Scan complet » pour détecter les appareils", w / 2, h / 2);
-                        return;
-                    }
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
 
-                    // Compute positions (circular layout centré sur le routeur)
-                    var positions = {};
-                    var gatewayIdx = -1;
-                    for (var i = 0; i < displayNodes.length; i++) {
-                        if (displayNodes[i].type === "router" || displayNodes[i].is_gateway) {
-                            gatewayIdx = i;
-                            break;
+                            var i
+                            for (i = 0; i < root.layout.curves.length; i++) {
+                                var c = root.layout.curves[i]
+                                ctx.beginPath()
+                                ctx.moveTo(c.x1, c.y1)
+                                var my = (c.y1 + c.y2) / 2
+                                ctx.bezierCurveTo(c.x1, my, c.x2, my, c.x2, c.y2)
+                                ctx.strokeStyle = c.color
+                                ctx.globalAlpha = 0.7
+                                ctx.lineWidth = 2
+                                ctx.stroke()
+                            }
+                            for (i = 0; i < root.layout.lines.length; i++) {
+                                var l = root.layout.lines[i]
+                                ctx.beginPath()
+                                ctx.moveTo(l.x1, l.y1)
+                                ctx.lineTo(l.x2, l.y2)
+                                ctx.strokeStyle = l.color
+                                ctx.globalAlpha = 0.7
+                                ctx.lineWidth = 1.5
+                                ctx.stroke()
+                            }
+                            ctx.globalAlpha = 1
                         }
                     }
 
-                    var cx = w / 2;
-                    var cy = h / 2;
-                    var radius = Math.min(w, h) * 0.38;
+                    Repeater {
+                        model: root.layout.cards
+                        delegate: Rectangle {
+                            id: card
+                            required property var modelData
 
-                    // Place gateway at center
-                    if (gatewayIdx >= 0) {
-                        var gw = displayNodes[gatewayIdx];
-                        positions[gw.mac || gw.ip] = { x: cx, y: cy };
-                    }
+                            readonly property bool isSelected: modelData.dev &&
+                                root.selectedId === modelData.dev.id_exo
 
-                    // Place others in circle
-                    var otherNodes = [];
-                    for (var j = 0; j < displayNodes.length; j++) {
-                        if (j !== gatewayIdx) otherNodes.push(displayNodes[j]);
-                    }
-                    for (var k = 0; k < otherNodes.length; k++) {
-                        var angle = (2 * Math.PI * k) / otherNodes.length - Math.PI / 2;
-                        var nx = cx + radius * Math.cos(angle);
-                        var ny = cy + radius * Math.sin(angle);
-                        positions[otherNodes[k].mac || otherNodes[k].ip] = { x: nx, y: ny };
-                    }
+                            x: modelData.x
+                            y: modelData.y
+                            width: modelData.w
+                            height: modelData.h
+                            radius: Theme.radiusLarge
+                            color: (modelData.role === "root" || modelData.role === "hub")
+                                   ? modelData.soft : Theme.bgElevated
+                            border.color: isSelected ? Theme.textPrimary : modelData.color
+                            border.width: isSelected ? 3 : (modelData.role === "child" ? 1 : 2)
+                            z: isSelected ? 2 : (hover.containsMouse ? 3 : 1)
+                            scale: hover.containsMouse ? 1.04 : 1.0
+                            Behavior on scale { NumberAnimation { duration: 90 } }
 
-                    nodePositions = positions;
+                            MouseArea {
+                                id: hover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var id = modelData.dev ? modelData.dev.id_exo : ""
+                                    root.selectedId = root.selectedId === id ? "" : id
+                                }
+                            }
 
-                    // Draw links with latency
-                    for (var li = 0; li < root.links.length; li++) {
-                        var link = root.links[li];
-                        var p1 = positions[link.from_id];
-                        var p2 = positions[link.to_id];
-                        if (!p1 || !p2) continue;
+                            // Miniature de l'équipement
+                            Rectangle {
+                                width: 38
+                                height: 38
+                                radius: 11
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.top: parent.top
+                                anchors.topMargin: 7
+                                color: modelData.soft
+                                border.color: modelData.color
+                                border.width: 1
 
-                        ctx.beginPath();
-                        ctx.moveTo(p1.x, p1.y);
-                        ctx.lineTo(p2.x, p2.y);
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.icon
+                                    font.pixelSize: 19
+                                }
+                            }
 
-                        // Couleur selon type
-                        if (link.type === "eth") {
-                            ctx.strokeStyle = Theme.info.toString();
-                            ctx.lineWidth = 2.5;
-                            ctx.setLineDash([]);
-                        } else if (link.type === "iot") {
-                            ctx.strokeStyle = Theme.warning ? Theme.warning.toString() : "#FFA500";
-                            ctx.lineWidth = 1;
-                            ctx.setLineDash([2, 4]);
-                        } else {
-                            ctx.strokeStyle = Theme.textMuted.toString();
-                            ctx.lineWidth = 1.5;
-                            ctx.setLineDash([4, 4]);
-                        }
-                        ctx.stroke();
-                        ctx.setLineDash([]);
+                            // État en ligne
+                            Rectangle {
+                                width: 8
+                                height: 8
+                                radius: 4
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                anchors.top: parent.top
+                                anchors.topMargin: 8
+                                color: modelData.dev && modelData.dev.online === false
+                                       ? Theme.error : Theme.success
+                            }
 
-                        // Afficher latence sur le lien
-                        if (link.latency_ms !== undefined && link.latency_ms !== null) {
-                            var mx = (p1.x + p2.x) / 2;
-                            var my = (p1.y + p2.y) / 2;
-                            ctx.fillStyle = Theme.textMuted.toString();
-                            ctx.font = "9px sans-serif";
-                            ctx.textAlign = "center";
-                            ctx.fillText(link.latency_ms + "ms", mx, my - 4);
-                        }
-                    }
+                            Text {
+                                anchors.top: parent.top
+                                anchors.topMargin: 49
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: parent.width - 12
+                                text: modelData.displayName
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                font.pixelSize: modelData.role === "child"
+                                                ? Theme.fontLabel : Theme.fontSmall
+                                font.weight: modelData.role === "child"
+                                             ? Font.Normal : Font.DemiBold
+                                color: Theme.textPrimary
+                                lineHeight: 0.95
+                            }
 
-                    // Draw nodes
-                    var nodeIcons = {
-                        "router": "📶", "pc": "💻", "phone": "📱",
-                        "tv": "📺", "speaker": "🔈", "camera": "📷",
-                        "nas": "💾", "light": "💡", "plug": "🔌",
-                        "printer": "🖨️", "iot": "📡", "unknown": "❓"
-                    };
-
-                    for (var ni = 0; ni < displayNodes.length; ni++) {
-                        var node = displayNodes[ni];
-                        var pos = positions[node.mac || node.ip];
-                        if (!pos) continue;
-
-                        var icon = nodeIcons[node.type] || "❓";
-                        var isGateway = node.type === "router" || node.is_gateway;
-                        var isExo = node.is_exo || false;
-                        var isSelected = root.selectedNode &&
-                            (root.selectedNode.ip === node.ip || root.selectedNode.mac === node.mac);
-
-                        // Node circle
-                        ctx.beginPath();
-                        var nodeRadius = isGateway ? 28 : (isExo ? 24 : 20);
-                        ctx.arc(pos.x, pos.y, nodeRadius, 0, 2 * Math.PI);
-
-                        if (isSelected) {
-                            ctx.fillStyle = Theme.accent.toString();
-                        } else if (!node.online) {
-                            ctx.fillStyle = Theme.errorDim ? Theme.errorDim.toString() : "#442222";
-                        } else if (isGateway) {
-                            ctx.fillStyle = Theme.accent.toString();
-                        } else if (isExo) {
-                            ctx.fillStyle = Theme.success ? Theme.success.toString() : "#22AA44";
-                        } else {
-                            ctx.fillStyle = Theme.bgElevated.toString();
-                        }
-                        ctx.fill();
-
-                        ctx.strokeStyle = isSelected
-                            ? "#FFFFFF"
-                            : (node.online ? Theme.border.toString()
-                               : (Theme.error ? Theme.error.toString() : "#FF4444"));
-                        ctx.lineWidth = isSelected ? 2.5 : 1.5;
-                        ctx.stroke();
-
-                        // Icon
-                        ctx.fillStyle = "#FFF";
-                        ctx.font = (isGateway ? "18px" : "14px") + " sans-serif";
-                        ctx.textAlign = "center";
-                        ctx.textBaseline = "middle";
-                        ctx.fillText(icon, pos.x, pos.y);
-
-                        // Label below
-                        var label = node.name || node.hostname || node.ip || node.mac;
-                        if (label.length > 18) label = label.substring(0, 16) + "…";
-                        ctx.fillStyle = Theme.textSecondary.toString();
-                        ctx.font = "11px sans-serif";
-                        ctx.fillText(label, pos.x, pos.y + nodeRadius + 14);
-
-                        // Latence below label
-                        if (node.latency_ms !== undefined && node.latency_ms !== null) {
-                            var latColor = node.latency_ms < 5 ? "#44BB66"
-                                         : node.latency_ms < 20 ? "#BBBB44"
-                                         : "#BB4444";
-                            ctx.fillStyle = latColor;
-                            ctx.font = "9px sans-serif";
-                            ctx.fillText(node.latency_ms + "ms", pos.x, pos.y + nodeRadius + 26);
-                        }
-                    }
-                }
-
-                // Click detection
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: function(mouse) {
-                        var positions = networkCanvas.nodePositions;
-                        var displayNodes = root.filteredNodes;
-                        for (var i = 0; i < displayNodes.length; i++) {
-                            var node = displayNodes[i];
-                            var pos = positions[node.mac || node.ip];
-                            if (!pos) continue;
-                            var dx = mouse.x - pos.x;
-                            var dy = mouse.y - pos.y;
-                            if (dx * dx + dy * dy < 25 * 25) {
-                                root.selectedNode = node;
-                                root.nodeClicked(node);
-                                networkCanvas.requestPaint();
-                                return;
+                            Text {
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 6
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: parent.width - 10
+                                text: modelData.subtitle
+                                visible: text.length > 0
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                font.pixelSize: Theme.fontMicro
+                                color: Theme.textSecondary
                             }
                         }
-                        // Click elsewhere: deselect
-                        root.selectedNode = null;
-                        networkCanvas.requestPaint();
                     }
                 }
             }
 
-            // Redraw when data changes
-            Connections {
-                target: root
-                function onNodesChanged() { networkCanvas.requestPaint(); }
-                function onLinksChanged() { networkCanvas.requestPaint(); }
-                function onSelectedNodeChanged() { networkCanvas.requestPaint(); }
-                function onFilterTypeChanged() { networkCanvas.requestPaint(); }
-            }
-        }
-
-        // ── Panneau détails appareil sélectionné ──
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.selectedNode ? 80 : 0
-            visible: root.selectedNode !== null
-            radius: Theme.radiusLarge
-            color: Theme.bgElevated
-            border.color: Theme.accent
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: Theme.spacing12
-                spacing: Theme.spacing12
-                visible: root.selectedNode !== null
+            // ── Fiche de l'équipement sélectionné ──
+            Rectangle {
+                id: infoPanel
+                readonly property var card: root.selectedCard
+                readonly property var dev: card ? card.dev : null
+                visible: card !== null
+                z: 10
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: Theme.spacing16
+                width: 268
+                height: infoLayout.implicitHeight + Theme.spacing24
+                radius: Theme.radiusXL
+                color: Theme.bgElevated
+                border.color: card ? card.color : Theme.border
+                border.width: 1.5
 
                 ColumnLayout {
-                    spacing: 2
-                    Text {
-                        text: root.selectedNode ? (root.selectedNode.name || root.selectedNode.hostname || "Inconnu") : ""
-                        font.pixelSize: Theme.fontBody
-                        font.weight: Font.Bold
-                        color: Theme.textPrimary
-                    }
-                    Text {
-                        text: root.selectedNode ? ("IP: " + (root.selectedNode.ip || "—") + "  MAC: " + (root.selectedNode.mac || "—")) : ""
-                        font.pixelSize: Theme.fontSmall
-                        color: Theme.textSecondary
-                    }
-                }
-
-                ColumnLayout {
-                    spacing: 2
-                    Text {
-                        text: root.selectedNode ? ("Vendor: " + (root.selectedNode.vendor || "—")) : ""
-                        font.pixelSize: Theme.fontSmall
-                        color: Theme.textSecondary
-                    }
-                    Text {
-                        text: root.selectedNode ? ("Type: " + (root.selectedNode.type || "—") + "  Latence: " + (root.selectedNode.latency_ms !== undefined && root.selectedNode.latency_ms !== null ? root.selectedNode.latency_ms + "ms" : "—")) : ""
-                        font.pixelSize: Theme.fontSmall
-                        color: Theme.textSecondary
-                    }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    width: 8; height: 8; radius: 4
-                    color: root.selectedNode && root.selectedNode.online ? Theme.success : Theme.error
-                    Layout.alignment: Qt.AlignVCenter
-                }
-            }
-        }
-
-        // ── Tableau récapitulatif ──
-        ScrollView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 180
-            clip: true
-
-            ListView {
-                model: root.filteredNodes
-                spacing: 2
-
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-                    width: ListView.view.width
-                    height: 32
-                    color: {
-                        if (root.selectedNode && root.selectedNode.ip === modelData.ip)
-                            return Theme.accent + "33";
-                        return index % 2 === 0 ? Theme.bgSecondary : Theme.bgPrimary;
-                    }
-                    radius: 2
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.selectedNode = modelData;
-                            root.nodeClicked(modelData);
-                        }
-                    }
+                    id: infoLayout
+                    anchors.fill: parent
+                    anchors.margins: Theme.spacing12
+                    spacing: Theme.spacing8
 
                     RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Theme.spacing8
-                        anchors.rightMargin: Theme.spacing8
-                        spacing: Theme.spacing12
+                        Layout.fillWidth: true
+                        spacing: Theme.spacing8
 
-                        // Online dot
                         Rectangle {
-                            width: 8; height: 8; radius: 4
-                            color: modelData.online ? Theme.success : Theme.error
-                            Layout.alignment: Qt.AlignVCenter
+                            width: 34
+                            height: 34
+                            radius: 10
+                            color: infoPanel.card ? infoPanel.card.soft : Theme.bgSecondary
+                            border.color: infoPanel.card ? infoPanel.card.color : Theme.border
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: infoPanel.card ? infoPanel.card.icon : ""
+                                font.pixelSize: 17
+                            }
                         }
 
                         Text {
-                            text: modelData.name || modelData.hostname || "—"
+                            Layout.fillWidth: true
+                            text: infoPanel.card ? infoPanel.card.displayName : ""
+                            font.pixelSize: Theme.fontBody
+                            font.weight: Font.Bold
+                            color: Theme.textPrimary
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+
+                        Rectangle {
+                            width: 24
+                            height: 24
+                            radius: 12
+                            color: closeMouse.containsMouse ? Theme.bgHover : Theme.bgSecondary
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "✕"
+                                font.pixelSize: 12
+                                color: Theme.textSecondary
+                            }
+                            MouseArea {
+                                id: closeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.selectedId = ""
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.border
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: Theme.spacing12
+                        rowSpacing: Theme.spacing6
+
+                        Text {
+                            text: "Pièce"
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textMuted
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: infoPanel.card && infoPanel.card.roomName
+                                  ? infoPanel.card.roomName : "—"
                             font.pixelSize: Theme.fontSmall
                             color: Theme.textPrimary
-                            Layout.preferredWidth: 140
                             elide: Text.ElideRight
                         }
+
                         Text {
-                            text: modelData.ip || "—"
-                            font.pixelSize: Theme.fontSmall
-                            color: Theme.textSecondary
-                            Layout.preferredWidth: 110
+                            text: "IP"
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textMuted
                         }
                         Text {
-                            text: modelData.mac || "—"
-                            font.pixelSize: Theme.fontCaption
-                            color: Theme.textMuted
-                            Layout.preferredWidth: 130
-                        }
-                        Text {
-                            text: modelData.vendor || ""
-                            font.pixelSize: Theme.fontCaption
-                            color: Theme.textMuted
-                            Layout.preferredWidth: 100
+                            Layout.fillWidth: true
+                            text: infoPanel.dev && infoPanel.dev.ip ? infoPanel.dev.ip : "—"
+                            font.family: Theme.fontMono
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textPrimary
                             elide: Text.ElideRight
                         }
+
                         Text {
-                            text: modelData.type || ""
-                            font.pixelSize: Theme.fontCaption
-                            color: Theme.accent
-                            Layout.preferredWidth: 55
+                            text: "MAC"
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textMuted
                         }
                         Text {
-                            text: modelData.latency_ms !== undefined && modelData.latency_ms !== null
-                                  ? modelData.latency_ms + "ms" : "—"
-                            font.pixelSize: Theme.fontCaption
-                            color: {
-                                var lat = modelData.latency_ms;
-                                if (lat === undefined || lat === null) return Theme.textMuted;
-                                return lat < 5 ? "#44BB66" : lat < 20 ? "#BBBB44" : "#BB4444";
+                            Layout.fillWidth: true
+                            text: infoPanel.dev && infoPanel.dev.mac ? infoPanel.dev.mac : "—"
+                            font.family: Theme.fontMono
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textPrimary
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            text: "État"
+                            font.pixelSize: Theme.fontMicro
+                            color: Theme.textMuted
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spacing6
+
+                            Rectangle {
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: infoPanel.dev && infoPanel.dev.online === false
+                                       ? Theme.error : Theme.success
                             }
-                            Layout.preferredWidth: 50
+                            Text {
+                                Layout.fillWidth: true
+                                text: infoPanel.card ? root.stateLabel(infoPanel.card) : ""
+                                font.pixelSize: Theme.fontSmall
+                                color: Theme.textPrimary
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }
             }
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                visible: root.layout.cards.length === 0
+                spacing: Theme.spacing6
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Aucun équipement"
+                    font.pixelSize: Theme.fontH3
+                    color: Theme.textSecondary
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Les équipements découverts apparaissent ici automatiquement."
+                    font.pixelSize: Theme.fontSmall
+                    color: Theme.textMuted
+                }
+            }
         }
+    }
+
+    Connections {
+        target: root
+        function onLayoutChanged() { wires.requestPaint() }
     }
 }

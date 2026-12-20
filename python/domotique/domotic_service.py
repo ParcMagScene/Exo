@@ -247,6 +247,11 @@ class DomoticService:
             return ""
         return vendor
 
+    def _ha_entity_integration(self, eid: str) -> str:
+        """Integration Home Assistant d'une entite (hue, overkiz, ...)."""
+        reg = self._entity_registry.get(eid, {})
+        return str(reg.get("platform") or "").strip().lower()
+
     def _ha_entity_is_tapo(self, eid: str) -> bool:
         """Vrai si l'entite HA appartient a un appareil TP-Link/Tapo."""
         reg = self._entity_registry.get(eid, {})
@@ -386,6 +391,7 @@ class DomoticService:
             "mac": mac,
             "ip": ip,
             "vendor": self._ha_entity_vendor(eid),
+            "integration": self._ha_entity_integration(eid),
         }
 
     # ── Public API ──────────────────────────────────

@@ -83,6 +83,14 @@ CAMERA_NAME_ALIASES: dict[str, str] = {
     "exterieur": "ext ouest",
 }
 
+# Integration HA -> indices du boitier (hub/pont) porteur dans le reseau.
+# Le rattachement explicite (parent_id) est calcule ici pour les clients.
+HUB_ALIASES: dict[str, tuple[str, ...]] = {
+    "hue": ("hue", "philips", "signify"),
+    "overkiz": ("somfy", "overkiz"),
+    "somfy": ("somfy", "overkiz"),
+}
+
 # Delai entre deux tentatives de reconnexion au websocket Home Assistant.
 HA_RECONNECT_DELAY = 5.0
 
@@ -276,6 +284,55 @@ class HomeGraphManager:
         dev.state.update(new_state)
         dev.last_seen = time.time()
         self._cache.set_state(dev.id_exo, dev.state)
+
+    def _hub_for_integration(self, integration: str) -> Device | None:
+        tokens = HUB_ALIASES.get(integration)
+        if not tokens:
+            return None
+        candidates = []
+        for dev in self._devices.values():
+            if dev.source != DeviceSource.NETWORK or dev.type == DeviceType.ROUTER:
+                continue
+            label = f"{dev.name} {dev.vendor}".lower()
+            if any(token in label for token in tokens):
+                candidates.append(dev)
+        if not candidates:
+            return None
+        candidates.sort(key=lambda d: (
+            d.type != DeviceType.BRIDGE, not d.online, d.id_exo
+        ))
+        return candidates[0]
+
+    def _refresh_parent_links(self) -> int:
+        """Calcule le champ explicite parent_id (box ou hub/pont)."""
+        router = next((
+            d for d in self._devices.values()
+            if d.source == DeviceSource.NETWORK and d.type == DeviceType.ROUTER
+        ), None)
+        hubs: dict[str, Device | None] = {}
+        changed = 0
+        for dev in self._devices.values():
+            old = dev.parent_id
+            if router is not None and dev is router:
+                parent = ""
+            else:
+                parent = ""
+                integ = (dev.integration or "").strip().lower()
+                if integ in HUB_ALIASES:
+                    if integ not in hubs:
+                        hubs[integ] = self._hub_for_integration(integ)
+                    hub = hubs[integ]
+                    if hub is not None and hub is not dev:
+                        parent = hub.id_exo
+                if not parent and router is not None and dev is not router:
+                    # Capteurs autonomes (ex. debit Livebox) : hors organigramme.
+                    # Un capteur d'un hub absent reste visible sous la box.
+                    if dev.type != DeviceType.SENSOR or integ in HUB_ALIASES:
+                        parent = router.id_exo
+            dev.parent_id = parent
+            if dev.parent_id != old:
+                changed += 1
+        return changed
 
     def get_network_links(self) -> list[dict]:
         return [lnk.to_dict() for lnk in self._links]
@@ -820,6 +877,8 @@ class HomeGraphManager:
                     existing.name = raw["name"]
                 if raw.get("vendor"):
                     existing.vendor = raw["vendor"]
+                if raw.get("integration"):
+                    existing.integration = str(raw["integration"]).strip().lower()
                 new_room = raw.get("room_id", "")
                 if new_room and new_room != existing.room_id:
                     old = self._rooms.get(existing.room_id)
@@ -857,6 +916,7 @@ class HomeGraphManager:
                     ip=raw.get("ip", ""),
                     mac=raw.get("mac", ""),
                     vendor=raw.get("vendor", ""),
+                    integration=str(raw.get("integration") or "").strip().lower(),
                     online=raw.get("online", True),
                 )
                 self._devices[id_exo] = dev
@@ -871,6 +931,7 @@ class HomeGraphManager:
             count += 1
         if count:
             self._save_offline_devices()
+        self._refresh_parent_links()
         return count
 
     def prune_missing_ha(self, devices: list[dict]) -> int:
@@ -993,6 +1054,8 @@ class HomeGraphManager:
                 mac=data.get("mac", ""),
                 vendor=data.get("vendor", ""),
                 ha_entity=data.get("ha_entity", ""),
+                parent_id=data.get("parent_id", ""),
+                integration=str(data.get("integration") or "").strip().lower(),
                 last_seen=data.get("last_seen") or time.time(),
                 online=False,
                 missed_scans=max(missed, OFFLINE_AFTER_MISSED_SCANS),
@@ -1107,6 +1170,7 @@ class HomeGraphManager:
             results["network"] = {"status": "unreachable"}
 
         self.sync_ha_links()
+        self._refresh_parent_links()
         self._apply_room_overrides()
         await self.refresh_ha_scenes()
         log.info("Refresh complete: %d devices, %d rooms, %d links",

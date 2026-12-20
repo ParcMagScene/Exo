@@ -42,8 +42,6 @@ Item {
     signal scenarioRequested(string name)
     signal deviceRoomRequested(string deviceId, string roomId)
     signal cameraRequested(string action, var params)
-    signal networkScanRequested()
-    signal networkScanFastRequested()
 
     function showSection(panelName) {
         switch (panelName) {
@@ -185,8 +183,6 @@ Item {
 
             ReseauPage {
                 id: reseauTab
-                onScanRequested: root.networkScanRequested()
-                onScanFastRequested: root.networkScanFastRequested()
             }
 
             FloorPlanPage {
