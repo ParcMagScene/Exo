@@ -99,6 +99,11 @@ QVariantMap FloorPlanItem::toVariantMap() const
 
 void FloorPlanItem::applyVariantMap(const QVariantMap &data)
 {
+    if (data.contains("id")) {
+        const QString id = data["id"].toString();
+        if (!id.isEmpty())
+            m_id = id;
+    }
     if (data.contains("type"))
         m_type = data["type"].toString();
     if (data.contains("x") || data.contains("y"))

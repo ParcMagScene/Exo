@@ -144,3 +144,22 @@ exo_add_test(test_simulation)
 exo_add_test(test_safeboot)
 exo_add_test(test_claudeapi)
 exo_add_test(test_audiodevicemanager)
+
+# ── test_floorplan : autonome (sources du Plan 2D uniquement) ──
+add_executable(test_floorplan test_floorplan.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanItem.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanModel.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanSerializer.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanController.cpp
+)
+target_include_directories(test_floorplan PRIVATE
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan)
+target_link_libraries(test_floorplan PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::WebSockets Qt6::Test)
+add_test(NAME test_floorplan COMMAND test_floorplan)
+set_tests_properties(test_floorplan PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)

@@ -28,110 +28,8 @@ void FloorPlanController::setModel(FloorPlanModel *m)
 void FloorPlanController::setTool(const QString &tool)
 {
     if (m_currentTool == tool) return;
-    if (m_actionInProgress)
-        cancelAction();
     m_currentTool = tool;
     emit toolChanged();
-}
-
-// ══════════════════════════════════════════════════════
-//  ACTION PROTOCOL — begin/update/end for drawing
-// ══════════════════════════════════════════════════════
-
-void FloorPlanController::beginAction(qreal x, qreal y)
-{
-    if (m_actionInProgress || !m_model) return;
-
-    m_actionInProgress = true;
-    m_actionOrigin = QPointF(x, y);
-    m_actionPreviewId.clear();
-
-    emit actionInProgressChanged();
-    emit actionStarted(m_currentTool, x, y);
-}
-
-void FloorPlanController::updateAction(qreal x, qreal y)
-{
-    if (!m_actionInProgress) return;
-    emit actionUpdated(x, y);
-}
-
-QString FloorPlanController::endAction(qreal x, qreal y)
-{
-    if (!m_actionInProgress || !m_model) {
-        cancelAction();
-        return {};
-    }
-
-    m_actionInProgress = false;
-    emit actionInProgressChanged();
-
-    const qreal dx = x - m_actionOrigin.x();
-    const qreal dy = y - m_actionOrigin.y();
-
-    // Minimum size threshold
-    const bool isDraw = (m_currentTool == QStringLiteral("wall") ||
-                         m_currentTool == QStringLiteral("room"));
-
-    if (isDraw) {
-        qreal rx = std::min(m_actionOrigin.x(), x);
-        qreal ry = std::min(m_actionOrigin.y(), y);
-        qreal rw = std::abs(dx);
-        qreal rh = std::abs(dy);
-
-        if (rw < 3 && rh < 3) {
-            emit actionCancelled();
-            return {};
-        }
-
-        // For walls: ensure minimum thickness
-        if (m_currentTool == QStringLiteral("wall")) {
-            if (rw > rh) rh = std::max(rh, 6.0);
-            else         rw = std::max(rw, 6.0);
-        }
-
-        QPointF snapped = applySnap(QPointF(rx, ry));
-        QVariantMap data;
-        data[QStringLiteral("x")]        = snapped.x();
-        data[QStringLiteral("y")]        = snapped.y();
-        data[QStringLiteral("width")]    = rw;
-        data[QStringLiteral("height")]   = rh;
-        data[QStringLiteral("rotation")] = 0.0;
-
-        QString id = createItemWithUndo(m_currentTool, data);
-        m_selectedIds = {id};
-        emit selectionChanged();
-        emit actionFinished(id);
-        return id;
-    }
-
-    // Point-place tools (furniture, camera, sensor, device, door, window)
-    if (m_currentTool != QStringLiteral("select") &&
-        m_currentTool != QStringLiteral("eraser")) {
-
-        QPointF snapped = applySnap(QPointF(x, y));
-        QVariantMap data = defaultDataForTool(m_currentTool);
-        data[QStringLiteral("x")] = snapped.x();
-        data[QStringLiteral("y")] = snapped.y();
-
-        QString id = createItemWithUndo(m_currentTool, data);
-        m_selectedIds = {id};
-        emit selectionChanged();
-        emit actionFinished(id);
-        return id;
-    }
-
-    emit actionFinished({});
-    return {};
-}
-
-void FloorPlanController::cancelAction()
-{
-    if (!m_actionInProgress) return;
-    m_actionInProgress = false;
-    m_actionPreviewId.clear();
-    emit actionInProgressChanged();
-    emit actionCancelled();
 }
 
 // ══════════════════════════════════════════════════════
@@ -143,7 +41,12 @@ void FloorPlanController::pushUndo(UndoAction::Type type,
                                    const QVariantMap &before,
                                    const QVariantMap &after)
 {
-    m_undoStack.append({type, itemId, before, after});
+    pushAction({type, itemId, before, after});
+}
+
+void FloorPlanController::pushAction(const UndoAction &action)
+{
+    m_undoStack.append(action);
     if (m_undoStack.size() > MAX_UNDO_DEPTH)
         m_undoStack.removeFirst();
     m_redoStack.clear();
@@ -181,17 +84,24 @@ void FloorPlanController::applyAction(const UndoAction &action, bool isUndo)
 
     switch (action.type) {
     case UndoAction::Add:
-        if (isUndo)
+        if (isUndo) {
             m_model->deleteItem(action.itemId);
-        else
+        } else {
+            // Recrée l'élément avec le même identifiant et le sélectionne
             m_model->createItem(data.value(QStringLiteral("type")).toString(), data);
+            m_selectedIds = {action.itemId};
+            emit selectionChanged();
+        }
         break;
 
     case UndoAction::Remove:
-        if (isUndo)
+        if (isUndo) {
             m_model->createItem(data.value(QStringLiteral("type")).toString(), data);
-        else
+            m_selectedIds = {action.itemId};
+            emit selectionChanged();
+        } else {
             m_model->deleteItem(action.itemId);
+        }
         break;
 
     case UndoAction::Move:
@@ -208,6 +118,25 @@ void FloorPlanController::applyAction(const UndoAction &action, bool isUndo)
     case UndoAction::Update:
         m_model->setItemData(action.itemId, data);
         break;
+
+    case UndoAction::GroupUpdate: {
+        const QList<QVariantMap> &states = isUndo ? action.groupBefore : action.groupAfter;
+        const int n = std::min(action.groupIds.size(), states.size());
+        for (int i = 0; i < n; ++i)
+            m_model->setItemData(action.groupIds.at(i), states.at(i));
+        break;
+    }
+    }
+
+    // Retirer de la sélection les éléments qui n'existent plus
+    QStringList kept;
+    for (const QString &id : std::as_const(m_selectedIds)) {
+        if (!m_model->getItemData(id).isEmpty())
+            kept.append(id);
+    }
+    if (kept != m_selectedIds) {
+        m_selectedIds = kept;
+        emit selectionChanged();
     }
 }
 
@@ -348,6 +277,33 @@ void FloorPlanController::updateItemWithUndo(const QString &id, const QVariantMa
     pushUndo(UndoAction::Update, id, before, after);
 }
 
+void FloorPlanController::updateItemsWithUndo(const QVariantList &items)
+{
+    if (!m_model || items.isEmpty()) return;
+
+    UndoAction action;
+    action.type = UndoAction::GroupUpdate;
+
+    for (const QVariant &v : items) {
+        const QVariantMap entry = v.toMap();
+        const QString id = entry.value(QStringLiteral("id")).toString();
+        const QVariantMap data = entry.value(QStringLiteral("data")).toMap();
+        if (id.isEmpty() || data.isEmpty()) continue;
+
+        const QVariantMap before = m_model->getItemData(id);
+        if (before.isEmpty()) continue;
+
+        action.groupIds.append(id);
+        action.groupBefore.append(before);
+        m_model->setItemData(id, data);
+        action.groupAfter.append(m_model->getItemData(id));
+    }
+
+    if (action.groupIds.isEmpty()) return;
+
+    pushAction(action);
+}
+
 // ══════════════════════════════════════════════════════
 //  SNAPPING / ALIGNMENT
 // ══════════════════════════════════════════════════════
@@ -480,45 +436,6 @@ void FloorPlanController::applyRotation(const QString &id, qreal angle)
     // Snap to 15° increments
     qreal snapped = std::round(angle / 15.0) * 15.0;
     rotateItemWithUndo(id, snapped);
-}
-
-// ── default sizes ────────────────────────────────────
-
-QVariantMap FloorPlanController::defaultDataForTool(const QString &tool) const
-{
-    QVariantMap data;
-    data[QStringLiteral("rotation")] = 0.0;
-
-    if (tool == QStringLiteral("wall")) {
-        data[QStringLiteral("width")]  = 100.0;
-        data[QStringLiteral("height")] = 6.0;
-    } else if (tool == QStringLiteral("door")) {
-        data[QStringLiteral("width")]  = 30.0;
-        data[QStringLiteral("height")] = 6.0;
-    } else if (tool == QStringLiteral("window")) {
-        data[QStringLiteral("width")]  = 40.0;
-        data[QStringLiteral("height")] = 6.0;
-    } else if (tool == QStringLiteral("room")) {
-        data[QStringLiteral("width")]  = 120.0;
-        data[QStringLiteral("height")] = 100.0;
-    } else if (tool == QStringLiteral("furniture")) {
-        data[QStringLiteral("width")]  = 40.0;
-        data[QStringLiteral("height")] = 40.0;
-    } else if (tool == QStringLiteral("device")) {
-        data[QStringLiteral("width")]  = 20.0;
-        data[QStringLiteral("height")] = 20.0;
-    } else if (tool == QStringLiteral("camera")) {
-        data[QStringLiteral("width")]  = 16.0;
-        data[QStringLiteral("height")] = 16.0;
-    } else if (tool == QStringLiteral("sensor")) {
-        data[QStringLiteral("width")]  = 14.0;
-        data[QStringLiteral("height")] = 14.0;
-    } else {
-        data[QStringLiteral("width")]  = 30.0;
-        data[QStringLiteral("height")] = 30.0;
-    }
-
-    return data;
 }
 
 // ══════════════════════════════════════════════════════

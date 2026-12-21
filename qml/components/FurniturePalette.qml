@@ -9,10 +9,12 @@ import "../core"
 //
 //  Modal / popup affichant des catégories de meubles.
 //  Click = crée un item Furniture via controller.
+//  Glisser = signale itemDropped pour un dépôt sur le canvas.
+//  Clavier = flèches pour choisir, Entrée pour créer, Échap pour fermer.
 // ═══════════════════════════════════════════════════════
 
 Rectangle {
-    id: palette
+    id: paletteRoot
     color: Theme.bgElevated
     border.color: Theme.borderLight
     border.width: 1
@@ -20,9 +22,34 @@ Rectangle {
 
     // ── Injections ──
     property var controller: null
+    property int targetFloor: 0
+    property real dropX: 200
+    property real dropY: 200
 
     // ── Signal pour fermer ──
     signal closed()
+
+    // ── Glisser-déposer d'un item ──
+    // dragItem = { label, icon, w, h, x, y } pendant le glisser, sinon null.
+    property var dragItem: null
+    property bool dragCanceled: false
+    signal itemDropped(var item)
+
+    function cancelDrag() {
+        if (!dragItem) return
+        dragItem = null
+        dragCanceled = true
+    }
+
+    function createItem(label, icon, w, h, x, y) {
+        if (!controller) return
+        var newId = controller.createItemWithUndo("furniture", {
+            x: x, y: y, width: w, height: h, rotation: 0,
+            properties: { name: label, icon: icon, floor: targetFloor }
+        })
+        controller.selectItem(newId, false)
+        closed()
+    }
 
     // ── Catalogue ──
     readonly property var categories: [
@@ -104,7 +131,7 @@ Rectangle {
             Text {
                 text: SettingsLabels.t("comp.furniture")
                 font.pixelSize: Theme.fontH3
-                font.weight: Font.SemiBold
+                font.weight: Font.DemiBold
                 color: Theme.textPrimary
                 Layout.fillWidth: true
             }
@@ -121,7 +148,7 @@ Rectangle {
                     id: closeMa
                     anchors.fill: parent; hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: palette.closed()
+                    onClicked: paletteRoot.closed()
                 }
             }
         }
@@ -134,14 +161,14 @@ Rectangle {
             spacing: Theme.spacing2
 
             Repeater {
-                model: palette.categories
+                model: paletteRoot.categories
                 Rectangle {
                     required property int index
                     required property var modelData
                     width: catText.width + Theme.spacing16
                     height: 28
                     radius: Theme.radiusSmall
-                    color: palette.currentCategory === index
+                    color: paletteRoot.currentCategory === index
                            ? Theme.accentActive : catMa.containsMouse
                            ? Theme.bgHover : "transparent"
                     Text {
@@ -149,14 +176,17 @@ Rectangle {
                         anchors.centerIn: parent
                         text: modelData.name
                         font.pixelSize: Theme.fontMicro
-                        font.weight: palette.currentCategory === index ? Font.SemiBold : Font.Normal
-                        color: palette.currentCategory === index ? Theme.accent : Theme.textSecondary
+                        font.weight: paletteRoot.currentCategory === index ? Font.DemiBold : Font.Normal
+                        color: paletteRoot.currentCategory === index ? Theme.accent : Theme.textSecondary
                     }
                     MouseArea {
                         id: catMa
                         anchors.fill: parent; hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: palette.currentCategory = index
+                        onClicked: {
+                            paletteRoot.currentCategory = index
+                            itemsGrid.currentIndex = 0
+                        }
                     }
                 }
             }
@@ -170,17 +200,34 @@ Rectangle {
             cellWidth: 90
             cellHeight: 76
             clip: true
+            focus: visible
+            keyNavigationWraps: true
 
-            model: (palette.categories[palette.currentCategory] || { items: [] }).items
+            model: (paletteRoot.categories[paletteRoot.currentCategory] || { items: [] }).items
+
+            function createCurrent() {
+                var list = (paletteRoot.categories[paletteRoot.currentCategory] || { items: [] }).items
+                var it = list[itemsGrid.currentIndex]
+                if (it) paletteRoot.createItem(it.label, it.icon, it.w, it.h,
+                                              paletteRoot.dropX, paletteRoot.dropY)
+            }
+
+            Keys.onReturnPressed: itemsGrid.createCurrent()
+            Keys.onEnterPressed: itemsGrid.createCurrent()
+            Keys.onEscapePressed: {
+                paletteRoot.cancelDrag()
+                paletteRoot.closed()
+            }
 
             delegate: Rectangle {
                 required property var modelData
                 required property int index
+                readonly property bool isCurrent: GridView.isCurrentItem
                 width: 84; height: 70
                 radius: Theme.radiusSmall
-                color: itemMa.containsMouse ? Theme.bgHover : Theme.bgSecondary
-                border.color: itemMa.containsMouse ? Theme.accent : Theme.border
-                border.width: itemMa.containsMouse ? 1 : 0
+                color: (itemMa.containsMouse || isCurrent) ? Theme.bgHover : Theme.bgSecondary
+                border.color: (itemMa.containsMouse || isCurrent) ? Theme.accent : Theme.border
+                border.width: (itemMa.containsMouse || isCurrent) ? 1 : 0
 
                 Column {
                     anchors.centerIn: parent
@@ -203,19 +250,63 @@ Rectangle {
                     id: itemMa
                     anchors.fill: parent; hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (!palette.controller) return
-                        var data = {
-                            type: "Furniture",
-                            x: 200, y: 200,
-                            width: modelData.w,
-                            height: modelData.h,
-                            rotation: 0,
-                            properties: { name: modelData.label, icon: modelData.icon }
-                        }
-                        palette.controller.createItemWithUndo(data)
-                        palette.closed()
+                    preventStealing: true
+
+                    property point pressPos
+
+                    function scenePos(mouse) {
+                        return itemMa.mapToItem(null, mouse.x, mouse.y)
                     }
+
+                    onPressed: function(mouse) {
+                        pressPos = scenePos(mouse)
+                        paletteRoot.dragItem = null
+                        paletteRoot.dragCanceled = false
+                    }
+
+                    onPositionChanged: function(mouse) {
+                        if (!pressed || paletteRoot.dragCanceled) return
+                        var sp = scenePos(mouse)
+                        if (!paletteRoot.dragItem) {
+                            var dx = sp.x - pressPos.x
+                            var dy = sp.y - pressPos.y
+                            if (dx * dx + dy * dy < 100) return
+                        }
+                        paletteRoot.dragItem = {
+                            label: modelData.label, icon: modelData.icon,
+                            w: modelData.w, h: modelData.h,
+                            x: sp.x, y: sp.y
+                        }
+                    }
+
+                    onReleased: function(mouse) {
+                        var item = paletteRoot.dragItem
+                        paletteRoot.dragItem = null
+                        if (item) {
+                            var sp = scenePos(mouse)
+                            item.x = sp.x
+                            item.y = sp.y
+                            paletteRoot.itemDropped(item)
+                            return
+                        }
+                        // Glisser annulé (Échap) : pas de création
+                        if (paletteRoot.dragCanceled) {
+                            paletteRoot.dragCanceled = false
+                            return
+                        }
+                        paletteRoot.createItem(modelData.label, modelData.icon,
+                                               modelData.w, modelData.h,
+                                               paletteRoot.dropX, paletteRoot.dropY)
+                    }
+
+                    onCanceled: {
+                        paletteRoot.dragItem = null
+                        paletteRoot.dragCanceled = false
+                    }
+
+                    ToolTip.visible: itemMa.containsMouse
+                    ToolTip.text: modelData.label
+                    ToolTip.delay: 350
                 }
             }
         }

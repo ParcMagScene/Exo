@@ -8,10 +8,12 @@ import "../theme"
 //
 //  Appelle controller.setTool() pour chaque outil.
 //  Affiche les contrôles zoom, grille, snap, undo/redo.
+//  La liste des outils défile si la hauteur est trop
+//  petite (petits écrans ou nombreux outils). Les boutons
+//  Annuler / Rétablir restent fixes en bas.
 // ═══════════════════════════════════════════════════════
 
 Rectangle {
-    id: toolBar
     color: Theme.bgSecondary
     border.color: Theme.border
     border.width: 1
@@ -24,73 +26,95 @@ Rectangle {
     signal zoomIn()
     signal zoomOut()
     signal centerView()
-    signal furnitureRequested()       // ouvrir la palette
+    signal toolRequested(string tool)  // outil choisi (dont la palette)
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.spacing4
         spacing: Theme.spacing2
 
-        // ═══════ DRAWING TOOLS ═══════
-        Repeater {
-            model: [
-                {tool: "select",    icon: "⊹",  tip: "Sélection (V)"},
-                {tool: "wall",      icon: "▬",  tip: "Mur (W)"},
-                {tool: "door",      icon: "🚪", tip: "Porte (D)"},
-                {tool: "window",    icon: "⊞",  tip: "Fenêtre (N)"},
-                {tool: "room",      icon: "⬜", tip: "Pièce (R)"},
-                {tool: "furniture", icon: "🪑", tip: "Meuble (F)"},
-                {tool: "device",    icon: "💡", tip: "Équipement (E)"},
-                {tool: "camera",    icon: "📷", tip: "Caméra (C)"},
-                {tool: "sensor",    icon: "📡", tip: "Capteur (S)"},
-                {tool: "eraser",    icon: "✕",  tip: "Supprimer (X)"},
-            ]
+        // ═══════ ZONE DÉFILANTE : OUTILS ═══════
+        Flickable {
+            id: toolsFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: width
+            contentHeight: toolsCol.height
+            boundsBehavior: Flickable.StopAtBounds
 
-            ToolBtn {
-                required property var modelData
-                required property int index
-                iconText:  modelData.icon
-                tipText:   modelData.tip
-                isActive:  controller ? controller.currentTool === modelData.tool : false
-                onClicked: {
-                    if (controller) controller.setTool(modelData.tool)
-                    if (modelData.tool === "furniture") furnitureRequested()
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                width: 6
+            }
+
+            ColumnLayout {
+                id: toolsCol
+                width: toolsFlick.width
+                spacing: Theme.spacing2
+
+                // ═══════ DRAWING TOOLS ═══════
+                Repeater {
+                    model: [
+                        {tool: "select",    icon: "⊹",  tip: "Sélection (V)"},
+                        {tool: "room",      icon: "⬜", tip: "Pièce rectangulaire (R)"},
+                        {tool: "wall",      icon: "▬",  tip: "Mur (W)"},
+                        {tool: "door",      icon: "🚪", tip: "Porte (D)"},
+                        {tool: "window",    icon: "⊞",  tip: "Fenêtre (N)"},
+                        {tool: "stairs",    icon: "🪜", tip: "Escalier (T)"},
+                        {tool: "furniture", icon: "🪑", tip: "Meuble (F)"},
+                        {tool: "device",    icon: "💡", tip: "Équipement (E)"},
+                        {tool: "camera",    icon: "📷", tip: "Caméra (C)"},
+                        {tool: "sensor",    icon: "📡", tip: "Capteur (S)"},
+                        {tool: "eraser",    icon: "✕",  tip: "Supprimer (X)"},
+                    ]
+
+                    ToolBtn {
+                        required property var modelData
+                        iconText:  modelData.icon
+                        tipText:   modelData.tip
+                        isActive:  controller ? controller.currentTool === modelData.tool : false
+                        onClicked: {
+                            if (controller) controller.setTool(modelData.tool)
+                            toolRequested(modelData.tool)
+                        }
+                    }
+                }
+
+                // Separator
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 1
+                    Layout.topMargin: Theme.spacing4; Layout.bottomMargin: Theme.spacing4
+                    color: Theme.border
+                }
+
+                // ═══════ ZOOM ═══════
+                ToolBtn { iconText: "+"; tipText: "Zoom + (Ctrl+=)"; onClicked: zoomIn() }
+                ToolBtn { iconText: "−"; tipText: "Zoom − (Ctrl+-)"; onClicked: zoomOut() }
+                ToolBtn { iconText: "⊙"; tipText: "Centrer (Home)"; onClicked: centerView() }
+
+                // Separator
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 1
+                    Layout.topMargin: Theme.spacing4; Layout.bottomMargin: Theme.spacing4
+                    color: Theme.border
+                }
+
+                // ═══════ TOGGLES ═══════
+                ToolBtn {
+                    iconText: "#"
+                    tipText:  "Grille (G)"
+                    isActive: floorModel ? floorModel.snapEnabled : false
+                    onClicked: { if (floorModel) floorModel.snapEnabled = !floorModel.snapEnabled }
                 }
             }
         }
 
-        // Separator
+        // ═══════ UNDO / REDO (fixes en bas) ═══════
         Rectangle {
             Layout.fillWidth: true; Layout.preferredHeight: 1
-            Layout.topMargin: Theme.spacing4; Layout.bottomMargin: Theme.spacing4
             color: Theme.border
         }
-
-        // ═══════ ZOOM ═══════
-        ToolBtn { iconText: "+"; tipText: "Zoom + (Ctrl+=)"; onClicked: zoomIn() }
-        ToolBtn { iconText: "−"; tipText: "Zoom − (Ctrl+-)"; onClicked: zoomOut() }
-        ToolBtn { iconText: "⊙"; tipText: "Centrer (Home)"; onClicked: centerView() }
-
-        // Separator
-        Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 1
-            Layout.topMargin: Theme.spacing4; Layout.bottomMargin: Theme.spacing4
-            color: Theme.border
-        }
-
-        // ═══════ TOGGLES ═══════
-
-        // Grid toggle
-        ToolBtn {
-            iconText: "#"
-            tipText:  "Grille (G)"
-            isActive: floorModel ? floorModel.snapEnabled : false
-            onClicked: { if (floorModel) floorModel.snapEnabled = !floorModel.snapEnabled }
-        }
-
-        Item { Layout.fillHeight: true }
-
-        // ═══════ UNDO / REDO ═══════
         ToolBtn {
             iconText: "↺"
             tipText:  "Annuler (Ctrl+Z)"
@@ -119,8 +143,8 @@ Rectangle {
 
         signal clicked()
 
-        Layout.preferredWidth: 40
-        Layout.preferredHeight: 40
+        Layout.preferredWidth: 38
+        Layout.preferredHeight: 38
         Layout.alignment: Qt.AlignHCenter
         radius: Theme.radiusMedium
         color: isActive ? Theme.accentActive

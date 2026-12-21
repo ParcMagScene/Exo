@@ -7,6 +7,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QVariantMap>
+#include <QVariantList>
 #include <QList>
 #include <QString>
 #include <QtQml/qqml.h>
@@ -16,11 +17,16 @@
 // ─────────────────────────────────────────────────────
 struct UndoAction
 {
-    enum Type { Add, Remove, Move, Rotate, Update };
+    enum Type { Add, Remove, Move, Rotate, Update, GroupUpdate };
     Type        type;
     QString     itemId;
     QVariantMap before;   // state before action
     QVariantMap after;    // state after action
+
+    // GroupUpdate : plusieurs éléments modifiés en une seule action
+    QStringList          groupIds;
+    QList<QVariantMap>   groupBefore;
+    QList<QVariantMap>   groupAfter;
 };
 
 // ─────────────────────────────────────────────────────
@@ -30,7 +36,6 @@ struct UndoAction
 //   • DAO tool state machine
 //   • Undo/redo stack (C++ side)
 //   • Multi-dwelling plan management
-//   • Begin/update/end action protocol for drawing tools
 //   • Advanced alignment helpers
 //
 //  Thread: main thread only (QML-bound).
@@ -47,7 +52,6 @@ class FloorPlanController : public QObject
     Q_PROPERTY(int     undoCount       READ undoCount NOTIFY undoStateChanged)
     Q_PROPERTY(int     redoCount       READ redoCount NOTIFY undoStateChanged)
     Q_PROPERTY(QStringList selectedIds READ selectedIds WRITE setSelectedIds NOTIFY selectionChanged)
-    Q_PROPERTY(bool    actionInProgress READ actionInProgress NOTIFY actionInProgressChanged)
 
     // ── Multi-dwelling ──
     Q_PROPERTY(QStringList planFiles   READ planFiles NOTIFY planFilesChanged)
@@ -74,9 +78,6 @@ public:
     QStringList selectedIds() const { return m_selectedIds; }
     void setSelectedIds(const QStringList &ids);
 
-    // ── action state ──
-    bool actionInProgress() const { return m_actionInProgress; }
-
     // ── multi-dwelling ──
     QStringList planFiles() const { return m_planFiles; }
     QString currentPlanPath() const { return m_currentPlanPath; }
@@ -87,12 +88,6 @@ public:
 
     // ── tool ──
     Q_INVOKABLE void setTool(const QString &tool);
-
-    // ── action protocol (drawing tools) ──
-    Q_INVOKABLE void beginAction(qreal x, qreal y);
-    Q_INVOKABLE void updateAction(qreal x, qreal y);
-    Q_INVOKABLE QString endAction(qreal x, qreal y);
-    Q_INVOKABLE void cancelAction();
 
     // ── undo/redo ──
     Q_INVOKABLE void undo();
@@ -113,6 +108,8 @@ public:
     Q_INVOKABLE void moveItemWithUndo(const QString &id, qreal x, qreal y);
     Q_INVOKABLE void rotateItemWithUndo(const QString &id, qreal angle);
     Q_INVOKABLE void updateItemWithUndo(const QString &id, const QVariantMap &data);
+    // items : liste de { id: string, data: map } — une seule action undo
+    Q_INVOKABLE void updateItemsWithUndo(const QVariantList &items);
 
     // ── snapping ──
     Q_INVOKABLE QPointF applySnap(QPointF p) const;
@@ -138,15 +135,8 @@ signals:
     void toolChanged();
     void undoStateChanged();
     void selectionChanged();
-    void actionInProgressChanged();
     void planFilesChanged();
     void currentPlanPathChanged();
-
-    // ── action signals for QML Canvas ──
-    void actionStarted(const QString &tool, qreal x, qreal y);
-    void actionUpdated(qreal x, qreal y);
-    void actionFinished(const QString &itemId);
-    void actionCancelled();
 
     // ── device linking signals ──
     void deviceLinked(const QString &itemId, const QString &deviceId);
@@ -155,20 +145,14 @@ signals:
 private:
     void pushUndo(UndoAction::Type type, const QString &itemId,
                   const QVariantMap &before, const QVariantMap &after);
+    void pushAction(const UndoAction &action);
     void applyAction(const UndoAction &action, bool isUndo);
-
-    QVariantMap defaultDataForTool(const QString &tool) const;
 
     FloorPlanModel          *m_model = nullptr;
     QString                  m_currentTool = QStringLiteral("select");
     QList<UndoAction>        m_undoStack;
     QList<UndoAction>        m_redoStack;
     QStringList              m_selectedIds;
-    bool                     m_actionInProgress = false;
-
-    // ── action state ──
-    QPointF  m_actionOrigin;
-    QString  m_actionPreviewId;  // temp item during drawing
 
     // ── multi-dwelling ──
     QStringList m_planFiles;
