@@ -1,0 +1,228 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "EX-GET-FLOORPLAN",
+      "description": "Lire le plan 2D d'un étage, avec sa version pour la modification.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/floorplan/{floor}",
+        "pathParams": {
+          "floor": "0"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "floorId": "0",
+          "name": "Rez-de-chaussée",
+          "version": "v7-20261221",
+          "width": 12.5,
+          "height": 8.0,
+          "updatedAt": "2026-12-21T08:30:00Z",
+          "rooms": [
+            {"roomId": "salon", "name": "Salon", "x": 0, "y": 0, "width": 6, "height": 5},
+            {"roomId": "cuisine", "name": "Cuisine", "x": 6, "y": 0, "width": 6.5, "height": 3}
+          ],
+          "walls": [
+            {"id": "wall-salon-nord", "x1": 0, "y1": 0, "x2": 6, "y2": 0, "thickness": 0.2}
+          ],
+          "items": [
+            {
+              "id": "item-lampe-salon",
+              "type": "device",
+              "name": "Lampe salon",
+              "x": 2,
+              "y": 3,
+              "width": 0.6,
+              "height": 0.6,
+              "rotation": 0,
+              "roomId": "salon",
+              "deviceId": "salon-lampe-01",
+              "icon": "bulb"
+            },
+            {
+              "id": "item-canape",
+              "type": "furniture",
+              "name": "Canapé",
+              "x": 1,
+              "y": 4,
+              "width": 2,
+              "height": 0.9,
+              "rotation": 0,
+              "roomId": "salon"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CM-14",
+      "description": "Déplacer un appareil du plan par commande versionnée.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/floorplan/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "fp-cle-0001"
+        },
+        "body": {
+          "command": "updateItem",
+          "floor": "0",
+          "itemId": "item-lampe-salon",
+          "item": {
+            "id": "item-lampe-salon",
+            "type": "device",
+            "name": "Lampe salon",
+            "x": 2.4,
+            "y": 3.2,
+            "width": 0.6,
+            "height": 0.6,
+            "rotation": 0,
+            "roomId": "salon",
+            "deviceId": "salon-lampe-01",
+            "icon": "bulb"
+          },
+          "expectedVersion": "v7-20261221"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z6F1",
+          "status": "pending",
+          "target": "floorplan:0",
+          "action": "updateItem",
+          "createdAt": "2026-12-21T08:32:00Z"
+        }
+      }
+    },
+    {
+      "id": "CM-17",
+      "description": "Question texte à l'assistant : réponse immédiate en 200.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/assistant/ask",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ask-cle-0001"
+        },
+        "body": {
+          "text": "Quelle est la température du salon ?",
+          "conversationId": "conv_01J9Z6A1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "conversationId": "conv_01J9Z6A1",
+          "answer": "Le thermostat du salon indique 20,5 °C.",
+          "intent": "query_temperature",
+          "actions": []
+        }
+      }
+    },
+    {
+      "id": "CM-17-ASYNC",
+      "description": "Question texte à l'assistant : réponse différée en 202 avec conversationId dans la commande.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/assistant/ask",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ask-cle-0002"
+        },
+        "body": {
+          "text": "Allume la lampe du salon",
+          "conversationId": "conv_01J9Z6A2"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z6A2",
+          "conversationId": "conv_01J9Z6A2",
+          "status": "pending",
+          "target": "assistant:conv_01J9Z6A2",
+          "action": "assistant.ask",
+          "createdAt": "2026-12-21T08:34:00Z"
+        }
+      }
+    },
+    {
+      "id": "CM-18",
+      "description": "Lire la carte réseau, sans aucun secret.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/network/map",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "generatedAt": "2026-12-21T08:35:00Z",
+          "nodes": [
+            {
+              "id": "hal9000",
+              "name": "HAL9000",
+              "type": "server",
+              "ip": "192.168.1.40",
+              "mac": "DC:21:48:7E:05:EA",
+              "online": true,
+              "roomId": "bureau",
+              "vendor": "EXO"
+            },
+            {
+              "id": "pi-platine-entree",
+              "name": "Platine entrée",
+              "type": "panel",
+              "ip": "192.168.1.61",
+              "mac": "D8:3A:DD:11:22:33",
+              "online": true,
+              "roomId": "entree",
+              "vendor": "Raspberry Pi"
+            },
+            {
+              "id": "cam-salon-01",
+              "name": "Caméra salon",
+              "type": "camera",
+              "ip": "192.168.1.71",
+              "online": true,
+              "roomId": "salon",
+              "vendor": "FakeVendor"
+            }
+          ],
+          "links": [
+            {"source": "hal9000", "target": "pi-platine-entree", "type": "wired"},
+            {"source": "hal9000", "target": "cam-salon-01", "type": "wired"}
+          ]
+        }
+      }
+    }
+  ]
+}

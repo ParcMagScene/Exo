@@ -1,0 +1,189 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "SA-01",
+      "description": "Santé : le processus EXO répond, sans jeton et sans secret.",
+      "request": {
+        "method": "GET",
+        "path": "/health/live"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "id": "SA-02",
+      "description": "Santé : tous les sous-systèmes sont prêts.",
+      "request": {
+        "method": "GET",
+        "path": "/health/ready"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ready": true,
+          "checkedAt": "2026-12-21T08:00:00Z",
+          "subsystems": [
+            {"name": "assistant", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "domotique", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "network", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "cameras", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "tts", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "stt", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "floorplan", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "media", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "voice", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "ha", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "SA-03",
+      "description": "Santé : la domotique est arrêtée, le processus reste prêt mais signale la panne.",
+      "request": {
+        "method": "GET",
+        "path": "/health/ready"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ready": false,
+          "checkedAt": "2026-12-21T08:00:00Z",
+          "subsystems": [
+            {"name": "assistant", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {
+              "name": "domotique",
+              "status": "down",
+              "lastCheck": "2026-12-21T08:00:00Z",
+              "message": "Service domotique arrêté"
+            },
+            {"name": "network", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "cameras", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "tts", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "stt", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "floorplan", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "media", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "voice", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "ha", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "SA-05",
+      "description": "Information : version du cœur, version de l'API, hôte et date de démarrage.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/info",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "coreVersion": "30.3.0",
+          "apiVersion": "1.0.0",
+          "hostName": "HAL9000",
+          "mode": "normal",
+          "startedAt": "2026-12-21T07:55:00Z"
+        }
+      }
+    },
+    {
+      "id": "SA-04",
+      "description": "État du cœur et des sous-systèmes, avec un jeton lecture.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/status",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ready": true,
+          "coreVersion": "30.3.0",
+          "apiVersion": "1.0.0",
+          "generatedAt": "2026-12-21T08:00:00Z",
+          "subsystems": [
+            {"name": "assistant", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "domotique", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "network", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "cameras", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "tts", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "stt", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "floorplan", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "media", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "voice", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+            {"name": "ha", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "CM-19",
+      "description": "Journal d'audit filtré, paginé, avec un jeton administration.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/audit",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        },
+        "query": {
+          "page": 1,
+          "limit": 50,
+          "target": "device:salon-lampe-01",
+          "result": "ok"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "auditId": "aud_01J9Z3K5",
+              "ts": "2026-12-21T08:01:00Z",
+              "tokenId": "tok_platine_entree",
+              "deviceName": "Platine entrée",
+              "role": "pilotage",
+              "action": "device.setLevel",
+              "target": "device:salon-lampe-01",
+              "result": "ok",
+              "requestId": "req_01J9Z3K5"
+            }
+          ],
+          "page": 1,
+          "limit": 50,
+          "total": 1
+        }
+      }
+    }
+  ]
+}

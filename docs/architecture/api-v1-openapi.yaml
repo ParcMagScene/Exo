@@ -1,0 +1,2937 @@
+openapi: 3.1.0
+info:
+  title: API de pilotage EXO
+  version: "1.0.0"
+  description: |
+    Contrat HTTP de l'API de pilotage EXO, version 1.
+
+    Principes :
+    - Le cœur EXO sur HAL9000 est la seule source de vérité. Les clients lisent
+      l'état et envoient des commandes. Ils ne parlent jamais aux appareils.
+    - Toutes les lectures et actions sont en JSON UTF-8.
+    - Une action qui modifie l'état crée une ressource `commande`. La réponse
+      est `202 Accepted`. Le résultat arrive par WebSocket ou par lecture de
+      la commande.
+    - Les événements en direct sont décrits dans
+      `docs/architecture/api-v1-websocket.md`.
+    - Les rôles sont `lecture`, `pilotage` et `administration`. Chaque
+      opération porte l'extension `x-required-role`.
+    - L'API n'écoute que sur la machine HAL9000. Le proxy TLS local expose
+      `https://exo.hal9000.local`.
+    - Les erreurs utilisent le schéma `ErrorResponse`.
+    - Les actions qui modifient acceptent l'en-tête `Idempotency-Key`.
+
+    Rôles : `administration` inclut `pilotage`, qui inclut `lecture`.
+    Exception : une caméra privée exige `administration` pour le flux et la
+    capture, même si l'opération est de rôle `lecture`.
+
+    Codes d'erreur et statuts HTTP :
+    - 401 `unauthorized`, `pairing_failed`.
+    - 403 `forbidden`, `camera_private`, `panel_required`.
+    - 404 `not_found`.
+    - 409 `device_busy` (appareil occupé), `version_conflict` (révision ou
+      version périmée), `idempotency_conflict` (même clé, autre corps),
+      `conflict` (autre conflit d'état, par exemple écran par défaut ou
+      session voix déjà active).
+    - 413 `payload_too_large` : corps HTTP de plus de 1 Mo.
+    - 422 `validation_failed`, `capability_not_supported`,
+      `confirmation_required` : requête invalide, action non supportée, ou
+      `X-Confirm: true` manquant.
+    - 429 `rate_limited` (débit dépassé), `stream_limit_reached` (limite de
+      flux), `session_limit_reached` (limite de sessions WebSocket).
+    - 503 `device_offline`, `subsystem_unavailable`.
+    - 500 `internal_error` : erreur interne.
+    Le statut `timeout` d'une commande porte `command_timeout` dans
+    `Command.error` (réponse HTTP `202` au départ, puis statut).
+
+    Confirmation : l'en-tête `X-Confirm: true` est le seul moyen de
+    confirmer une action à risque `high`, ou une scène, un groupe ou une
+    macro qui exige une confirmation. Sans en-tête : `422
+    confirmation_required`. Aucun `400` n'est utilisé : toute validation
+    renvoie `422 validation_failed`.
+
+    Idempotence : `Idempotency-Key` est propre à chaque jeton et gardée
+    24 heures. Même clé et même corps : même réponse. Même clé et autre
+    corps : `409 idempotency_conflict`.
+
+    Limites : corps HTTP 1 Mo (`413 payload_too_large`) ; 60 actions de
+    pilotage par minute et par appareil (`429 rate_limited`) ; 5 échecs
+    d'appairage en 5 minutes (`429`) ; 20 tickets WebSocket par minute et par
+    appareil (`429 rate_limited`) ; 20 sessions WebSocket d'état
+    simultanées (`429 session_limit_reached`).
+
+    Propriété : une commande, une session de flux ou une session de voix
+    n'est lisible et modifiable que par le jeton qui l'a créée.
+
+    Widgets : un widget de type inconnu est refusé à la création et à la
+    modification (`422 validation_failed`).
+
+    Plan 2D : toute modification passe par `POST /api/v1/floorplan/commands`
+    avec `expectedVersion` (`202`), puis événements `floorplan.*`.
+  contact:
+    name: Projet EXO
+  license:
+    name: Usage interne EXO
+servers:
+  - url: https://exo.hal9000.local
+    description: HAL9000 via le proxy TLS local (réseau local ou Tailscale)
+tags:
+  - name: Système
+    description: Santé, information et état des sous-systèmes
+  - name: Jetons
+    description: Appairage des clients, jetons d'appareil et tickets WebSocket
+  - name: Maison
+    description: Pièces, appareils, scènes et commandes
+  - name: Actions
+    description: Catalogue des actions pilotables, groupes et macros
+  - name: Plan 2D
+    description: Lecture du plan et commande des appareils du plan
+  - name: Assistant
+    description: Questions et réponses en texte
+  - name: Réseau
+    description: Carte réseau en lecture
+  - name: Caméras
+    description: Captures, sessions de flux vidéo et état des caméras
+  - name: Voix
+    description: Sessions micro pour la platine (appui pour parler)
+  - name: Interface
+    description: Écrans configurables et profils d'affichage
+  - name: Audit
+    description: Journal des actions
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      tags: [Système]
+      summary: Processus vivant
+      description: Répond `ok` si le processus API tourne. Aucun jeton. Aucun secret.
+      operationId: healthLive
+      security: []
+      x-required-role: none
+      responses:
+        "200":
+          description: Processus vivant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthLive"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /health/ready:
+    get:
+      tags: [Système]
+      summary: Prêt à piloter
+      description: |
+        `ready` vaut `false` si un sous-système essentiel est arrêté.
+        La liste `subsystems` dit lequel. Aucun jeton. Aucun secret.
+      operationId: healthReady
+      security: []
+      x-required-role: none
+      responses:
+        "200":
+          description: État de préparation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReady"
+  /api/v1/info:
+    get:
+      tags: [Système]
+      summary: Version et identité du cœur
+      operationId: getInfo
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Information du cœur
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Info"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/status:
+    get:
+      tags: [Système]
+      summary: Santé détaillée des sous-systèmes
+      operationId: getStatus
+      x-required-role: lecture
+      responses:
+        "200":
+          description: État détaillé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/audit:
+    get:
+      tags: [Audit]
+      summary: Journal des actions
+      description: Liste paginée des actions. Aucun secret n'est renvoyé.
+      operationId: listAudit
+      x-required-role: administration
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: tokenId
+          in: query
+          schema:
+            type: string
+        - name: target
+          in: query
+          description: Cible exacte, par exemple `device:salon-lampe-01`.
+          schema:
+            type: string
+        - name: result
+          in: query
+          schema:
+            type: string
+            enum: [ok, failed]
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Page du journal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, limit, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditEntry"
+                  page:
+                    type: integer
+                    minimum: 1
+                  limit:
+                    type: integer
+                    minimum: 1
+                  total:
+                    type: integer
+                    minimum: 0
+                  nextPage:
+                    type: integer
+                    minimum: 2
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/pairing-codes:
+    post:
+      tags: [Jetons]
+      summary: Créer un code d'appairage
+      description: Code à usage unique, valable 5 minutes. Affiché par un administrateur.
+      operationId: createPairingCode
+      x-required-role: administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairingCodeRequest"
+      responses:
+        "201":
+          description: Code créé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingCode"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/pair:
+    post:
+      tags: [Jetons]
+      summary: Appairer un nouvel appareil
+      description: |
+        Échange un code d'appairage contre un jeton d'appareil.
+        Le jeton en clair est renvoyé une seule fois. 5 échecs par 5 minutes
+        entraînent un blocage temporaire (`429`).
+      operationId: pairDevice
+      security: []
+      x-required-role: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairRequest"
+      responses:
+        "201":
+          description: Appareil appairé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairResponse"
+        "401":
+          description: Code inconnu, expiré ou déjà utilisé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/tokens:
+    get:
+      tags: [Jetons]
+      summary: Lister les appareils appairés
+      operationId: listTokens
+      x-required-role: administration
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Page des jetons (sans valeur secrète)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, limit, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Token"
+                  page:
+                    type: integer
+                    minimum: 1
+                  limit:
+                    type: integer
+                    minimum: 1
+                  total:
+                    type: integer
+                    minimum: 0
+                  nextPage:
+                    type: integer
+                    minimum: 2
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/tokens/{tokenId}:
+    parameters:
+      - $ref: "#/components/parameters/TokenId"
+    patch:
+      tags: [Jetons]
+      summary: Modifier un jeton d'appareil
+      description: Change le nom, le rôle, l'expiration ou active/désactive le jeton. Une désactivation, une révocation ou un changement de rôle s'applique tout de suite en HTTP et coupe les sessions WebSocket du jeton avec le code 4401.
+      operationId: updateToken
+      x-required-role: administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenUpdate"
+      responses:
+        "200":
+          description: Jeton modifié
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      tags: [Jetons]
+      summary: Révoquer un jeton d'appareil
+      description: Révocation immédiate. Les sessions WebSocket du jeton sont coupées.
+      operationId: revokeToken
+      x-required-role: administration
+      responses:
+        "204":
+          description: Jeton révoqué
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/ws-tickets:
+    post:
+      tags: [Jetons]
+      summary: Obtenir un ticket WebSocket
+      description: |
+        Délivre un ticket à usage unique, valable `expiresIn` secondes (30).
+        Le client se connecte ensuite à `/api/v1/ws?ticket=<ticket>`.
+        Le ticket n'est jamais réutilisable. Limites : 20 tickets par minute
+        et par appareil (`429 rate_limited`) ; 20 sessions d'état simultanées
+        (`429 session_limit_reached`).
+      operationId: createWsTicket
+      x-required-role: lecture
+      responses:
+        "201":
+          description: Ticket créé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WsTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/rooms:
+    get:
+      tags: [Maison]
+      summary: Lister les pièces
+      operationId: listRooms
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des pièces
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/devices:
+    get:
+      tags: [Maison]
+      summary: Lister les appareils avec filtres
+      operationId: listDevices
+      x-required-role: lecture
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: room
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: Filtre sur l'état, par exemple `on` ou `off`.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Recherche sur le nom ou l'identifiant.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Page des appareils
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/devices/{deviceId}:
+    parameters:
+      - $ref: "#/components/parameters/DeviceId"
+    get:
+      tags: [Maison]
+      summary: Fiche complète d'un appareil
+      operationId: getDevice
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Fiche de l'appareil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/commands:
+    post:
+      tags: [Maison]
+      summary: Envoyer une commande à un appareil
+      description: |
+        Le serveur vérifie le rôle, l'appareil, la capacité et les valeurs.
+        Si l'appareil est hors ligne, la réponse est `503 device_offline` et
+        aucune commande n'est créée. Si l'appareil ne répond pas dans
+        `timeoutMs`, la commande passe à `timeout`. Si l'appareil a déjà une
+        commande en cours, la réponse est `409 device_busy`, sauf si la même
+        `Idempotency-Key` est rejouée. Une action de risque `high` exige
+        `X-Confirm: true`, sinon `422 confirmation_required`.
+      operationId: createCommand
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Confirmation"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommandRequest"
+      responses:
+        "202":
+          description: Commande acceptée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/commands/{commandId}:
+    parameters:
+      - $ref: "#/components/parameters/CommandId"
+    get:
+      tags: [Maison]
+      summary: État d'une commande
+      operationId: getCommand
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Commande
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/commands/batch:
+    post:
+      tags: [Maison]
+      summary: Envoyer plusieurs commandes
+      description: |
+        Exécute 1 à 50 commandes en parallèle ou en séquence.
+        Le résultat est `partial` si une partie échoue. Chaque élément a son
+        propre résultat dans `results`. Une action de risque `high` dans le
+        lot exige `X-Confirm: true`, sinon `422 confirmation_required`.
+      operationId: createBatchCommand
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Confirmation"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchCommandRequest"
+      responses:
+        "202":
+          description: Lot accepté
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/scenes:
+    get:
+      tags: [Maison]
+      summary: Lister les scènes
+      operationId: listScenes
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des scènes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Scene"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/scenes/{sceneId}/run:
+    parameters:
+      - $ref: "#/components/parameters/SceneId"
+    post:
+      tags: [Maison]
+      summary: Lancer une scène
+      operationId: runScene
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Confirmation"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunRequest"
+      responses:
+        "202":
+          description: Scène acceptée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/actions:
+    get:
+      tags: [Actions]
+      summary: Catalogue complet des actions
+      description: |
+        Décrit chaque action pilotable dans EXO : appareils, groupes, scènes,
+        macros, caméras, plan, assistant, système. Le catalogue est construit
+        depuis le cœur. Les nouveaux appareils y apparaissent sans mise à jour
+        de l'interface.
+      operationId: listActions
+      x-required-role: lecture
+      parameters:
+        - name: targetType
+          in: query
+          schema:
+            $ref: "#/components/schemas/TargetType"
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Catalogue des actions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ActionDefinition"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/groups:
+    get:
+      tags: [Actions]
+      summary: Lister les groupes
+      operationId: listGroups
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des groupes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Group"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Actions]
+      summary: Créer un groupe
+      operationId: createGroup
+      x-required-role: administration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupRequest"
+      responses:
+        "201":
+          description: Groupe créé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/groups/{groupId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Actions]
+      summary: Lire un groupe
+      operationId: getGroup
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Groupe
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Actions]
+      summary: Modifier un groupe
+      operationId: updateGroup
+      x-required-role: administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupRequest"
+      responses:
+        "200":
+          description: Groupe modifié
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      tags: [Actions]
+      summary: Supprimer un groupe
+      operationId: deleteGroup
+      x-required-role: administration
+      responses:
+        "204":
+          description: Groupe supprimé
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/groups/{groupId}/run:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      tags: [Actions]
+      summary: Exécuter un groupe
+      description: Développe le groupe en commandes. Chaque élément a son résultat.
+      operationId: runGroup
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Confirmation"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunRequest"
+      responses:
+        "202":
+          description: Groupe accepté
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/macros:
+    get:
+      tags: [Actions]
+      summary: Lister les macros
+      operationId: listMacros
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des macros
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Macro"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Actions]
+      summary: Créer une macro
+      operationId: createMacro
+      x-required-role: administration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MacroRequest"
+      responses:
+        "201":
+          description: Macro créée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Macro"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/macros/{macroId}:
+    parameters:
+      - $ref: "#/components/parameters/MacroId"
+    get:
+      tags: [Actions]
+      summary: Lire une macro
+      operationId: getMacro
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Macro
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Macro"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Actions]
+      summary: Modifier une macro
+      operationId: updateMacro
+      x-required-role: administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MacroRequest"
+      responses:
+        "200":
+          description: Macro modifiée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Macro"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      tags: [Actions]
+      summary: Supprimer une macro
+      operationId: deleteMacro
+      x-required-role: administration
+      responses:
+        "204":
+          description: Macro supprimée
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/macros/{macroId}/run:
+    parameters:
+      - $ref: "#/components/parameters/MacroId"
+    post:
+      tags: [Actions]
+      summary: Exécuter une macro
+      operationId: runMacro
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Confirmation"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunRequest"
+      responses:
+        "202":
+          description: Macro acceptée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/floorplan/{floor}:
+    parameters:
+      - $ref: "#/components/parameters/Floor"
+    get:
+      tags: [Plan 2D]
+      summary: Lire un étage du plan 2D
+      operationId: getFloorplan
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Plan de l'étage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Floorplan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/floorplan/commands:
+    post:
+      tags: [Plan 2D]
+      summary: Commander une modification du plan
+      description: |
+        Seule voie de modification du plan 2D. Actions disponibles :
+        `createItem` (`item` requis), `updateItem` (`item` et `itemId`
+        requis), `deleteItem` (`itemId` requis), `applyScene` (`sceneId`
+        requis). `expectedVersion` correspond au champ `version` lu dans
+        `GET /floorplan/{floor}`. La modification passe par les mêmes actions
+        annulables que l'interface Qt. Toute version fausse donne `409
+        version_conflict`.
+      operationId: createFloorplanCommand
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FloorplanCommandRequest"
+      responses:
+        "202":
+          description: Commande acceptée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/assistant/ask:
+    post:
+      tags: [Assistant]
+      summary: Poser une question en texte
+      description: |
+        Réponse finale en `200` pour une question simple, ou `202` avec une
+        commande qui contient `conversationId` pour une demande longue. Les
+        mises à jour arrivent aussi par WebSocket sur le sujet `commands` et
+        `assistant:<conversationId>`.
+      operationId: askAssistant
+      x-required-role: pilotage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantAskRequest"
+      responses:
+        "200":
+          description: Réponse finale
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantAnswer"
+        "202":
+          description: Demande acceptée, réponse à venir
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Command"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/network/map:
+    get:
+      tags: [Réseau]
+      summary: Carte réseau résumée
+      operationId: getNetworkMap
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Carte réseau
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkMap"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/cameras:
+    get:
+      tags: [Caméras]
+      summary: Lister les caméras
+      operationId: listCameras
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des caméras
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Camera"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/cameras/{cameraId}/snapshot:
+    parameters:
+      - $ref: "#/components/parameters/CameraId"
+    post:
+      tags: [Caméras]
+      summary: Prendre une capture unique
+      description: Capture JPEG. Une caméra privée exige le rôle `administration` (`403 camera_private` sinon). Caméra hors ligne donne `503 device_offline`.
+      operationId: createCameraSnapshot
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Image JPEG
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/cameras/{cameraId}/stream:
+    parameters:
+      - $ref: "#/components/parameters/CameraId"
+    post:
+      tags: [Caméras]
+      summary: Ouvrir une session de flux vidéo
+      description: |
+        Crée une session courte (60 s) pour le flux WebRTC de la passerelle
+        locale (go2rtc). Le navigateur ne reçoit jamais les identifiants de la
+        caméra. Limite : 2 sessions par caméra et par appareil, 1 seule en
+        mode kiosque (platine). Au-delà : `429 stream_limit_reached`. Caméra
+        hors ligne : `503 device_offline`. L'ouverture est journalisée avec
+        la cible `camera:<id>`, sans adresse de flux ni identifiant de
+        session. Une caméra privée exige le rôle `administration`
+        (`403 camera_private` sinon). La session n'est lisible et fermable
+        que par le jeton qui l'a créée.
+      operationId: createCameraStream
+      x-required-role: lecture
+      responses:
+        "201":
+          description: Session de flux créée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/cameras/{cameraId}/stream/{sessionId}:
+    parameters:
+      - $ref: "#/components/parameters/CameraId"
+      - $ref: "#/components/parameters/StreamSessionId"
+    delete:
+      tags: [Caméras]
+      summary: Fermer une session de flux vidéo
+      description: Seul le jeton qui a créé la session peut la fermer.
+      operationId: deleteCameraStream
+      x-required-role: lecture
+      responses:
+        "204":
+          description: Session fermée
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/voice/sessions:
+    post:
+      tags: [Voix]
+      summary: Ouvrir une session micro
+      description: |
+        Réservé aux appareils de type `panel` (platine) et au rôle `pilotage`.
+        Renvoie une adresse WebSocket avec ticket court. Le micro n'est actif
+        que pendant l'appui. Une seule session active par platine (`409
+        conflict`). Une session n'est lisible, utilisable et supprimable que
+        par le jeton qui l'a créée. Voir `docs/architecture/api-v1-websocket.md`.
+      operationId: createVoiceSession
+      x-required-role: pilotage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoiceSessionRequest"
+      responses:
+        "201":
+          description: Session micro créée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/voice/sessions/{voiceSessionId}:
+    parameters:
+      - $ref: "#/components/parameters/VoiceSessionId"
+    get:
+      tags: [Voix]
+      summary: État d'une session micro
+      description: Seul le jeton qui a créé la session peut la lire.
+      operationId: getVoiceSession
+      x-required-role: pilotage
+      responses:
+        "200":
+          description: Session micro
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Voix]
+      summary: Arrêter une session micro
+      description: Seul le jeton qui a créé la session peut l'arrêter.
+      operationId: deleteVoiceSession
+      x-required-role: pilotage
+      responses:
+        "204":
+          description: Session arrêtée et micro libéré
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/voice/audio/{audioId}:
+    parameters:
+      - $ref: "#/components/parameters/AudioId"
+    get:
+      tags: [Voix]
+      summary: Télécharger la réponse vocale d'une session
+      description: |
+        Sert le fichier audio de la réponse TTS. Le jeton doit être celui qui
+        a créé la session voix. Le fichier est supprimé au plus 60 secondes
+        après la fin de la session.
+      operationId: getVoiceAudio
+      x-required-role: pilotage
+      responses:
+        "200":
+          description: Fichier audio de la réponse
+          content:
+            audio/wav:
+              schema:
+                type: string
+                contentMediaType: audio/wav
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/ui/layout:
+    get:
+      tags: [Interface]
+      summary: Écran à afficher pour cet appareil
+      description: |
+        Le serveur résout l'écran selon l'appareil, son rôle et le mode actif.
+        Ordre de priorité : appareil + rôle + mode, appareil + rôle,
+        appareil, rôle + mode, rôle, mode seul, puis écran par défaut
+        (`isDefault`). Un `layoutId` n'est accepté que si l'écran correspond
+        au rôle du jeton et au type d'appareil ; sinon `404 not_found`.
+      operationId: getEffectiveLayout
+      x-required-role: lecture
+      parameters:
+        - name: device
+          in: query
+          description: Type d'appareil, par exemple `panel`, `mobile` ou `desktop`.
+          schema:
+            type: string
+            enum: [mobile, desktop, panel, any]
+        - name: mode
+          in: query
+          description: Mode actif de la maison, par exemple `nuit`.
+          schema:
+            type: string
+        - name: layoutId
+          in: query
+          description: Demande un écran précis au lieu de la résolution automatique.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Écran résolu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/ui/layouts:
+    get:
+      tags: [Interface]
+      summary: Lister les écrans configurés
+      operationId: listLayouts
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Liste des écrans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Interface]
+      summary: Créer un écran
+      operationId: createLayout
+      x-required-role: administration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LayoutCreate"
+      responses:
+        "201":
+          description: Écran créé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/ui/layouts/{layoutId}:
+    parameters:
+      - $ref: "#/components/parameters/LayoutId"
+    get:
+      tags: [Interface]
+      summary: Lire un écran
+      operationId: getLayout
+      x-required-role: lecture
+      responses:
+        "200":
+          description: Écran
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Interface]
+      summary: Modifier un écran
+      description: La révision dans le corps doit correspondre à la révision actuelle, sinon `409 version_conflict`.
+      operationId: updateLayout
+      x-required-role: administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LayoutUpdate"
+      responses:
+        "200":
+          description: Écran modifié
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      tags: [Interface]
+      summary: Supprimer un écran
+      description: L'écran par défaut ne peut pas être supprimé (`409 conflict`).
+      operationId: deleteLayout
+      x-required-role: administration
+      responses:
+        "204":
+          description: Écran supprimé
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/ui/layouts/{layoutId}/duplicate:
+    parameters:
+      - $ref: "#/components/parameters/LayoutId"
+    post:
+      tags: [Interface]
+      summary: Dupliquer un écran
+      operationId: duplicateLayout
+      x-required-role: administration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+      responses:
+        "201":
+          description: Copie créée
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Jeton d'appareil remis une seule fois lors de l'appairage.
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Clé unique par action. Rejouer la même clé renvoie la même commande.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+    Confirmation:
+      name: X-Confirm
+      in: header
+      description: "Requis pour une action à risque (`high`), ou une scène, un groupe ou une macro qui exige une confirmation. Valeur `true`. Sans en-tête, réponse `422 confirmation_required`."
+      schema:
+        type: boolean
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema:
+        type: string
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      schema:
+        type: string
+    TokenId:
+      name: tokenId
+      in: path
+      required: true
+      schema:
+        type: string
+    SceneId:
+      name: sceneId
+      in: path
+      required: true
+      schema:
+        type: string
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema:
+        type: string
+    MacroId:
+      name: macroId
+      in: path
+      required: true
+      schema:
+        type: string
+    Floor:
+      name: floor
+      in: path
+      required: true
+      schema:
+        type: string
+    CameraId:
+      name: cameraId
+      in: path
+      required: true
+      schema:
+        type: string
+    StreamSessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+    VoiceSessionId:
+      name: voiceSessionId
+      in: path
+      required: true
+      schema:
+        type: string
+    AudioId:
+      name: audioId
+      in: path
+      required: true
+      schema:
+        type: string
+    LayoutId:
+      name: layoutId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: Jeton absent, inconnu, expiré ou révoqué
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Rôle insuffisant ou action interdite pour cet appareil
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Ressource inconnue
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Conflit d'état, de version ou de commande en cours (`device_busy`, `version_conflict`, `idempotency_conflict`, `conflict`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Requête invalide (`422`, jamais `400`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: Trop de requêtes, trop d'échecs d'appairage ou limite de sessions (`rate_limited`, `pairing_failed`, `stream_limit_reached`, `session_limit_reached`)
+      headers:
+        Retry-After:
+          description: Secondes à attendre
+          schema:
+            type: integer
+            minimum: 0
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLarge:
+      description: Corps HTTP de plus de 1 Mo (`payload_too_large`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: Sous-système arrêté ou non prêt (`device_offline`, `subsystem_unavailable`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    ErrorCode:
+      type: string
+      enum:
+        - validation_failed
+        - unauthorized
+        - forbidden
+        - not_found
+        - conflict
+        - device_offline
+        - device_busy
+        - capability_not_supported
+        - command_timeout
+        - idempotency_conflict
+        - rate_limited
+        - pairing_failed
+        - stream_limit_reached
+        - session_limit_reached
+        - confirmation_required
+        - payload_too_large
+        - camera_private
+        - panel_required
+        - version_conflict
+        - subsystem_unavailable
+        - internal_error
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: Texte lisible en français
+        details:
+          type: object
+          additionalProperties: true
+          description: Précisions par champ, sans secret
+    ErrorResponse:
+      type: object
+      required: [error, requestId]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        requestId:
+          type: string
+    HealthLive:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    SubsystemName:
+      type: string
+      enum: [assistant, domotique, network, cameras, tts, stt, floorplan, media, voice, ha]
+    SubsystemHealth:
+      type: object
+      required: [name, status, lastCheck]
+      properties:
+        name:
+          $ref: "#/components/schemas/SubsystemName"
+        status:
+          type: string
+          enum: [ok, degraded, down]
+        lastCheck:
+          type: string
+          format: date-time
+        message:
+          type: string
+    HealthReady:
+      type: object
+      required: [ready, checkedAt, subsystems]
+      properties:
+        ready:
+          type: boolean
+        checkedAt:
+          type: string
+          format: date-time
+        subsystems:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubsystemHealth"
+    Info:
+      type: object
+      required: [coreVersion, apiVersion, hostName, mode, startedAt]
+      properties:
+        coreVersion:
+          type: string
+          example: "30.3.0"
+        apiVersion:
+          type: string
+          const: "1.0.0"
+        hostName:
+          type: string
+          example: HAL9000
+        mode:
+          type: string
+          enum: [normal, maintenance, degraded]
+        startedAt:
+          type: string
+          format: date-time
+    Status:
+      type: object
+      required: [ready, coreVersion, apiVersion, generatedAt, subsystems]
+      properties:
+        ready:
+          type: boolean
+        coreVersion:
+          type: string
+        apiVersion:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        subsystems:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubsystemHealth"
+    Role:
+      type: string
+      enum: [lecture, pilotage, administration]
+    AuditEntry:
+      type: object
+      required: [auditId, ts, tokenId, deviceName, role, action, target, result]
+      properties:
+        auditId:
+          type: string
+        ts:
+          type: string
+          format: date-time
+        tokenId:
+          type: string
+        deviceName:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        action:
+          type: string
+        target:
+          type: string
+          example: "device:salon-lampe-01"
+        result:
+          type: string
+          enum: [ok, failed]
+        requestId:
+          type: string
+        errorCode:
+          $ref: "#/components/schemas/ErrorCode"
+    PairingCodeRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+        deviceNameHint:
+          type: string
+          maxLength: 80
+    PairingCode:
+      type: object
+      required: [code, role, expiresAt]
+      properties:
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+          example: "482913"
+        role:
+          $ref: "#/components/schemas/Role"
+        expiresAt:
+          type: string
+          format: date-time
+    PairRequest:
+      type: object
+      required: [code, deviceName, deviceType]
+      properties:
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+        deviceName:
+          type: string
+          minLength: 1
+          maxLength: 80
+          example: "Platine entrée"
+        deviceType:
+          type: string
+          enum: [mobile, desktop, panel]
+        deviceId:
+          type: string
+          description: Identifiant local stable de l'appareil (facultatif)
+    PairResponse:
+      type: object
+      required: [tokenId, token, deviceName, deviceType, role, createdAt]
+      properties:
+        tokenId:
+          type: string
+        token:
+          type: string
+          writeOnly: true
+          description: Jeton en clair, montré une seule fois
+        deviceName:
+          type: string
+        deviceType:
+          type: string
+          enum: [mobile, desktop, panel]
+        role:
+          $ref: "#/components/schemas/Role"
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    Token:
+      type: object
+      required: [tokenId, deviceName, deviceType, role, createdAt, enabled]
+      properties:
+        tokenId:
+          type: string
+        deviceName:
+          type: string
+        deviceType:
+          type: string
+          enum: [mobile, desktop, panel]
+        role:
+          $ref: "#/components/schemas/Role"
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        enabled:
+          type: boolean
+    TokenUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        deviceName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        role:
+          $ref: "#/components/schemas/Role"
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+        enabled:
+          type: boolean
+    WsTicket:
+      type: object
+      required: [ticket, expiresIn]
+      properties:
+        ticket:
+          type: string
+        expiresIn:
+          type: integer
+          minimum: 1
+          example: 30
+    TargetType:
+      type: string
+      enum: [device, group, scene, macro, camera, floorplan, assistant, system]
+    DeviceState:
+      type: object
+      description: |
+        Dictionnaire d'état propre au type d'appareil. Exemples de clés :
+        `on`, `level` (0-100), `color`, `temperature`, `mode`, `position`,
+        `locked`, `playing`.
+      additionalProperties: true
+      example:
+        on: true
+        level: 40
+    Room:
+      type: object
+      required: [roomId, name, floor, deviceCount, activeCount]
+      properties:
+        roomId:
+          type: string
+        name:
+          type: string
+        floor:
+          type: string
+        deviceCount:
+          type: integer
+          minimum: 0
+        activeCount:
+          type: integer
+          minimum: 0
+        icon:
+          type: string
+    Device:
+      type: object
+      required: [deviceId, name, type, capabilities, state, quality, online, lastSeen]
+      properties:
+        deviceId:
+          type: string
+          example: salon-lampe-01
+        name:
+          type: string
+        type:
+          type: string
+          example: light
+        roomId:
+          type: string
+        floor:
+          type: string
+        capabilities:
+          type: array
+          description: Actions autorisées sur cet appareil
+          items:
+            type: string
+          example: [on, off, toggle, setLevel]
+        state:
+          $ref: "#/components/schemas/DeviceState"
+        quality:
+          type: string
+          enum: [confirmed, estimated, stale]
+        online:
+          type: boolean
+        lastSeen:
+          type: string
+          format: date-time
+        vendor:
+          type: string
+        model:
+          type: string
+        source:
+          type: string
+          example: homegraph
+    DeviceList:
+      type: object
+      required: [items, page, limit, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        nextPage:
+          type: integer
+          minimum: 2
+    CommandRequest:
+      type: object
+      required: [deviceId, action]
+      properties:
+        deviceId:
+          type: string
+        action:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Nom de l'action déclaré dans les capacités de l'appareil
+          example: setLevel
+        params:
+          type: object
+          additionalProperties: true
+          example:
+            level: 40
+        timeoutMs:
+          type: integer
+          minimum: 100
+          maximum: 60000
+          default: 5000
+    CommandStatus:
+      type: string
+      enum: [pending, running, done, failed, timeout, partial]
+    CommandResult:
+      type: object
+      required: [target, status]
+      properties:
+        target:
+          type: string
+          example: "device:salon-lampe-01"
+        action:
+          type: string
+        status:
+          type: string
+          enum: [done, failed, timeout]
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    Command:
+      type: object
+      required: [commandId, status, target, createdAt]
+      properties:
+        commandId:
+          type: string
+          example: cmd_01J9Z3K4
+        conversationId:
+          type: string
+          description: Identifiant de conversation, pour une commande d'assistant
+        status:
+          $ref: "#/components/schemas/CommandStatus"
+        target:
+          type: string
+          example: "device:salon-lampe-01"
+        action:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        result:
+          type: object
+          additionalProperties: true
+          description: Résultat propre à l'action
+        results:
+          type: array
+          description: Résultats par élément pour un lot, un groupe ou une macro
+          items:
+            $ref: "#/components/schemas/CommandResult"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    BatchCommandRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CommandRequest"
+        mode:
+          type: string
+          enum: [parallel, sequential]
+          default: parallel
+    RunRequest:
+      type: object
+      properties:
+        params:
+          type: object
+          additionalProperties: true
+    Scene:
+      type: object
+      required: [sceneId, name, requiresConfirmation, riskLevel]
+      properties:
+        sceneId:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        requiresConfirmation:
+          type: boolean
+        riskLevel:
+          type: string
+          enum: [low, medium, high]
+    GroupItem:
+      type: object
+      required: [deviceId, action]
+      properties:
+        deviceId:
+          type: string
+        action:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+    GroupRequest:
+      type: object
+      required: [name, items]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+        icon:
+          type: string
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/GroupItem"
+        requiresConfirmation:
+          type: boolean
+          default: false
+    Group:
+      allOf:
+        - $ref: "#/components/schemas/GroupRequest"
+        - type: object
+          required: [groupId, createdAt, updatedAt]
+          properties:
+            groupId:
+              type: string
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+    MacroStep:
+      type: object
+      description: |
+        Une étape cible un appareil, un groupe ou une scène.
+        `delayMs` attend avant l'étape. `waitForCompletion` attend la fin de
+        l'étape avant de passer à la suivante.
+      properties:
+        deviceId:
+          type: string
+        groupId:
+          type: string
+        sceneId:
+          type: string
+        action:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        delayMs:
+          type: integer
+          minimum: 0
+          maximum: 3600000
+          default: 0
+        waitForCompletion:
+          type: boolean
+          default: true
+      oneOf:
+        - required: [deviceId, action]
+        - required: [groupId]
+        - required: [sceneId]
+    MacroRequest:
+      type: object
+      required: [name, steps]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+        icon:
+          type: string
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/MacroStep"
+        requiresConfirmation:
+          type: boolean
+          default: false
+        stopOnError:
+          type: boolean
+          default: true
+          description: Arrête la macro si une étape échoue
+    Macro:
+      allOf:
+        - $ref: "#/components/schemas/MacroRequest"
+        - type: object
+          required: [macroId, createdAt, updatedAt]
+          properties:
+            macroId:
+              type: string
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+    ActionParam:
+      type: object
+      required: [name, label, type, required]
+      properties:
+        name:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          enum: [boolean, number, integer, string, enum]
+        required:
+          type: boolean
+        defaultValue:
+          oneOf:
+            - type: boolean
+            - type: number
+            - type: string
+        minimum:
+          type: number
+        maximum:
+          type: number
+        step:
+          type: number
+        options:
+          type: array
+          items:
+            type: object
+            required: [value, label]
+            properties:
+              value:
+                oneOf:
+                  - type: string
+                  - type: number
+                  - type: boolean
+              label:
+                type: string
+    ActionDefinition:
+      type: object
+      required: [actionId, targetType, label, riskLevel, roles]
+      properties:
+        actionId:
+          type: string
+          example: device.setLevel
+        targetType:
+          $ref: "#/components/schemas/TargetType"
+        label:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        params:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActionParam"
+        riskLevel:
+          type: string
+          enum: [low, medium, high]
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+    Floorplan:
+      type: object
+      required: [floorId, name, version, width, height, rooms, walls, items, updatedAt]
+      properties:
+        floorId:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+          description: Version du plan, à renvoyer dans expectedVersion
+        width:
+          type: number
+        height:
+          type: number
+        updatedAt:
+          type: string
+          format: date-time
+        rooms:
+          type: array
+          items:
+            type: object
+            required: [roomId, name, x, y, width, height]
+            properties:
+              roomId:
+                type: string
+              name:
+                type: string
+              x:
+                type: number
+              y:
+                type: number
+              width:
+                type: number
+              height:
+                type: number
+        walls:
+          type: array
+          items:
+            type: object
+            required: [id, x1, y1, x2, y2, thickness]
+            properties:
+              id:
+                type: string
+              x1:
+                type: number
+              y1:
+                type: number
+              x2:
+                type: number
+              y2:
+                type: number
+              thickness:
+                type: number
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FloorplanItem"
+    FloorplanItem:
+      type: object
+      required: [id, type, name, x, y, width, height, rotation]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [furniture, door, window, device]
+        name:
+          type: string
+        x:
+          type: number
+        y:
+          type: number
+        width:
+          type: number
+        height:
+          type: number
+        rotation:
+          type: number
+          minimum: 0
+          maximum: 360
+        roomId:
+          type: string
+        deviceId:
+          type: string
+        icon:
+          type: string
+    FloorplanCommandRequest:
+      type: object
+      required: [command, floor, expectedVersion]
+      properties:
+        command:
+          type: string
+          enum: [createItem, updateItem, deleteItem, applyScene]
+        floor:
+          type: string
+        item:
+          $ref: "#/components/schemas/FloorplanItem"
+        itemId:
+          type: string
+        sceneId:
+          type: string
+        expectedVersion:
+          type: string
+          description: Version lue dans Floorplan.version. Sinon `409 version_conflict`.
+    AssistantAskRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        conversationId:
+          type: string
+    AssistantAnswer:
+      type: object
+      required: [conversationId, answer]
+      properties:
+        conversationId:
+          type: string
+        answer:
+          type: string
+        intent:
+          type: string
+        actions:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommandResult"
+    NetworkNode:
+      type: object
+      required: [id, name, type, online]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        ip:
+          type: string
+        mac:
+          type: string
+        online:
+          type: boolean
+        roomId:
+          type: string
+        vendor:
+          type: string
+    NetworkLink:
+      type: object
+      required: [source, target, type]
+      properties:
+        source:
+          type: string
+        target:
+          type: string
+        type:
+          type: string
+          example: wired
+    NetworkMap:
+      type: object
+      required: [generatedAt, nodes, links]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNode"
+        links:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkLink"
+    Camera:
+      type: object
+      required: [cameraId, name, online, private, streamAvailable]
+      properties:
+        cameraId:
+          type: string
+        name:
+          type: string
+        roomId:
+          type: string
+        online:
+          type: boolean
+        private:
+          type: boolean
+          description: Si vrai, rôle `administration` exigé pour le flux et la capture
+        capabilities:
+          type: array
+          items:
+            type: string
+        lastSnapshotAt:
+          type: string
+          format: date-time
+        streamAvailable:
+          type: boolean
+    StreamSession:
+      type: object
+      required: [sessionId, cameraId, playUrl, protocol, expiresAt, createdAt]
+      properties:
+        sessionId:
+          type: string
+        cameraId:
+          type: string
+        playUrl:
+          type: string
+          description: Adresse courte fournie par la passerelle vidéo locale. Ne pas journaliser.
+        protocol:
+          type: string
+          enum: [webrtc]
+          description: WebRTC uniquement en v1 (repli MSE/HLS hors périmètre)
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    VoiceSessionRequest:
+      type: object
+      required: [deviceName]
+      properties:
+        deviceName:
+          type: string
+          maxLength: 80
+        language:
+          type: string
+          default: fr-FR
+        mode:
+          type: string
+          enum: [push_to_talk]
+          default: push_to_talk
+    VoiceSession:
+      type: object
+      required: [voiceSessionId, wsUrl, expiresIn, state]
+      properties:
+        voiceSessionId:
+          type: string
+        wsUrl:
+          type: string
+          description: Adresse WebSocket avec ticket court à usage unique. Ne pas journaliser.
+        expiresIn:
+          type: integer
+          minimum: 1
+          example: 60
+        state:
+          type: string
+          enum: [idle, listening, processing, speaking, ended]
+    LayoutWidget:
+      oneOf:
+        - $ref: "#/components/schemas/ButtonActionWidget"
+        - $ref: "#/components/schemas/SwitchWidget"
+        - $ref: "#/components/schemas/SliderWidget"
+        - $ref: "#/components/schemas/SelectWidget"
+        - $ref: "#/components/schemas/SceneButtonWidget"
+        - $ref: "#/components/schemas/ListFilterWidget"
+        - $ref: "#/components/schemas/PlanWidget"
+        - $ref: "#/components/schemas/TileGroupWidget"
+        - $ref: "#/components/schemas/CameraTileWidget"
+        - $ref: "#/components/schemas/PushToTalkWidget"
+      discriminator:
+        propertyName: type
+    ButtonActionWidget:
+      type: object
+      required: [id, type, label, target]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: button_action
+        label:
+          type: string
+        icon:
+          type: string
+        color:
+          type: string
+        target:
+          type: object
+          required: [kind, id]
+          properties:
+            kind:
+              type: string
+              enum: [device, group, scene, macro, action]
+            id:
+              type: string
+            action:
+              type: string
+            params:
+              type: object
+              additionalProperties: true
+        requiresConfirmation:
+          type: boolean
+          default: false
+        size:
+          type: string
+          enum: [small, normal, large]
+          default: normal
+    SwitchWidget:
+      type: object
+      required: [id, type, deviceId, label]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: switch
+        deviceId:
+          type: string
+        label:
+          type: string
+        icon:
+          type: string
+    SliderWidget:
+      type: object
+      required: [id, type, deviceId, label]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: slider
+        deviceId:
+          type: string
+        label:
+          type: string
+        action:
+          type: string
+          default: setLevel
+        minimum:
+          type: number
+          default: 0
+        maximum:
+          type: number
+          default: 100
+        step:
+          type: number
+          default: 1
+    SelectWidget:
+      type: object
+      required: [id, type, deviceId, label, action, options]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: select
+        deviceId:
+          type: string
+        label:
+          type: string
+        action:
+          type: string
+        options:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [value, label]
+            properties:
+              value:
+                type: string
+              label:
+                type: string
+    SceneButtonWidget:
+      type: object
+      required: [id, type, sceneId, label]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: scene_button
+        sceneId:
+          type: string
+        label:
+          type: string
+        icon:
+          type: string
+        size:
+          type: string
+          enum: [small, normal, large]
+          default: normal
+    ListFilterWidget:
+      type: object
+      required: [id, type, source]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: list_filter
+        title:
+          type: string
+        source:
+          type: string
+          enum: [devices, actions, scenes, groups, macros, cameras]
+        filters:
+          type: object
+          properties:
+            type:
+              type: string
+            roomId:
+              type: string
+            state:
+              type: string
+            q:
+              type: string
+        allowFilterChange:
+          type: boolean
+          default: true
+        sort:
+          type: string
+          enum: [name, room, recent]
+          default: name
+    PlanWidget:
+      type: object
+      required: [id, type, floor]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: plan
+        floor:
+          type: string
+        title:
+          type: string
+        onDeviceClick:
+          type: string
+          enum: [popup, layout]
+          default: popup
+        targetLayoutId:
+          type: string
+    TileGroupWidget:
+      type: object
+      required: [id, type, items]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: tile_group
+        title:
+          type: string
+        columns:
+          type: integer
+          minimum: 1
+          maximum: 6
+          default: 2
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ButtonActionWidget"
+    CameraTileWidget:
+      type: object
+      required: [id, type, cameraId]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: camera_tile
+        cameraId:
+          type: string
+        title:
+          type: string
+        mode:
+          type: string
+          enum: [stream, snapshot]
+          default: stream
+    PushToTalkWidget:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          const: push_to_talk
+        label:
+          type: string
+          default: Parler
+    Layout:
+      type: object
+      required: [layoutId, name, revision, widgets, isDefault, createdAt, updatedAt]
+      properties:
+        layoutId:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        device:
+          type: string
+          enum: [mobile, desktop, panel, any]
+        role:
+          $ref: "#/components/schemas/Role"
+        mode:
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+          description: Version de l'écran pour la modification concurrente
+        widgets:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/LayoutWidget"
+        isDefault:
+          type: boolean
+        locked:
+          type: boolean
+          description: Écran verrouillé en mode kiosque (non modifiable depuis l'interface web)
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    LayoutCreate:
+      type: object
+      required: [name, widgets]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+        device:
+          type: string
+          enum: [mobile, desktop, panel, any]
+          default: any
+        role:
+          $ref: "#/components/schemas/Role"
+        mode:
+          type: string
+        widgets:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/LayoutWidget"
+        isDefault:
+          type: boolean
+          default: false
+        locked:
+          type: boolean
+          default: false
+    LayoutUpdate:
+      type: object
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+        device:
+          type: string
+          enum: [mobile, desktop, panel, any]
+        role:
+          $ref: "#/components/schemas/Role"
+        mode:
+          type: string
+        widgets:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/LayoutWidget"
+        isDefault:
+          type: boolean
+        locked:
+          type: boolean

@@ -28,11 +28,20 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     TextToSpeech
     WebSockets
     Sql
+    HttpServer
 )
 
 # Sources principales — architecture modulaire app/
 set(SOURCES
     app/main.cpp
+    app/api/ApiModule.cpp
+    app/api/ApiConfig.cpp
+    app/api/JsonFileStore.cpp
+    app/api/HealthAdapter.cpp
+    app/api/HealthController.cpp
+    app/api/RateLimiter.cpp
+    app/api/TokenStore.cpp
+    app/api/PairingService.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -108,6 +117,14 @@ set(SOURCES
 )
 
 set(HEADERS
+    app/api/ApiModule.h
+    app/api/ApiConfig.h
+    app/api/JsonFileStore.h
+    app/api/HealthAdapter.h
+    app/api/HealthController.h
+    app/api/RateLimiter.h
+    app/api/TokenStore.h
+    app/api/PairingService.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h
@@ -312,6 +329,7 @@ endif()
 # Chemins d'inclusion — app/ comme racine + sous-dossiers
 target_include_directories(RaspberryAssistant PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/api
     ${CMAKE_CURRENT_SOURCE_DIR}/app/core
     ${CMAKE_CURRENT_SOURCE_DIR}/app/audio
     ${CMAKE_CURRENT_SOURCE_DIR}/app/llm
@@ -350,6 +368,7 @@ target_link_libraries(RaspberryAssistant PRIVATE
     Qt6::TextToSpeech
     Qt6::WebSockets
     Qt6::Sql
+    Qt6::HttpServer
 )
 
 if(ENABLE_RTAUDIO)

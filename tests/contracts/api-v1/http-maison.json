@@ -1,0 +1,375 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "RL-01-ROOMS",
+      "description": "Lister les pièces avec leur étage et leur nombre d'appareils.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/rooms",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {"roomId": "salon", "name": "Salon", "floor": "0", "deviceCount": 5, "activeCount": 3, "icon": "sofa"},
+            {"roomId": "cuisine", "name": "Cuisine", "floor": "0", "deviceCount": 2, "activeCount": 1, "icon": "kitchen"},
+            {"roomId": "chambre", "name": "Chambre", "floor": "1", "deviceCount": 4, "activeCount": 1, "icon": "bed"},
+            {"roomId": "entree", "name": "Entrée", "floor": "0", "deviceCount": 2, "activeCount": 0, "icon": "door"},
+            {"roomId": "garage", "name": "Garage", "floor": "0", "deviceCount": 1, "activeCount": 0, "icon": "car"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "RL-01-DEVICES",
+      "description": "Lister les appareils du salon, avec pagination.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/devices",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        },
+        "query": {
+          "room": "salon",
+          "page": 1,
+          "limit": 50
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "deviceId": "salon-lampe-01",
+              "name": "Lampe salon",
+              "type": "light",
+              "roomId": "salon",
+              "floor": "0",
+              "capabilities": ["on", "off", "toggle", "setLevel", "setColor"],
+              "state": {"on": true, "level": 40, "color": "#FFD6A5"},
+              "quality": "confirmed",
+              "online": true,
+              "lastSeen": "2026-12-21T08:00:00Z",
+              "vendor": "FakeVendor",
+              "model": "SIM-LIGHT",
+              "source": "test-fake"
+            },
+            {
+              "deviceId": "salon-volet-01",
+              "name": "Volet salon",
+              "type": "shutter",
+              "roomId": "salon",
+              "floor": "0",
+              "capabilities": ["open", "close", "stop", "setPosition"],
+              "state": {"position": 60},
+              "quality": "confirmed",
+              "online": true,
+              "lastSeen": "2026-12-21T08:00:00Z",
+              "vendor": "FakeVendor",
+              "model": "SIM-SHUTTER",
+              "source": "test-fake"
+            }
+          ],
+          "page": 1,
+          "limit": 50,
+          "total": 2
+        }
+      }
+    },
+    {
+      "id": "RL-01-DEVICE",
+      "description": "Lire un appareil par son identifiant.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/devices/{deviceId}",
+        "pathParams": {
+          "deviceId": "salon-lampe-01"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "name": "Lampe salon",
+          "type": "light",
+          "roomId": "salon",
+          "floor": "0",
+          "capabilities": ["on", "off", "toggle", "setLevel", "setColor"],
+          "state": {"on": true, "level": 40, "color": "#FFD6A5"},
+          "quality": "confirmed",
+          "online": true,
+          "lastSeen": "2026-12-21T08:00:00Z",
+          "vendor": "FakeVendor",
+          "model": "SIM-LIGHT",
+          "source": "test-fake"
+        }
+      }
+    },
+    {
+      "id": "CM-01",
+      "description": "Envoyer une commande de niveau ; réponse 202 avec une commande pending.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "cmd-cle-0001"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "setLevel",
+          "params": {
+            "level": 40
+          },
+          "timeoutMs": 5000
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z3K4",
+          "status": "pending",
+          "target": "device:salon-lampe-01",
+          "action": "setLevel",
+          "params": {"level": 40},
+          "createdAt": "2026-12-21T08:10:00Z"
+        }
+      }
+    },
+    {
+      "id": "CM-01-DONE",
+      "description": "Lire la commande terminée ; le résultat confirme le niveau 40.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/commands/{commandId}",
+        "pathParams": {
+          "commandId": "cmd_01J9Z3K4"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z3K4",
+          "status": "done",
+          "target": "device:salon-lampe-01",
+          "action": "setLevel",
+          "params": {"level": 40},
+          "createdAt": "2026-12-21T08:10:00Z",
+          "startedAt": "2026-12-21T08:10:00Z",
+          "finishedAt": "2026-12-21T08:10:01Z",
+          "result": {"level": 40}
+        }
+      }
+    },
+    {
+      "id": "CM-04",
+      "description": "Lire une commande en délai dépassé ; le code command_timeout est dans Command.error.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/commands/{commandId}",
+        "pathParams": {
+          "commandId": "cmd_01J9Z4A1"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z4A1",
+          "status": "timeout",
+          "target": "device:salon-volet-01",
+          "action": "setPosition",
+          "params": {"position": 30},
+          "createdAt": "2026-12-21T08:11:00Z",
+          "startedAt": "2026-12-21T08:11:00Z",
+          "finishedAt": "2026-12-21T08:11:05Z",
+          "error": {
+            "code": "command_timeout",
+            "message": "L'appareil n'a pas répondu dans le délai"
+          }
+        }
+      }
+    },
+    {
+      "id": "CM-08",
+      "description": "Envoyer un lot de trois commandes en parallèle.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands/batch",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "batch-cle-0001"
+        },
+        "body": {
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"},
+            {"deviceId": "entree-capteur-01", "action": "read"}
+          ],
+          "mode": "parallel"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z4B2",
+          "status": "pending",
+          "target": "batch",
+          "action": "batch",
+          "createdAt": "2026-12-21T08:12:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-LIST-SCENES",
+      "description": "Lister les scènes avec leur niveau de risque.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/scenes",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "sceneId": "scene-soir",
+              "name": "Soirée",
+              "description": "Lumières tamisées du salon",
+              "icon": "sofa",
+              "requiresConfirmation": false,
+              "riskLevel": "low"
+            },
+            {
+              "sceneId": "scene-nuit",
+              "name": "Nuit",
+              "description": "Éteint la maison et verrouille les portes",
+              "icon": "moon",
+              "requiresConfirmation": true,
+              "riskLevel": "high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CM-10",
+      "description": "Lancer une scène normale ; réponse 202 avec une commande.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/scenes/{sceneId}/run",
+        "pathParams": {
+          "sceneId": "scene-soir"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "scene-cle-0001"
+        },
+        "body": {
+          "params": {}
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z4C3",
+          "status": "pending",
+          "target": "scene:scene-soir",
+          "action": "run",
+          "createdAt": "2026-12-21T08:13:00Z"
+        }
+      }
+    },
+    {
+      "id": "RL-11",
+      "description": "Lister le catalogue des actions filtré sur les appareils et le niveau.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/actions",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        },
+        "query": {
+          "targetType": "device",
+          "q": "level"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "actionId": "device.setLevel",
+              "targetType": "device",
+              "label": "Régler le niveau",
+              "description": "Change le niveau d'une lumière",
+              "icon": "brightness",
+              "params": [
+                {
+                  "name": "level",
+                  "label": "Niveau",
+                  "type": "integer",
+                  "required": true,
+                  "minimum": 0,
+                  "maximum": 100,
+                  "step": 1
+                }
+              ],
+              "riskLevel": "low",
+              "roles": ["lecture", "pilotage", "administration"]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

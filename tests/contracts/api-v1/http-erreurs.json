@@ -1,0 +1,611 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "SA-04-SANS-JETON",
+      "description": "Requête sans jeton sur une opération protégée : 401 unauthorized.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/status"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "unauthorized",
+            "message": "Jeton absent, inconnu, expiré ou révoqué"
+          },
+          "requestId": "req_01J9Z9E0"
+        }
+      }
+    },
+    {
+      "id": "HTTP-ERR-401",
+      "description": "Jeton invalide : 401 unauthorized avec l'identifiant de requête.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/info",
+        "headers": {
+          "Authorization": "Bearer jeton_invalide"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "unauthorized",
+            "message": "Jeton absent, inconnu, expiré ou révoqué"
+          },
+          "requestId": "req_01J9Z9E1"
+        }
+      }
+    },
+    {
+      "id": "JT-04",
+      "description": "Code d'appairage déjà utilisé ou invalide : 401 pairing_failed.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/pair",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "code": "000000",
+          "deviceName": "Téléphone test",
+          "deviceType": "mobile"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "pairing_failed",
+            "message": "Code d'appairage invalide ou expiré"
+          },
+          "requestId": "req_01J9Z9E2"
+        }
+      }
+    },
+    {
+      "id": "JT-02",
+      "description": "Rôle insuffisant pour gérer les jetons : 403 forbidden.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "on"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "forbidden",
+            "message": "Rôle insuffisant pour cette action"
+          },
+          "requestId": "req_01J9Z9E3"
+        }
+      }
+    },
+    {
+      "id": "RL-07",
+      "description": "Flux d'une caméra privée avec un jeton lecture : 403 camera_private.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cameras/{cameraId}/stream",
+        "pathParams": {
+          "cameraId": "cam-entree-01"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "camera_private",
+            "message": "Caméra privée : rôle administration exigé"
+          },
+          "requestId": "req_01J9Z9E4"
+        }
+      }
+    },
+    {
+      "id": "RL-09",
+      "description": "Session voix depuis un téléphone : 403 panel_required.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/voice/sessions",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceName": "Smartphone test",
+          "language": "fr-FR",
+          "mode": "push_to_talk"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "panel_required",
+            "message": "Session voix réservée à un appareil de type panel"
+          },
+          "requestId": "req_01J9Z9E5"
+        }
+      }
+    },
+    {
+      "id": "CM-07",
+      "description": "Appareil inconnu : 404 not_found.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/devices/{deviceId}",
+        "pathParams": {
+          "deviceId": "appareil-inconnu"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "not_found",
+            "message": "Appareil inconnu"
+          },
+          "requestId": "req_01J9Z9E6"
+        }
+      }
+    },
+    {
+      "id": "CM-05",
+      "description": "Deuxième commande sur un appareil occupé : 409 device_busy.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "cmd-cle-busy-0001"
+        },
+        "body": {
+          "deviceId": "salon-volet-01",
+          "action": "setPosition",
+          "params": {"position": 30}
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "device_busy",
+            "message": "Appareil occupé par une commande en cours"
+          },
+          "requestId": "req_01J9Z9E7"
+        }
+      }
+    },
+    {
+      "id": "CM-15",
+      "description": "Version du plan 2D périmée : 409 version_conflict.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/floorplan/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "fp-cle-ancienne"
+        },
+        "body": {
+          "command": "updateItem",
+          "floor": "0",
+          "itemId": "item-lampe-salon",
+          "item": {
+            "id": "item-lampe-salon",
+            "type": "device",
+            "name": "Lampe salon",
+            "x": 2.4,
+            "y": 3.2,
+            "width": 0.6,
+            "height": 0.6,
+            "rotation": 0,
+            "roomId": "salon",
+            "deviceId": "salon-lampe-01",
+            "icon": "bulb"
+          },
+          "expectedVersion": "v6-ancienne"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "version_conflict",
+            "message": "Version du plan périmée"
+          },
+          "requestId": "req_01J9Z9E8"
+        }
+      }
+    },
+    {
+      "id": "ID-02",
+      "description": "Même clé d'idempotence avec un autre corps : 409 idempotency_conflict.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "cmd-cle-0001"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "off"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "idempotency_conflict",
+            "message": "Même clé d'idempotence avec un autre corps"
+          },
+          "requestId": "req_01J9Z9E9"
+        }
+      }
+    },
+    {
+      "id": "VX-07",
+      "description": "Deuxième session voix sur la même platine : 409 conflict.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/voice/sessions",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceName": "Platine entrée",
+          "mode": "push_to_talk"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "conflict",
+            "message": "Une session voix est déjà active pour cette platine"
+          },
+          "requestId": "req_01J9Z9EA"
+        }
+      }
+    },
+    {
+      "id": "SC-03",
+      "description": "Corps HTTP de plus de 1 Mo : 413 payload_too_large. Le corps réel n'est pas représenté ici.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "on"
+        }
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "payload_too_large",
+            "message": "Corps HTTP de plus de 1 Mo"
+          },
+          "requestId": "req_01J9Z9EB"
+        }
+      }
+    },
+    {
+      "id": "CM-06",
+      "description": "Valeur hors plage : 422 validation_failed avec détail par champ.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "setLevel",
+          "params": {"level": 150}
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "validation_failed",
+            "message": "Requête invalide",
+            "details": {"level": "Valeur hors plage 0-100"}
+          },
+          "requestId": "req_01J9Z9EC"
+        }
+      }
+    },
+    {
+      "id": "RL-11-ERR",
+      "description": "Action absente des capacités de l'appareil : 422 capability_not_supported.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "unlock"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "capability_not_supported",
+            "message": "Action non supportée par cet appareil"
+          },
+          "requestId": "req_01J9Z9ED"
+        }
+      }
+    },
+    {
+      "id": "CM-09",
+      "description": "Scène à risque sans en-tête X-Confirm: true : 422 confirmation_required.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/scenes/{sceneId}/run",
+        "pathParams": {
+          "sceneId": "scene-nuit"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "confirmation_required",
+            "message": "En-tête X-Confirm: true obligatoire pour cette scène"
+          },
+          "requestId": "req_01J9Z9EE"
+        }
+      }
+    },
+    {
+      "id": "SC-04",
+      "description": "Plus de 60 actions de pilotage par minute et par appareil : 429 rate_limited.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "salon-lampe-01",
+          "action": "toggle"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/json",
+          "Retry-After": "60"
+        },
+        "body": {
+          "error": {
+            "code": "rate_limited",
+            "message": "Limite de 60 actions par minute atteinte"
+          },
+          "requestId": "req_01J9Z9EF"
+        }
+      }
+    },
+    {
+      "id": "JT-06",
+      "description": "Trop d'échecs d'appairage en 5 minutes : 429 pairing_failed avec Retry-After.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/pair",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "code": "000000",
+          "deviceName": "Téléphone test",
+          "deviceType": "mobile"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/json",
+          "Retry-After": "300"
+        },
+        "body": {
+          "error": {
+            "code": "pairing_failed",
+            "message": "Trop d'échecs d'appairage"
+          },
+          "requestId": "req_01J9Z9EG"
+        }
+      }
+    },
+    {
+      "id": "VD-07",
+      "description": "Troisième session de flux sur la même caméra : 429 stream_limit_reached.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cameras/{cameraId}/stream",
+        "pathParams": {
+          "cameraId": "cam-salon-01"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/json",
+          "Retry-After": "60"
+        },
+        "body": {
+          "error": {
+            "code": "stream_limit_reached",
+            "message": "Limite de 2 flux simultanés atteinte pour cette caméra"
+          },
+          "requestId": "req_01J9Z9EH"
+        }
+      }
+    },
+    {
+      "id": "WS-15",
+      "description": "21e session d'état simultanée : 429 session_limit_reached sur ws-tickets.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/ws-tickets",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/json",
+          "Retry-After": "30"
+        },
+        "body": {
+          "error": {
+            "code": "session_limit_reached",
+            "message": "Limite de 20 sessions WebSocket atteinte"
+          },
+          "requestId": "req_01J9Z9EI"
+        }
+      }
+    },
+    {
+      "id": "CM-03",
+      "description": "Commande sur un appareil hors ligne : 503 device_offline.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceId": "entree-capteur-01",
+          "action": "read"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "device_offline",
+            "message": "Appareil hors ligne"
+          },
+          "requestId": "req_01J9Z9EJ"
+        }
+      }
+    },
+    {
+      "id": "HTTP-ERR-503",
+      "description": "Sous-système arrêté : 503 subsystem_unavailable.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/network/map",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "subsystem_unavailable",
+            "message": "Service réseau indisponible"
+          },
+          "requestId": "req_01J9Z9EK"
+        }
+      }
+    }
+  ]
+}

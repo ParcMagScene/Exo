@@ -1,0 +1,220 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "VD-01",
+      "description": "Lister les caméras : publique, privée et hors ligne.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/cameras",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "cameraId": "cam-salon-01",
+              "name": "Caméra salon",
+              "roomId": "salon",
+              "online": true,
+              "private": false,
+              "capabilities": ["snapshot", "stream"],
+              "lastSnapshotAt": "2026-12-21T08:39:00Z",
+              "streamAvailable": true
+            },
+            {
+              "cameraId": "cam-entree-01",
+              "name": "Caméra entrée",
+              "roomId": "entree",
+              "online": true,
+              "private": true,
+              "capabilities": ["snapshot", "stream"],
+              "streamAvailable": true
+            },
+            {
+              "cameraId": "cam-garage-01",
+              "name": "Caméra garage",
+              "roomId": "garage",
+              "online": false,
+              "private": false,
+              "capabilities": ["snapshot", "stream"],
+              "streamAvailable": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "VD-11",
+      "description": "Capture unique d'une caméra : réponse binaire JPEG.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cameras/{cameraId}/snapshot",
+        "pathParams": {
+          "cameraId": "cam-salon-01"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "image/jpeg"
+        },
+        "body": null
+      }
+    },
+    {
+      "id": "VD-02",
+      "description": "Ouvrir une session de flux WebRTC de 60 secondes.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cameras/{cameraId}/stream",
+        "pathParams": {
+          "cameraId": "cam-salon-01"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "sessionId": "stream_01J9Z7S1",
+          "cameraId": "cam-salon-01",
+          "playUrl": "https://exo.hal9000.local:4443/webrtc/cam-salon-01?session=stream_01J9Z7S1",
+          "protocol": "webrtc",
+          "expiresAt": "2026-12-21T08:41:00Z",
+          "createdAt": "2026-12-21T08:40:00Z"
+        }
+      }
+    },
+    {
+      "id": "VD-08",
+      "description": "Fermer une session de flux vidéo.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/cameras/{cameraId}/stream/{sessionId}",
+        "pathParams": {
+          "cameraId": "cam-salon-01",
+          "sessionId": "stream_01J9Z7S1"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "id": "VX-01",
+      "description": "Ouvrir une session voix depuis une platine ; wsUrl contient un ticket court.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/voice/sessions",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceName": "Platine entrée",
+          "language": "fr-FR",
+          "mode": "push_to_talk"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "voiceSessionId": "voice_01J9Z8V1",
+          "wsUrl": "wss://exo.hal9000.local/api/v1/voice/ws?ticket=vct_exemple_5b3a9f21",
+          "expiresIn": 60,
+          "state": "idle"
+        }
+      }
+    },
+    {
+      "id": "EX-GET-VOICE-SESSION",
+      "description": "Lire l'état d'une session voix.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/voice/sessions/{voiceSessionId}",
+        "pathParams": {
+          "voiceSessionId": "voice_01J9Z8V1"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "voiceSessionId": "voice_01J9Z8V1",
+          "wsUrl": "wss://exo.hal9000.local/api/v1/voice/ws?ticket=vct_exemple_5b3a9f21",
+          "expiresIn": 60,
+          "state": "listening"
+        }
+      }
+    },
+    {
+      "id": "VX-06",
+      "description": "Arrêter une session voix et libérer le micro.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/voice/sessions/{voiceSessionId}",
+        "pathParams": {
+          "voiceSessionId": "voice_01J9Z8V1"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "id": "VX-15",
+      "description": "Récupérer la réponse vocale TTS en WAV avec le jeton porteur.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/voice/audio/{audioId}",
+        "pathParams": {
+          "audioId": "audio_01J9Z8A1"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "audio/wav"
+        },
+        "body": null
+      }
+    }
+  ]
+}

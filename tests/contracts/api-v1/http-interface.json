@@ -1,0 +1,506 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "UI-01",
+      "description": "Résoudre l'écran à afficher pour une platine : l'écran par défaut.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/ui/layout",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        },
+        "query": {
+          "device": "panel",
+          "mode": "normal"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "layoutId": "layout-defaut",
+          "name": "Accueil",
+          "description": "Écran par défaut",
+          "device": "any",
+          "role": "lecture",
+          "mode": "normal",
+          "revision": 3,
+          "widgets": [
+            {
+              "id": "w-defaut-lampe",
+              "type": "switch",
+              "deviceId": "salon-lampe-01",
+              "label": "Lampe salon"
+            },
+            {
+              "id": "w-defaut-liste",
+              "type": "list_filter",
+              "source": "devices",
+              "title": "Appareils"
+            }
+          ],
+          "isDefault": true,
+          "locked": false,
+          "createdAt": "2026-12-20T10:00:00Z",
+          "updatedAt": "2026-12-21T07:00:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-LIST-LAYOUTS",
+      "description": "Lister les écrans.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/ui/layouts",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "layoutId": "layout-defaut",
+              "name": "Accueil",
+              "description": "Écran par défaut",
+              "device": "any",
+              "role": "lecture",
+              "mode": "normal",
+              "revision": 3,
+              "widgets": [
+                {
+                  "id": "w-defaut-lampe",
+                  "type": "switch",
+                  "deviceId": "salon-lampe-01",
+                  "label": "Lampe salon"
+                }
+              ],
+              "isDefault": true,
+              "locked": false,
+              "createdAt": "2026-12-20T10:00:00Z",
+              "updatedAt": "2026-12-21T07:00:00Z"
+            },
+            {
+              "layoutId": "platine-entree",
+              "name": "Platine entrée",
+              "device": "panel",
+              "role": "pilotage",
+              "mode": "normal",
+              "revision": 1,
+              "widgets": [
+                {
+                  "id": "w-parler",
+                  "type": "push_to_talk",
+                  "label": "Parler"
+                }
+              ],
+              "isDefault": false,
+              "locked": false,
+              "createdAt": "2026-12-21T08:45:00Z",
+              "updatedAt": "2026-12-21T08:45:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "UI-02",
+      "description": "Créer l'écran « Platine entrée » avec boutons, plan, liste à filtres, caméra et bouton Parler.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/ui/layouts",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "layout-cle-0001"
+        },
+        "body": {
+          "name": "Platine entrée",
+          "description": "Écran de la platine d'entrée",
+          "device": "panel",
+          "role": "pilotage",
+          "mode": "normal",
+          "widgets": [
+            {
+              "id": "w-lampe-salon",
+              "type": "button_action",
+              "label": "Lampe salon",
+              "icon": "bulb",
+              "color": "#FFD6A5",
+              "target": {"kind": "device", "id": "salon-lampe-01", "action": "toggle"},
+              "requiresConfirmation": false,
+              "size": "large"
+            },
+            {
+              "id": "w-prise-cafe",
+              "type": "switch",
+              "deviceId": "cuisine-prise-01",
+              "label": "Prise café",
+              "icon": "plug"
+            },
+            {
+              "id": "w-volet-salon",
+              "type": "slider",
+              "deviceId": "salon-volet-01",
+              "label": "Volet salon",
+              "action": "setPosition",
+              "minimum": 0,
+              "maximum": 100,
+              "step": 5
+            },
+            {
+              "id": "w-thermostat-mode",
+              "type": "select",
+              "deviceId": "salon-thermostat-01",
+              "label": "Mode chauffage",
+              "action": "setMode",
+              "options": [
+                {"value": "confort", "label": "Confort"},
+                {"value": "eco", "label": "Éco"}
+              ]
+            },
+            {
+              "id": "w-scene-soir",
+              "type": "scene_button",
+              "sceneId": "scene-soir",
+              "label": "Soirée",
+              "icon": "sofa",
+              "size": "normal"
+            },
+            {
+              "id": "w-liste-appareils",
+              "type": "list_filter",
+              "title": "Appareils",
+              "source": "devices",
+              "filters": {"roomId": "salon"},
+              "allowFilterChange": true,
+              "sort": "name"
+            },
+            {
+              "id": "w-plan-rdc",
+              "type": "plan",
+              "floor": "0",
+              "title": "Rez-de-chaussée",
+              "onDeviceClick": "popup"
+            },
+            {
+              "id": "w-tuiles-salon",
+              "type": "tile_group",
+              "title": "Actions rapides",
+              "columns": 2,
+              "items": [
+                {
+                  "id": "w-tuile-lampe-1",
+                  "type": "button_action",
+                  "label": "Lampe salon",
+                  "target": {"kind": "device", "id": "salon-lampe-01", "action": "on"}
+                },
+                {
+                  "id": "w-tuile-lampe-2",
+                  "type": "button_action",
+                  "label": "Lampe canapé",
+                  "target": {"kind": "device", "id": "salon-lampe-02", "action": "on"}
+                }
+              ]
+            },
+            {
+              "id": "w-camera-salon",
+              "type": "camera_tile",
+              "cameraId": "cam-salon-01",
+              "title": "Caméra salon",
+              "mode": "stream"
+            },
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ],
+          "isDefault": false,
+          "locked": false
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "layoutId": "platine-entree",
+          "name": "Platine entrée",
+          "description": "Écran de la platine d'entrée",
+          "device": "panel",
+          "role": "pilotage",
+          "mode": "normal",
+          "revision": 1,
+          "widgets": [
+            {
+              "id": "w-lampe-salon",
+              "type": "button_action",
+              "label": "Lampe salon",
+              "icon": "bulb",
+              "color": "#FFD6A5",
+              "target": {"kind": "device", "id": "salon-lampe-01", "action": "toggle"},
+              "requiresConfirmation": false,
+              "size": "large"
+            },
+            {
+              "id": "w-prise-cafe",
+              "type": "switch",
+              "deviceId": "cuisine-prise-01",
+              "label": "Prise café",
+              "icon": "plug"
+            },
+            {
+              "id": "w-volet-salon",
+              "type": "slider",
+              "deviceId": "salon-volet-01",
+              "label": "Volet salon",
+              "action": "setPosition",
+              "minimum": 0,
+              "maximum": 100,
+              "step": 5
+            },
+            {
+              "id": "w-thermostat-mode",
+              "type": "select",
+              "deviceId": "salon-thermostat-01",
+              "label": "Mode chauffage",
+              "action": "setMode",
+              "options": [
+                {"value": "confort", "label": "Confort"},
+                {"value": "eco", "label": "Éco"}
+              ]
+            },
+            {
+              "id": "w-scene-soir",
+              "type": "scene_button",
+              "sceneId": "scene-soir",
+              "label": "Soirée",
+              "icon": "sofa",
+              "size": "normal"
+            },
+            {
+              "id": "w-liste-appareils",
+              "type": "list_filter",
+              "title": "Appareils",
+              "source": "devices",
+              "filters": {"roomId": "salon"},
+              "allowFilterChange": true,
+              "sort": "name"
+            },
+            {
+              "id": "w-plan-rdc",
+              "type": "plan",
+              "floor": "0",
+              "title": "Rez-de-chaussée",
+              "onDeviceClick": "popup"
+            },
+            {
+              "id": "w-tuiles-salon",
+              "type": "tile_group",
+              "title": "Actions rapides",
+              "columns": 2,
+              "items": [
+                {
+                  "id": "w-tuile-lampe-1",
+                  "type": "button_action",
+                  "label": "Lampe salon",
+                  "target": {"kind": "device", "id": "salon-lampe-01", "action": "on"}
+                },
+                {
+                  "id": "w-tuile-lampe-2",
+                  "type": "button_action",
+                  "label": "Lampe canapé",
+                  "target": {"kind": "device", "id": "salon-lampe-02", "action": "on"}
+                }
+              ]
+            },
+            {
+              "id": "w-camera-salon",
+              "type": "camera_tile",
+              "cameraId": "cam-salon-01",
+              "title": "Caméra salon",
+              "mode": "stream"
+            },
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ],
+          "isDefault": false,
+          "locked": false,
+          "createdAt": "2026-12-21T08:45:00Z",
+          "updatedAt": "2026-12-21T08:45:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-GET-LAYOUT",
+      "description": "Lire un écran par son identifiant.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/ui/layouts/{layoutId}",
+        "pathParams": {
+          "layoutId": "platine-entree"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "layoutId": "platine-entree",
+          "name": "Platine entrée",
+          "description": "Écran de la platine d'entrée",
+          "device": "panel",
+          "role": "pilotage",
+          "mode": "normal",
+          "revision": 1,
+          "widgets": [
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ],
+          "isDefault": false,
+          "locked": false,
+          "createdAt": "2026-12-21T08:45:00Z",
+          "updatedAt": "2026-12-21T08:45:00Z"
+        }
+      }
+    },
+    {
+      "id": "UI-04",
+      "description": "Modifier un écran avec la révision courante ; la révision passe à 2.",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/ui/layouts/{layoutId}",
+        "pathParams": {
+          "layoutId": "platine-entree"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "revision": 1,
+          "name": "Platine entrée",
+          "description": "Écran de la platine d'entrée, révisé",
+          "widgets": [
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "layoutId": "platine-entree",
+          "name": "Platine entrée",
+          "description": "Écran de la platine d'entrée, révisé",
+          "device": "panel",
+          "role": "pilotage",
+          "mode": "normal",
+          "revision": 2,
+          "widgets": [
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ],
+          "isDefault": false,
+          "locked": false,
+          "createdAt": "2026-12-21T08:45:00Z",
+          "updatedAt": "2026-12-21T08:46:00Z"
+        }
+      }
+    },
+    {
+      "id": "UI-07",
+      "description": "Dupliquer un écran ; la copie est indépendante et commence à la révision 1.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/ui/layouts/{layoutId}/duplicate",
+        "pathParams": {
+          "layoutId": "platine-entree"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "layout-copie-0001"
+        },
+        "body": {
+          "name": "Platine entrée (copie)"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "layoutId": "platine-entree-copie",
+          "name": "Platine entrée (copie)",
+          "description": "Écran de la platine d'entrée, révisé",
+          "device": "panel",
+          "role": "pilotage",
+          "mode": "normal",
+          "revision": 1,
+          "widgets": [
+            {
+              "id": "w-parler",
+              "type": "push_to_talk",
+              "label": "Parler"
+            }
+          ],
+          "isDefault": false,
+          "locked": false,
+          "createdAt": "2026-12-21T08:47:00Z",
+          "updatedAt": "2026-12-21T08:47:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-DELETE-LAYOUT",
+      "description": "Supprimer un écran qui n'est pas l'écran par défaut.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/ui/layouts/{layoutId}",
+        "pathParams": {
+          "layoutId": "platine-entree-copie"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    }
+  ]
+}

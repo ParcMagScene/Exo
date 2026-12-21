@@ -3,7 +3,7 @@
 # ═══════════════════════════════════════════════════════
 cmake_minimum_required(VERSION 3.21)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Test Network WebSockets Multimedia TextToSpeech Sql)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Test Network WebSockets Multimedia TextToSpeech Sql HttpServer)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -160,6 +160,75 @@ target_include_directories(test_floorplan PRIVATE
 target_link_libraries(test_floorplan PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::WebSockets Qt6::Test)
 add_test(NAME test_floorplan COMMAND test_floorplan)
 set_tests_properties(test_floorplan PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# ── Jeu de test API (T-02) : appareils simulés, pannes, caméras ──
+add_library(exo_api_fakes STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/api_fakes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/api_fakes.h
+)
+target_include_directories(exo_api_fakes PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/api)
+target_link_libraries(exo_api_fakes PUBLIC Qt6::Core)
+
+add_executable(test_api_fakes ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_fakes.cpp)
+target_compile_definitions(test_api_fakes PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_api_fakes PRIVATE exo_api_fakes Qt6::Test)
+add_test(NAME test_api_fakes COMMAND test_api_fakes)
+set_tests_properties(test_api_fakes PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# ── Routes système API (T-06) : santé, info, état ──
+add_executable(test_api_health
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_health.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_health PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_health PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_health PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer)
+add_test(NAME test_api_health COMMAND test_api_health)
+set_tests_properties(test_api_health PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# ── Jetons et appairage API (T-07) ──
+add_executable(test_api_tokens
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_tokens.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+)
+target_include_directories(test_api_tokens PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+)
+target_link_libraries(test_api_tokens PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME test_api_tokens COMMAND test_api_tokens)
+set_tests_properties(test_api_tokens PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

@@ -1,0 +1,33 @@
+{
+  "profile": "production",
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8642,
+    "maxBodyBytes": 1048576
+  },
+  "proxy": {
+    "port": 443,
+    "publicUrl": "https://exo.hal9000.local"
+  },
+  "media": {
+    "go2rtc": {
+      "apiPort": 1984,
+      "webrtcPort": 8555
+    },
+    "streamSessionTtlSeconds": 60
+  },
+  "limits": {
+    "pilotageActionsPerMinutePerDevice": 60,
+    "wsTicketsPerMinutePerDevice": 20,
+    "pairingFailuresPerFiveMinutes": 5,
+    "stateSessionsMax": 20
+  },
+  "storage": {
+    "dataDir": "D:/EXO/cache/api",
+    "auditDir": "D:/EXO/logs/audit",
+    "layoutsFile": "D:/EXO/config/api/layouts.json",
+    "groupsFile": "D:/EXO/config/api/groups.json",
+    "macrosFile": "D:/EXO/config/api/macros.json",
+    "tokensFile": "D:/EXO/config/api/tokens.json"
+  }
+}

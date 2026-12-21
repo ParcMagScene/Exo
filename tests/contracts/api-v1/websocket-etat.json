@@ -1,0 +1,729 @@
+{
+  "contract": "api-v1",
+  "kind": "websocket",
+  "version": 1,
+  "examples": [
+    {
+      "id": "WS-01-HELLO",
+      "description": "Client : ouverture de l'abonnement avec le dernier seq reçu et les sujets demandés.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "hello",
+        "since": 1400,
+        "topics": ["house", "device:salon-lampe-01", "status", "ui.layout"]
+      }
+    },
+    {
+      "id": "EX-HELLO-DEFAUT",
+      "description": "Client : hello sans since ni topics ; le serveur envoie un snapshot complet des sujets par défaut.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "hello"
+      }
+    },
+    {
+      "id": "EX-SUBSCRIBE",
+      "description": "Client : abonnement à une commande précise juste après la réponse 202.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "subscribe",
+        "topics": ["command:cmd_01J9Z3K4"],
+        "since": 1420
+      }
+    },
+    {
+      "id": "EX-UNSUBSCRIBE",
+      "description": "Client : retrait d'un sujet.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "unsubscribe",
+        "topics": ["device:salon-lampe-01"]
+      }
+    },
+    {
+      "id": "EX-PING-CLIENT",
+      "description": "Client : ping applicatif avec identifiant.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "ping",
+        "id": 7
+      }
+    },
+    {
+      "id": "EX-PONG-CLIENT",
+      "description": "Client : réponse pong au ping du serveur.",
+      "channel": "state",
+      "direction": "client->server",
+      "message": {
+        "type": "pong"
+      }
+    },
+    {
+      "id": "EX-SNAPSHOT",
+      "description": "Serveur : snapshot complet des sujets house, status et ui.layout, avec le schéma Layout complet.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "type": "snapshot",
+        "seq": 1420,
+        "ts": "2026-12-21T08:00:00Z",
+        "topics": ["house", "status", "ui.layout"],
+        "data": {
+          "house": {
+            "devices": [
+              {
+                "deviceId": "salon-lampe-01",
+                "name": "Lampe salon",
+                "type": "light",
+                "roomId": "salon",
+                "floor": "0",
+                "capabilities": ["on", "off", "toggle", "setLevel", "setColor"],
+                "state": {"on": true, "level": 40, "color": "#FFD6A5"},
+                "quality": "confirmed",
+                "online": true,
+                "lastSeen": "2026-12-21T08:00:00Z",
+                "vendor": "FakeVendor",
+                "model": "SIM-LIGHT",
+                "source": "test-fake"
+              },
+              {
+                "deviceId": "entree-capteur-01",
+                "name": "Capteur entrée",
+                "type": "sensor",
+                "roomId": "entree",
+                "floor": "0",
+                "capabilities": ["read"],
+                "state": {"motion": false, "contact": true},
+                "quality": "stale",
+                "online": false,
+                "lastSeen": "2026-12-21T07:50:00Z",
+                "vendor": "FakeVendor",
+                "model": "SIM-OFF",
+                "source": "test-fake"
+              }
+            ],
+            "rooms": [
+              {"roomId": "salon", "name": "Salon", "floor": "0", "deviceCount": 5, "activeCount": 3, "icon": "sofa"}
+            ],
+            "scenes": [
+              {
+                "sceneId": "scene-soir",
+                "name": "Soirée",
+                "description": "Lumières tamisées du salon",
+                "icon": "sofa",
+                "requiresConfirmation": false,
+                "riskLevel": "low"
+              }
+            ]
+          },
+          "status": {
+            "ready": true,
+            "subsystems": [
+              {"name": "domotique", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"},
+              {"name": "cameras", "status": "ok", "lastCheck": "2026-12-21T08:00:00Z"}
+            ]
+          },
+          "ui.layout": {
+            "layoutId": "layout-defaut",
+            "name": "Accueil",
+            "description": "Écran par défaut",
+            "device": "any",
+            "role": "lecture",
+            "mode": "normal",
+            "revision": 3,
+            "widgets": [
+              {
+                "id": "w-defaut-lampe",
+                "type": "switch",
+                "deviceId": "salon-lampe-01",
+                "label": "Lampe salon"
+              },
+              {
+                "id": "w-defaut-liste",
+                "type": "list_filter",
+                "source": "devices",
+                "title": "Appareils"
+              }
+            ],
+            "isDefault": true,
+            "locked": false,
+            "createdAt": "2026-12-20T10:00:00Z",
+            "updatedAt": "2026-12-21T07:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "WS-03",
+      "description": "Serveur : changement d'état d'un appareil ; routé vers device:<id> et house, topic = device:<id>.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1421,
+        "ts": "2026-12-21T08:00:02Z",
+        "topic": "device:salon-lampe-01",
+        "type": "state.changed",
+        "data": {
+          "on": true,
+          "level": 40,
+          "quality": "confirmed",
+          "online": true
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-DEVICE-UPDATED",
+      "description": "Serveur : mise à jour d'un appareil sans son état complet (nom, pièce, capacités).",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1422,
+        "ts": "2026-12-21T08:00:03Z",
+        "topic": "house",
+        "type": "device.updated",
+        "data": {
+          "deviceId": "salon-lampe-01",
+          "name": "Lampe salon",
+          "type": "light",
+          "roomId": "salon",
+          "floor": "0",
+          "capabilities": ["on", "off", "toggle", "setLevel", "setColor"],
+          "vendor": "FakeVendor",
+          "model": "SIM-LIGHT",
+          "source": "test-fake"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-DEVICE-ADDED",
+      "description": "Serveur : nouvel appareil ajouté.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1423,
+        "ts": "2026-12-21T08:00:04Z",
+        "topic": "house",
+        "type": "device.added",
+        "data": {
+          "deviceId": "salon-lampe-02",
+          "name": "Lampe canapé",
+          "type": "light",
+          "roomId": "salon",
+          "floor": "0",
+          "capabilities": ["on", "off", "toggle", "setLevel"],
+          "state": {"on": false, "level": 0},
+          "quality": "confirmed",
+          "online": true,
+          "lastSeen": "2026-12-21T08:00:04Z",
+          "vendor": "FakeVendor",
+          "model": "SIM-LIGHT",
+          "source": "test-fake"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-DEVICE-REMOVED",
+      "description": "Serveur : appareil retiré.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1424,
+        "ts": "2026-12-21T08:00:05Z",
+        "topic": "house",
+        "type": "device.removed",
+        "data": {
+          "deviceId": "salon-lampe-02"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-ROOM-UPDATED",
+      "description": "Serveur : pièce mise à jour.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1425,
+        "ts": "2026-12-21T08:00:06Z",
+        "topic": "house",
+        "type": "room.updated",
+        "data": {
+          "roomId": "salon",
+          "name": "Salon",
+          "floor": "0",
+          "deviceCount": 5,
+          "activeCount": 2,
+          "icon": "sofa"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-SCENE-UPDATED",
+      "description": "Serveur : scène mise à jour.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1426,
+        "ts": "2026-12-21T08:00:07Z",
+        "topic": "scenes",
+        "type": "scene.updated",
+        "data": {
+          "sceneId": "scene-nuit",
+          "name": "Nuit",
+          "description": "Éteint la maison et verrouille les portes",
+          "icon": "moon",
+          "requiresConfirmation": true,
+          "riskLevel": "high"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-PRESENCE",
+      "description": "Serveur : présence changée dans une pièce.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1427,
+        "ts": "2026-12-21T08:00:08Z",
+        "topic": "presence",
+        "type": "presence.changed",
+        "data": {
+          "roomId": "salon",
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-MODE",
+      "description": "Serveur : mode de la maison changé.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1428,
+        "ts": "2026-12-21T08:00:09Z",
+        "topic": "modes",
+        "type": "mode.changed",
+        "data": {
+          "mode": "nuit",
+          "previous": "maison"
+        }
+      }
+    },
+    {
+      "id": "WS-03-COMMAND",
+      "description": "Serveur : commande terminée, livrée sur command:<id> et commands.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1429,
+        "ts": "2026-12-21T08:10:01Z",
+        "topic": "command:cmd_01J9Z3K4",
+        "type": "command.updated",
+        "data": {
+          "commandId": "cmd_01J9Z3K4",
+          "status": "done",
+          "target": "device:salon-lampe-01",
+          "action": "setLevel",
+          "params": {"level": 40},
+          "createdAt": "2026-12-21T08:10:00Z",
+          "startedAt": "2026-12-21T08:10:00Z",
+          "finishedAt": "2026-12-21T08:10:01Z",
+          "result": {"level": 40}
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-ACTIONS",
+      "description": "Serveur : catalogue d'actions mis à jour.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1430,
+        "ts": "2026-12-21T08:00:10Z",
+        "topic": "actions",
+        "type": "actions.updated",
+        "data": {
+          "actionId": "device.setLevel",
+          "definition": {
+            "actionId": "device.setLevel",
+            "targetType": "device",
+            "label": "Régler le niveau",
+            "description": "Change le niveau d'une lumière",
+            "icon": "brightness",
+            "params": [
+              {
+                "name": "level",
+                "label": "Niveau",
+                "type": "integer",
+                "required": true,
+                "minimum": 0,
+                "maximum": 100,
+                "step": 1
+              }
+            ],
+            "riskLevel": "low",
+            "roles": ["lecture", "pilotage", "administration"]
+          }
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-GROUPS",
+      "description": "Serveur : groupe mis à jour.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1431,
+        "ts": "2026-12-21T08:20:00Z",
+        "topic": "groups",
+        "type": "groups.updated",
+        "data": {
+          "groupId": "grp_lumieres_salon",
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"}
+          ],
+          "createdAt": "2026-12-21T08:20:00Z",
+          "updatedAt": "2026-12-21T08:21:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-MACROS",
+      "description": "Serveur : macro mise à jour.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1432,
+        "ts": "2026-12-21T08:25:00Z",
+        "topic": "macros",
+        "type": "macros.updated",
+        "data": {
+          "macroId": "mac_nuit",
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true,
+          "createdAt": "2026-12-21T08:25:00Z",
+          "updatedAt": "2026-12-21T08:25:00Z"
+        }
+      }
+    },
+    {
+      "id": "CM-14-EVT-UPDATED",
+      "description": "Serveur : plan 2D mis à jour après une commande versionnée.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1433,
+        "ts": "2026-12-21T08:32:00Z",
+        "topic": "floorplan:0",
+        "type": "floorplan.updated",
+        "data": {
+          "floor": "0",
+          "version": "v8-20261221",
+          "changedItemId": "item-lampe-salon"
+        }
+      }
+    },
+    {
+      "id": "CM-14-EVT-ITEM",
+      "description": "Serveur : élément du plan 2D modifié.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1434,
+        "ts": "2026-12-21T08:32:01Z",
+        "topic": "floorplan:0",
+        "type": "floorplan.item.changed",
+        "data": {
+          "item": {
+            "id": "item-lampe-salon",
+            "type": "device",
+            "name": "Lampe salon",
+            "x": 2.4,
+            "y": 3.2,
+            "width": 0.6,
+            "height": 0.6,
+            "rotation": 0,
+            "roomId": "salon",
+            "deviceId": "salon-lampe-01",
+            "icon": "bulb"
+          }
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-FLOORPLAN-REMOVED",
+      "description": "Serveur : élément du plan 2D supprimé.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1435,
+        "ts": "2026-12-21T08:32:02Z",
+        "topic": "floorplan:0",
+        "type": "floorplan.item.removed",
+        "data": {
+          "itemId": "item-canape"
+        }
+      }
+    },
+    {
+      "id": "CM-18-EVT",
+      "description": "Serveur : carte réseau mise à jour (compteurs seulement).",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1436,
+        "ts": "2026-12-21T08:35:00Z",
+        "topic": "network",
+        "type": "network.updated",
+        "data": {
+          "generatedAt": "2026-12-21T08:35:00Z",
+          "nodeCount": 23,
+          "onlineCount": 19
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-CAMERA-STATE",
+      "description": "Serveur : état d'une caméra changé.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1437,
+        "ts": "2026-12-21T08:38:00Z",
+        "topic": "camera:cam-salon-01",
+        "type": "camera.state.changed",
+        "data": {
+          "online": true,
+          "private": false,
+          "streamAvailable": true
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-CAMERA-ENDING",
+      "description": "Serveur : une session de flux vidéo va bientôt expirer.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1438,
+        "ts": "2026-12-21T08:40:55Z",
+        "topic": "camera:cam-salon-01",
+        "type": "camera.session.ending",
+        "data": {
+          "sessionId": "stream_01J9Z7S1",
+          "expiresAt": "2026-12-21T08:41:00Z"
+        }
+      }
+    },
+    {
+      "id": "UI-09",
+      "description": "Serveur : nouvel écran résolu pour l'appareil connecté ; le client recharge l'affichage.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1439,
+        "ts": "2026-12-21T08:46:00Z",
+        "topic": "ui.layout",
+        "type": "ui.layout",
+        "data": {
+          "layout": {
+            "layoutId": "platine-entree",
+            "name": "Platine entrée",
+            "description": "Écran de la platine d'entrée, révisé",
+            "device": "panel",
+            "role": "pilotage",
+            "mode": "normal",
+            "revision": 2,
+            "widgets": [
+              {
+                "id": "w-parler",
+                "type": "push_to_talk",
+                "label": "Parler"
+              }
+            ],
+            "isDefault": false,
+            "locked": false,
+            "createdAt": "2026-12-21T08:45:00Z",
+            "updatedAt": "2026-12-21T08:46:00Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-UI-LAYOUTS",
+      "description": "Serveur : un écran a été modifié, créé ou supprimé.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1440,
+        "ts": "2026-12-21T08:46:00Z",
+        "topic": "ui.layout",
+        "type": "ui.layouts.updated",
+        "data": {
+          "layoutId": "platine-entree",
+          "revision": 2,
+          "deleted": false
+        }
+      }
+    },
+    {
+      "id": "CM-17-EVT-STARTED",
+      "description": "Serveur : l'assistant commence une réponse différée.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1441,
+        "ts": "2026-12-21T08:34:01Z",
+        "topic": "assistant:conv_01J9Z6A2",
+        "type": "assistant.started",
+        "data": {
+          "commandId": "cmd_01J9Z6A2"
+        }
+      }
+    },
+    {
+      "id": "CM-17-EVT-FINAL",
+      "description": "Serveur : réponse finale de l'assistant, avec l'action exécutée.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1442,
+        "ts": "2026-12-21T08:34:03Z",
+        "topic": "assistant:conv_01J9Z6A2",
+        "type": "assistant.final",
+        "data": {
+          "conversationId": "conv_01J9Z6A2",
+          "answer": "J'ai allumé la lampe du salon.",
+          "intent": "device_control",
+          "actions": [
+            {
+              "target": "device:salon-lampe-01",
+              "action": "on",
+              "status": "done"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-ASSISTANT-ERROR",
+      "description": "Serveur : erreur de l'assistant pendant une conversation.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1443,
+        "ts": "2026-12-21T08:34:04Z",
+        "topic": "assistant:conv_01J9Z6A3",
+        "type": "assistant.error",
+        "data": {
+          "code": "subsystem_unavailable",
+          "message": "Assistant indisponible"
+        }
+      }
+    },
+    {
+      "id": "EX-EVT-STATUS",
+      "description": "Serveur : état du cœur changé.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1444,
+        "ts": "2026-12-21T08:00:00Z",
+        "topic": "status",
+        "type": "status.changed",
+        "data": {
+          "ready": false,
+          "subsystems": [
+            {
+              "name": "domotique",
+              "status": "down",
+              "lastCheck": "2026-12-21T08:00:00Z",
+              "message": "Service domotique arrêté"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "WS-07",
+      "description": "Serveur : resynchronisation obligatoire après un snapshot complet ; le client ne redemande pas de snapshot.",
+      "channel": "state",
+      "direction": "server->client",
+      "message": {
+        "seq": 1500,
+        "ts": "2026-12-21T08:06:00Z",
+        "topic": "tous",
+        "type": "resync.required",
+        "data": {
+          "reason": "gap_too_old"
+        }
+      }
+    },
+    {
+      "id": "EX-CLOSE-1000",
+      "description": "Serveur : fermeture normale ; le client ne se reconnecte pas.",
+      "channel": "state",
+      "direction": "server->client",
+      "close": {
+        "code": 1000,
+        "reason": "Fermeture normale"
+      }
+    },
+    {
+      "id": "WS-02",
+      "description": "Serveur : jeton, ticket ou rôle invalide ; fermeture 4401.",
+      "channel": "state",
+      "direction": "server->client",
+      "close": {
+        "code": 4401,
+        "reason": "Jeton ou ticket invalide, expiré, révoqué ou changé de rôle"
+      }
+    },
+    {
+      "id": "WS-08",
+      "description": "Serveur : battement de cœur dépassé ; fermeture 4408.",
+      "channel": "state",
+      "direction": "server->client",
+      "close": {
+        "code": 4408,
+        "reason": "Battement de cœur dépassé"
+      }
+    },
+    {
+      "id": "WS-12",
+      "description": "Serveur : client trop lent ou trop de messages ; fermeture 4429.",
+      "channel": "state",
+      "direction": "server->client",
+      "close": {
+        "code": 4429,
+        "reason": "Trop de sessions ou de messages"
+      }
+    },
+    {
+      "id": "EX-CLOSE-1011",
+      "description": "Serveur : erreur interne du serveur ; fermeture 1011.",
+      "channel": "state",
+      "direction": "server->client",
+      "close": {
+        "code": 1011,
+        "reason": "Erreur interne du serveur"
+      }
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "JT-01",
+      "description": "Créer un code d'appairage à 6 chiffres pour une platine, en rôle pilotage.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/pairing-codes",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "role": "pilotage",
+          "deviceNameHint": "Platine entrée"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "code": "482913",
+          "role": "pilotage",
+          "expiresAt": "2026-12-21T08:05:00Z"
+        }
+      }
+    },
+    {
+      "id": "JT-03",
+      "description": "Appairer une platine avec un code valide ; le jeton en clair n'est renvoyé qu'une fois.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/pair",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "code": "482913",
+          "deviceName": "Platine entrée",
+          "deviceType": "panel",
+          "deviceId": "platine-entree"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tokenId": "tok_platine_entree",
+          "token": "exo_pat_exemple_9f2c41d7",
+          "deviceName": "Platine entrée",
+          "deviceType": "panel",
+          "role": "pilotage",
+          "createdAt": "2026-12-21T08:02:00Z",
+          "expiresAt": "2027-12-21T08:02:00Z"
+        }
+      }
+    },
+    {
+      "id": "JT-07",
+      "description": "Lister les jetons sans aucune valeur de jeton en clair.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tokens",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        },
+        "query": {
+          "page": 1,
+          "limit": 50
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "tokenId": "tok_platine_entree",
+              "deviceName": "Platine entrée",
+              "deviceType": "panel",
+              "role": "pilotage",
+              "createdAt": "2026-12-21T08:02:00Z",
+              "lastUsedAt": "2026-12-21T08:10:00Z",
+              "enabled": true
+            },
+            {
+              "tokenId": "tok_smartphone_admin",
+              "deviceName": "Smartphone administration",
+              "deviceType": "mobile",
+              "role": "administration",
+              "createdAt": "2026-12-20T17:00:00Z",
+              "enabled": true
+            }
+          ],
+          "page": 1,
+          "limit": 50,
+          "total": 2
+        }
+      }
+    },
+    {
+      "id": "JT-10",
+      "description": "Modifier le rôle et le nom d'un jeton ; la session WebSocket du jeton est coupée 4401.",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/tokens/{tokenId}",
+        "pathParams": {
+          "tokenId": "tok_platine_entree"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deviceName": "Platine entrée",
+          "role": "pilotage",
+          "enabled": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tokenId": "tok_platine_entree",
+          "deviceName": "Platine entrée",
+          "deviceType": "panel",
+          "role": "pilotage",
+          "createdAt": "2026-12-21T08:02:00Z",
+          "lastUsedAt": "2026-12-21T08:10:00Z",
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": "JT-08",
+      "description": "Révoquer un jeton ; la réponse est 204 sans corps.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/tokens/{tokenId}",
+        "pathParams": {
+          "tokenId": "tok_platine_entree"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "id": "JT-11",
+      "description": "Demander un ticket WebSocket court, à usage unique, valable 30 secondes.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/ws-tickets",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ticket": "wst_exemple_7c1a9e5b",
+          "expiresIn": 30
+        }
+      }
+    }
+  ]
+}

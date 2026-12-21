@@ -26,6 +26,12 @@ Voir aussi : [README.md](../README.md) (racine), [PROMPT_MAITRE.md](../PROMPT_MA
 - [architecture/pipeline.md](architecture/pipeline.md) — FSM vocale, flux WS, budgets de latence
 - [architecture/modules.md](architecture/modules.md) — Index des modules Python + C++
 - [architecture/graph.md](architecture/graph.md) — Graphe de dépendances
+- [architecture/api-v1-openapi.yaml](architecture/api-v1-openapi.yaml) — Contrat OpenAPI de l'API de pilotage EXO (v1)
+- [architecture/api-v1-websocket.md](architecture/api-v1-websocket.md) — Contrat WebSocket et voix de l'API de pilotage EXO (v1)
+- [architecture/api-v1-tests.md](architecture/api-v1-tests.md) — Cahier de tests de l'API de pilotage EXO (v1) et de l'interface web
+- [architecture/api-v1-tickets.md](architecture/api-v1-tickets.md) — Découpage en tickets de l'API de pilotage EXO (v1) et de l'interface web
+- [architecture/api-hal9000.md](architecture/api-hal9000.md) — Fiche machine HAL9000 (OS, Qt 6.9, ports, disques, carte vidéo, réseau)
+- [architecture/api-v1-plan.md](architecture/api-v1-plan.md) — Plan consolidé de l'API de pilotage EXO (v1) et de l'interface web
 - [implementation/](implementation/) — Guides d''implémentation
 - [troubleshooting/](troubleshooting/) — Résolution d''incidents
 

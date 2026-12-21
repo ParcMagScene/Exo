@@ -1,0 +1,239 @@
+{
+  "contract": "api-v1",
+  "kind": "websocket",
+  "version": 1,
+  "examples": [
+    {
+      "id": "VX-VOICE-START",
+      "description": "Client : appui sur « Parler », ouverture de la capture micro.",
+      "channel": "voice",
+      "direction": "client->server",
+      "message": {
+        "type": "voice.start"
+      }
+    },
+    {
+      "id": "VX-VOICE-STOP",
+      "description": "Client : relâchement du bouton « Parler », fin de la capture.",
+      "channel": "voice",
+      "direction": "client->server",
+      "message": {
+        "type": "voice.stop"
+      }
+    },
+    {
+      "id": "VX-VOICE-CANCEL",
+      "description": "Client : annulation de la session vocale en cours.",
+      "channel": "voice",
+      "direction": "client->server",
+      "message": {
+        "type": "voice.cancel"
+      }
+    },
+    {
+      "id": "VX-PING-CLIENT",
+      "description": "Client : ping du WebSocket voix.",
+      "channel": "voice",
+      "direction": "client->server",
+      "message": {
+        "type": "ping",
+        "id": 3
+      }
+    },
+    {
+      "id": "VX-BINARY-OPUS",
+      "description": "Client : paquet Opus brut de 20 ms, 48 kHz, mono, un paquet par message binaire (64 Ko maximum).",
+      "channel": "voice",
+      "direction": "client->server",
+      "binary": {
+        "encoding": "opus",
+        "sampleRate": 48000,
+        "channels": 1,
+        "frameMs": 20,
+        "countPerMessage": 1,
+        "maxBytes": 64000
+      }
+    },
+    {
+      "id": "VX-PONG",
+      "description": "Serveur : réponse pong au ping du client.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:00Z",
+        "type": "pong",
+        "data": {
+          "id": 3
+        }
+      }
+    },
+    {
+      "id": "VX-03-STARTED",
+      "description": "Serveur : capture micro acceptée, session en écoute.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:00Z",
+        "type": "voice.started",
+        "data": {
+          "voiceSessionId": "voice_01J9Z8V1",
+          "ts": "2026-12-21T08:50:00Z"
+        }
+      }
+    },
+    {
+      "id": "VX-03-PARTIAL",
+      "description": "Serveur : transcription partielle pendant la phrase.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:01Z",
+        "type": "voice.partial",
+        "data": {
+          "text": "allume la lu..."
+        }
+      }
+    },
+    {
+      "id": "VX-03-FINAL",
+      "description": "Serveur : transcription finale après le relâchement.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:02Z",
+        "type": "voice.final",
+        "data": {
+          "text": "allume la lumière du salon"
+        }
+      }
+    },
+    {
+      "id": "VX-03-REPLY",
+      "description": "Serveur : réponse texte de l'assistant.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:03Z",
+        "type": "voice.reply",
+        "data": {
+          "text": "C'est fait.",
+          "conversationId": "conv_01J9Z8V2"
+        }
+      }
+    },
+    {
+      "id": "VX-03-AUDIO",
+      "description": "Serveur : réponse vocale disponible en WAV avec le jeton porteur.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:03Z",
+        "type": "voice.audio",
+        "data": {
+          "audioId": "audio_01J9Z8A1",
+          "url": "/api/v1/voice/audio/audio_01J9Z8A1",
+          "expiresAt": "2026-12-21T08:51:00Z"
+        }
+      }
+    },
+    {
+      "id": "VX-03-ENDED-RELEASED",
+      "description": "Serveur : fin normale après relâchement du bouton.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:50:04Z",
+        "type": "voice.ended",
+        "data": {
+          "reason": "released"
+        }
+      }
+    },
+    {
+      "id": "VX-05",
+      "description": "Serveur : appui de plus de 30 s coupé automatiquement.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:51:00Z",
+        "type": "voice.ended",
+        "data": {
+          "reason": "max_duration"
+        }
+      }
+    },
+    {
+      "id": "VX-VOICE-CANCELLED",
+      "description": "Serveur : session annulée par voice.cancel ou DELETE, aucune commande exécutée.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:52:00Z",
+        "type": "voice.ended",
+        "data": {
+          "reason": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "VX-09",
+      "description": "Serveur : silence ou aucune parole reconnue, aucune commande exécutée.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:53:00Z",
+        "type": "voice.ended",
+        "data": {
+          "reason": "no_speech"
+        }
+      }
+    },
+    {
+      "id": "VX-VOICE-ENDED-ERROR",
+      "description": "Serveur : session terminée sur erreur.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:54:00Z",
+        "type": "voice.ended",
+        "data": {
+          "reason": "error"
+        }
+      }
+    },
+    {
+      "id": "VX-VOICE-ERROR",
+      "description": "Serveur : erreur pendant la session vocale.",
+      "channel": "voice",
+      "direction": "server->client",
+      "message": {
+        "ts": "2026-12-21T08:54:00Z",
+        "type": "voice.error",
+        "data": {
+          "code": "subsystem_unavailable",
+          "message": "Service de reconnaissance vocale indisponible"
+        }
+      }
+    },
+    {
+      "id": "WS-05",
+      "description": "Serveur : WebSocket voix ouvert avec le ticket d'une autre platine ; fermeture 4403.",
+      "channel": "voice",
+      "direction": "server->client",
+      "close": {
+        "code": 4403,
+        "reason": "Rôle insuffisant ou session d'un autre appareil"
+      }
+    },
+    {
+      "id": "VX-11",
+      "description": "Serveur : ticket voix expiré avant la connexion ; fermeture 4401.",
+      "channel": "voice",
+      "direction": "server->client",
+      "close": {
+        "code": 4401,
+        "reason": "Jeton ou ticket invalide, expiré, révoqué ou changé de rôle"
+      }
+    }
+  ]
+}

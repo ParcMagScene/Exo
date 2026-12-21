@@ -1,0 +1,422 @@
+{
+  "contract": "api-v1",
+  "kind": "http",
+  "version": 1,
+  "examples": [
+    {
+      "id": "EX-LIST-GROUPS",
+      "description": "Lister les groupes d'appareils.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/groups",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "groupId": "grp_lumieres_salon",
+              "name": "Lumières salon",
+              "description": "Allume les deux lampes du salon",
+              "icon": "bulb",
+              "requiresConfirmation": false,
+              "items": [
+                {"deviceId": "salon-lampe-01", "action": "on"},
+                {"deviceId": "salon-lampe-02", "action": "on"}
+              ],
+              "createdAt": "2026-12-21T08:20:00Z",
+              "updatedAt": "2026-12-21T08:20:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CM-11",
+      "description": "Créer un groupe de quatre appareils, dont un hors ligne.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/groups",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "grp-cle-0001"
+        },
+        "body": {
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon et la prise café",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"},
+            {"deviceId": "cuisine-prise-01", "action": "on"},
+            {"deviceId": "entree-capteur-01", "action": "read"}
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "groupId": "grp_lumieres_salon",
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon et la prise café",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"},
+            {"deviceId": "cuisine-prise-01", "action": "on"},
+            {"deviceId": "entree-capteur-01", "action": "read"}
+          ],
+          "createdAt": "2026-12-21T08:20:00Z",
+          "updatedAt": "2026-12-21T08:20:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-GET-GROUP",
+      "description": "Lire un groupe par son identifiant.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/groups/{groupId}",
+        "pathParams": {
+          "groupId": "grp_lumieres_salon"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "groupId": "grp_lumieres_salon",
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon et la prise café",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"},
+            {"deviceId": "cuisine-prise-01", "action": "on"},
+            {"deviceId": "entree-capteur-01", "action": "read"}
+          ],
+          "createdAt": "2026-12-21T08:20:00Z",
+          "updatedAt": "2026-12-21T08:20:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-UPDATE-GROUP",
+      "description": "Modifier un groupe ; la réponse renvoie la date updatedAt mise à jour.",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/groups/{groupId}",
+        "pathParams": {
+          "groupId": "grp_lumieres_salon"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"}
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "groupId": "grp_lumieres_salon",
+          "name": "Lumières salon",
+          "description": "Allume les deux lampes du salon",
+          "icon": "bulb",
+          "requiresConfirmation": false,
+          "items": [
+            {"deviceId": "salon-lampe-01", "action": "on"},
+            {"deviceId": "salon-lampe-02", "action": "on"}
+          ],
+          "createdAt": "2026-12-21T08:20:00Z",
+          "updatedAt": "2026-12-21T08:21:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-DELETE-GROUP",
+      "description": "Supprimer un groupe.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/groups/{groupId}",
+        "pathParams": {
+          "groupId": "grp_lumieres_salon"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "id": "CM-11-RUN",
+      "description": "Exécuter un groupe ; la réponse est une commande qui donnera un résultat par élément.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/groups/{groupId}/run",
+        "pathParams": {
+          "groupId": "grp_lumieres_salon"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Idempotency-Key": "grp-run-0001"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z5G1",
+          "status": "pending",
+          "target": "group:grp_lumieres_salon",
+          "action": "run",
+          "createdAt": "2026-12-21T08:22:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-LIST-MACROS",
+      "description": "Lister les macros.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/macros",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "macroId": "mac_nuit",
+              "name": "Nuit",
+              "description": "Éteint le salon et verrouille l'entrée",
+              "icon": "moon",
+              "steps": [
+                {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+                {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true}
+              ],
+              "requiresConfirmation": true,
+              "stopOnError": true,
+              "createdAt": "2026-12-21T08:25:00Z",
+              "updatedAt": "2026-12-21T08:25:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CM-12",
+      "description": "Créer une macro avec deux étapes séparées par un délai de 2 secondes.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/macros",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "mac-cle-0001"
+        },
+        "body": {
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "macroId": "mac_nuit",
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true,
+          "createdAt": "2026-12-21T08:25:00Z",
+          "updatedAt": "2026-12-21T08:25:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-GET-MACRO",
+      "description": "Lire une macro par son identifiant.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/macros/{macroId}",
+        "pathParams": {
+          "macroId": "mac_nuit"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "macroId": "mac_nuit",
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true,
+          "createdAt": "2026-12-21T08:25:00Z",
+          "updatedAt": "2026-12-21T08:25:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-UPDATE-MACRO",
+      "description": "Modifier une macro ; la réponse renvoie la date updatedAt mise à jour.",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/macros/{macroId}",
+        "pathParams": {
+          "macroId": "mac_nuit"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée et le garage",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true},
+            {"deviceId": "garage-serrure-01", "action": "lock", "delayMs": 0, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "macroId": "mac_nuit",
+          "name": "Nuit",
+          "description": "Éteint le salon et verrouille l'entrée et le garage",
+          "icon": "moon",
+          "steps": [
+            {"deviceId": "salon-lampe-01", "action": "off", "delayMs": 0, "waitForCompletion": true},
+            {"deviceId": "entree-serrure-01", "action": "lock", "delayMs": 2000, "waitForCompletion": true},
+            {"deviceId": "garage-serrure-01", "action": "lock", "delayMs": 0, "waitForCompletion": true}
+          ],
+          "requiresConfirmation": true,
+          "stopOnError": true,
+          "createdAt": "2026-12-21T08:25:00Z",
+          "updatedAt": "2026-12-21T08:26:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-DELETE-MACRO",
+      "description": "Supprimer une macro.",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/macros/{macroId}",
+        "pathParams": {
+          "macroId": "mac_nuit"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "id": "CM-13",
+      "description": "Exécuter une macro à risque avec la confirmation X-Confirm: true.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/macros/{macroId}/run",
+        "pathParams": {
+          "macroId": "mac_nuit"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Idempotency-Key": "mac-run-0001",
+          "X-Confirm": "true"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "commandId": "cmd_01J9Z5M1",
+          "status": "pending",
+          "target": "macro:mac_nuit",
+          "action": "run",
+          "createdAt": "2026-12-21T08:27:00Z"
+        }
+      }
+    }
+  ]
+}

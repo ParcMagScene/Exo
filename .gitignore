@@ -144,3 +144,6 @@ config/ezviz_surveillance.json
 config/ezviz_keys.json
 data/cameras/
 
+
+# API v1 : jetons d'appareil (empreintes, ne jamais commiter)
+config/api/tokens.json

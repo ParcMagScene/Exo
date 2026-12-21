@@ -36,6 +36,7 @@
 #include "safeboot/SafeBootController.h"
 #include "safeboot/SafeBootAutoRepair.h"
 #include "test/TestController.h"
+#include "api/ApiModule.h"
 
 // ═══════════════════════════════════════════════════════
 //  Crash handler — write minidump + log before dying
@@ -256,6 +257,16 @@ int main(int argc, char *argv[])
 
     // Créer le TestController (stability tests)
     TestController testController;
+
+    // Module API : démarre quand le cœur est prêt, s'arrête avant les services
+    ApiModule apiModule;
+    apiModule.setServiceRegistry(serviceSupervisor.registry());
+    auto startApiWhenCoreReady = [&apiModule]() {
+        if (apiModule.isRunning())
+            return;
+        if (!apiModule.start())
+            qWarning() << "[API] Échec du démarrage du module API:" << apiModule.lastError();
+    };
     
     // Créer le moteur QML
     QQmlApplicationEngine engine;
@@ -328,6 +339,7 @@ int main(int argc, char *argv[])
         assistantManager.setSafeBootDecisionMade(true);
         // Configure TestController with the same ConfigManager
         testController.configure(assistantManager.configManager());
+        startApiWhenCoreReady();
     });
 
     // Safe Boot: initialiser aussi quand seuls les services critiques sont prêts
@@ -336,6 +348,7 @@ int main(int argc, char *argv[])
         assistantManager.initializeWithConfig();
         assistantManager.setSafeBootDecisionMade(true);
         testController.configure(assistantManager.configManager());
+        startApiWhenCoreReady();
     });
 
     // Safe Boot: forwarder les événements service vers l'AssistantManager
@@ -358,6 +371,7 @@ int main(int argc, char *argv[])
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
         qWarning() << "=== aboutToQuit signal reçu — fermeture en cours ===";
         qWarning() << "  Uptime:" << QTime::currentTime().toString("HH:mm:ss");
+        apiModule.stop();
         serviceSupervisor.shutdownAll();
     });
 
