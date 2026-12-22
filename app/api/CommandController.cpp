@@ -43,6 +43,16 @@ CommandManager *CommandController::manager() const
     return m_manager;
 }
 
+IdempotencyStore *CommandController::idempotencyStore()
+{
+    return &m_idempotency;
+}
+
+const IdempotencyStore *CommandController::idempotencyStore() const
+{
+    return &m_idempotency;
+}
+
 void CommandController::registerRoutes(HttpRouter &router)
 {
     HttpRouter::Options pilotageOptions;
@@ -61,21 +71,66 @@ void CommandController::registerRoutes(HttpRouter &router)
                  pilotageOptions);
 }
 
-QHttpServerResponse CommandController::createCommand(const ApiRequestContext &context) const
+QHttpServerResponse CommandController::submitAction(const ApiRequestContext &context,
+                                                    bool batch)
 {
     if (!m_manager) {
         return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                    QStringLiteral("Service domotique indisponible"),
                                    context.requestId);
     }
+
+    // L'idempotence est contrôlée avant toute exécution et avant le contrôle
+    // d'occupation. La clé est propre au jeton : un autre jeton avec la même
+    // clé texte repasse donc par le contrôle d'occupation normal.
+    const bool hasKey = context.hasIdempotencyKey();
+    QByteArray fingerprint;
+    if (hasKey) {
+        fingerprint = IdempotencyStore::fingerprint(context.body);
+        const IdempotencyStore::Lookup lookup = m_idempotency.lookup(
+            context.identity.tokenId, context.idempotencyKey, fingerprint);
+        if (lookup.outcome == IdempotencyStore::Outcome::Conflict) {
+            return ApiErrors::response(409, QStringLiteral("idempotency_conflict"),
+                                       QStringLiteral("Même clé d'idempotence avec un autre corps"),
+                                       context.requestId);
+        }
+        if (lookup.outcome == IdempotencyStore::Outcome::Hit) {
+            return QHttpServerResponse(
+                lookup.mimeType, lookup.body,
+                static_cast<QHttpServerResponse::StatusCode>(lookup.httpStatus));
+        }
+    }
+
+    // La réponse exacte (statut et corps brut d'origine) est conservée pour
+    // le rejeu, qu'elle soit un succès ou une erreur.
+    auto finalize = [this, &context, hasKey, &fingerprint](QHttpServerResponse response) {
+        if (hasKey) {
+            QByteArray mimeType = response.mimeType();
+            if (mimeType.isEmpty())
+                mimeType = QByteArrayLiteral("application/json");
+            m_idempotency.store(context.identity.tokenId, context.idempotencyKey, fingerprint,
+                                static_cast<int>(response.statusCode()), mimeType,
+                                response.data());
+        }
+        return response;
+    };
+
     QJsonObject body;
     if (!parseJsonObject(context.body, &body)) {
         QJsonObject details;
         details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
-        return ApiErrors::validationFailed(context.requestId, details);
+        return finalize(ApiErrors::validationFailed(context.requestId, details));
     }
-    return submitResponse(m_manager->submit(body, context.identity.tokenId),
-                          context.requestId);
+
+    const CommandManager::SubmitResult result =
+        batch ? m_manager->submitBatch(body, context.identity.tokenId)
+              : m_manager->submit(body, context.identity.tokenId);
+    return finalize(submitResponse(result, context.requestId));
+}
+
+QHttpServerResponse CommandController::createCommand(const ApiRequestContext &context)
+{
+    return submitAction(context, false);
 }
 
 QHttpServerResponse CommandController::getCommand(const ApiRequestContext &context) const
@@ -95,19 +150,7 @@ QHttpServerResponse CommandController::getCommand(const ApiRequestContext &conte
     return QHttpServerResponse(command);
 }
 
-QHttpServerResponse CommandController::createBatch(const ApiRequestContext &context) const
+QHttpServerResponse CommandController::createBatch(const ApiRequestContext &context)
 {
-    if (!m_manager) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service domotique indisponible"),
-                                   context.requestId);
-    }
-    QJsonObject body;
-    if (!parseJsonObject(context.body, &body)) {
-        QJsonObject details;
-        details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
-        return ApiErrors::validationFailed(context.requestId, details);
-    }
-    return submitResponse(m_manager->submitBatch(body, context.identity.tokenId),
-                          context.requestId);
+    return submitAction(context, true);
 }

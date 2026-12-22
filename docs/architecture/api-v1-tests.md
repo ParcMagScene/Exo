@@ -132,6 +132,8 @@ et reconnexion, `ID` idempotence, `CM` commandes, `VD` vidéo, `VX` voix,
 | ID-05 | P1 | Auto | Couper la connexion client juste après l'envoi, puis rejouer avec la même clé | Commande retrouvée par la clé, aucun doublon |
 | ID-06 | P1 | Auto | Clé trop courte (moins de 8 caractères) | `422 validation_failed` |
 | ID-07 | P1 | Auto | Même clé sur deux clients (deux jetons différents) | Chaque jeton a sa propre commande ; aucune collision |
+| ID-08 | P0 | Auto | Même clé texte sur un autre jeton pendant que l'appareil est occupé | L'autre jeton reçoit `409 device_busy` ; le jeton d'origine garde sa réponse sans nouvelle exécution |
+| ID-09 | P0 | Auto | Rejouer une clé avec le même corps (succès ou erreur) | Statut et corps d'origine conservés exactement, octet pour octet |
 
 ### 3.6 Commandes, scènes, groupes et macros (`CM`)
 

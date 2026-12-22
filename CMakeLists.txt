@@ -64,6 +64,7 @@ set(SOURCES
     app/api/ActionController.cpp
     app/api/CommandManager.cpp
     app/api/CommandController.cpp
+    app/api/IdempotencyStore.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -169,6 +170,7 @@ set(HEADERS
     app/api/ActionController.h
     app/api/CommandManager.h
     app/api/CommandController.h
+    app/api/IdempotencyStore.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h
