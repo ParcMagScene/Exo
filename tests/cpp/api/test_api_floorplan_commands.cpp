@@ -1,5 +1,6 @@
 #include "ApiConfig.h"
 #include "ApiModule.h"
+#include "CommandManager.h"
 #include "EventBus.h"
 #include "FloorplanAdapter.h"
 #include "FloorplanCommandController.h"
@@ -460,6 +461,13 @@ struct PlanServer {
         return true;
     }
 
+    // Redémarre le module API sur la même configuration (même port, même
+    // fichier de plan) sans réécrire le fichier de plan.
+    bool restart()
+    {
+        return module.start(configPath) && module.port() == port;
+    }
+
     Headers lectureHeaders() const { return bearerHeaders(lectureToken); }
 
     Headers pilotageHeaders(const QString &key = QString(),
@@ -509,6 +517,8 @@ private slots:
     void testCm16RoleLecture();
     void testCreationSuppressionApplySceneEtValidation();
     void testPersistanceApresCommandes();
+    void testRedemarrageModuleSurMemeFichier();
+    void testEchecEnregistrement();
 };
 
 // CM-14 : déplacer un appareil avec expectedVersion correct -> 202,
@@ -1058,6 +1068,113 @@ void TestApiFloorplanCommands::testPersistanceApresCommandes()
         QCOMPARE(props.value(QStringLiteral("sceneName")).toString(),
                  QStringLiteral("Soirée"));
     }
+}
+
+// Redémarrage réel du module API sur le même fichier de plan : les
+// modifications faites par les commandes sont toujours présentes.
+void TestApiFloorplanCommands::testRedemarrageModuleSurMemeFichier()
+{
+    PlanServer server;
+    QVERIFY(server.start());
+
+    const HttpResult initial = server.getPlan();
+    QCOMPARE(initial.status, 200);
+    const QString v1 = initial.json.value(QStringLiteral("version")).toString();
+
+    QCOMPARE(server.postCommand(updateLampBody(v1)).status, 202);
+    const QString v2 = server.getPlan().json.value(QStringLiteral("version")).toString();
+    QCOMPARE(server.postCommand(createTvBody(v2)).status, 202);
+    const QString v3 = server.getPlan().json.value(QStringLiteral("version")).toString();
+    const HttpResult deleted = server.postCommand(QJsonObject{
+        { QStringLiteral("command"), QStringLiteral("deleteItem") },
+        { QStringLiteral("floor"), QStringLiteral("0") },
+        { QStringLiteral("itemId"), QStringLiteral("item-canape") },
+        { QStringLiteral("expectedVersion"), v3 },
+    });
+    QCOMPARE(deleted.status, 202);
+
+    // Arrêt du module, puis nouveau démarrage sur le même fichier de plan.
+    server.module.stop();
+    QVERIFY(!server.module.isRunning());
+    QVERIFY(server.restart());
+    QVERIFY(server.module.isRunning());
+
+    const HttpResult reloaded = server.getPlan();
+    QCOMPARE(reloaded.status, 200);
+    QVERIFY(reloaded.json.value(QStringLiteral("version")).toString()
+                .startsWith(QStringLiteral("v1-")));
+    const QJsonArray items = reloaded.json.value(QStringLiteral("items")).toArray();
+    const QJsonObject lamp =
+        findById(items, QStringLiteral("id"), QStringLiteral("item-lampe-salon"));
+    QVERIFY(!lamp.isEmpty());
+    QCOMPARE(lamp.value(QStringLiteral("x")).toDouble(), 2.4);
+    QCOMPARE(lamp.value(QStringLiteral("y")).toDouble(), 3.2);
+    const QJsonObject tv =
+        findById(items, QStringLiteral("id"), QStringLiteral("item-tv-salon"));
+    QVERIFY(!tv.isEmpty());
+    QCOMPARE(tv.value(QStringLiteral("name")).toString(), QStringLiteral("TV salon"));
+    QVERIFY(findById(items, QStringLiteral("id"), QStringLiteral("item-canape")).isEmpty());
+    QCOMPARE(items.size(), 2);
+
+    // Le module redémarré accepte encore une commande avec la nouvelle version.
+    const QString restartedVersion =
+        reloaded.json.value(QStringLiteral("version")).toString();
+    QCOMPARE(server.postCommand(updateLampBody(restartedVersion, 2.5, 3.5)).status, 202);
+}
+
+// Échec d'enregistrement du plan : la commande répond 500, les événements
+// sont publiés et le fichier disque reste inchangé.
+void TestApiFloorplanCommands::testEchecEnregistrement()
+{
+    PlanServer server;
+    QVERIFY(server.start());
+
+    const HttpResult initial = server.getPlan();
+    QCOMPARE(initial.status, 200);
+    const QString v1 = initial.json.value(QStringLiteral("version")).toString();
+    const int changedBefore =
+        eventCount(server.module, QStringLiteral("floorplan.item.changed"));
+    const int updatedBefore =
+        eventCount(server.module, QStringLiteral("floorplan.updated"));
+    const int commandsBefore = server.module.commandManager()->commandCount();
+
+    // Le chemin du plan devient un dossier : l'écriture du fichier échoue.
+    const QString blockedPath = server.temp.filePath(QStringLiteral("plan-dossier"));
+    QVERIFY(QDir().mkdir(blockedPath));
+    server.module.floorplanAdapter()->setPlanPath(blockedPath);
+
+    const HttpResult failed = server.postCommand(updateLampBody(v1));
+    QCOMPARE(failed.status, 500);
+    QCOMPARE(errorCode(failed.json), QStringLiteral("internal_error"));
+    QCOMPARE(errorMessage(failed.json), QStringLiteral("Plan 2D non enregistré"));
+
+    // Une paire d'événements est publiée malgré l'échec d'enregistrement.
+    QCOMPARE(eventCount(server.module, QStringLiteral("floorplan.updated")),
+             updatedBefore + 1);
+    QCOMPARE(eventCount(server.module, QStringLiteral("floorplan.item.changed")),
+             changedBefore + 1);
+    QCOMPARE(eventCount(server.module, QStringLiteral("floorplan.item.changed"),
+                        QStringLiteral("item-lampe-salon")),
+             1);
+
+    // Le plan en mémoire change, mais aucune commande n'est enregistrée.
+    const HttpResult after = server.getPlan();
+    QCOMPARE(after.status, 200);
+    QVERIFY(after.json.value(QStringLiteral("version")).toString() != v1);
+    const QJsonObject moved = findById(
+        after.json.value(QStringLiteral("items")).toArray(),
+        QStringLiteral("id"), QStringLiteral("item-lampe-salon"));
+    QCOMPARE(moved.value(QStringLiteral("x")).toDouble(), 2.4);
+    QCOMPARE(moved.value(QStringLiteral("y")).toDouble(), 3.2);
+    QCOMPARE(server.module.commandManager()->commandCount(), commandsBefore);
+
+    // Le fichier disque n'a pas changé.
+    FloorPlanModel disk;
+    disk.load(server.planPath);
+    const QVariantMap lamp = disk.getItemData(QStringLiteral("item-lampe-salon"));
+    QVERIFY(!lamp.isEmpty());
+    QCOMPARE(lamp.value(QStringLiteral("x")).toDouble(), 2.0);
+    QCOMPARE(lamp.value(QStringLiteral("y")).toDouble(), 3.0);
 }
 
 QTEST_MAIN(TestApiFloorplanCommands)
