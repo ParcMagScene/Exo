@@ -281,6 +281,10 @@ int main(int argc, char *argv[])
         apiModule.setCameraServiceUrl(QUrl(cameraUrl.isEmpty()
                                                ? QStringLiteral("ws://127.0.0.1:8786")
                                                : cameraUrl));
+        const QString orchestratorUrl = qEnvironmentVariable("EXO_ORCHESTRATOR_URL").trimmed();
+        apiModule.setOrchestratorUrl(QUrl(orchestratorUrl.isEmpty()
+                                              ? QStringLiteral("ws://127.0.0.1:8765")
+                                              : orchestratorUrl));
     }
     auto startApiWhenCoreReady = [&apiModule]() {
         if (apiModule.isRunning())

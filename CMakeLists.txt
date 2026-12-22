@@ -57,6 +57,7 @@ set(SOURCES
     app/api/FloorplanAdapter.cpp
     app/api/FloorplanController.cpp
     app/api/FloorplanCommandController.cpp
+    app/api/AssistantController.cpp
     app/api/NetworkAdapter.cpp
     app/api/NetworkController.cpp
     app/api/CameraAdapter.cpp
@@ -171,6 +172,7 @@ set(HEADERS
     app/api/FloorplanAdapter.h
     app/api/FloorplanController.h
     app/api/FloorplanCommandController.h
+    app/api/AssistantController.h
     app/api/NetworkAdapter.h
     app/api/NetworkController.h
     app/api/CameraAdapter.h

@@ -788,6 +788,68 @@ CommandManager::SubmitResult CommandManager::submitFloorplan(
     return submitResult;
 }
 
+CommandManager::SubmitResult CommandManager::submitAssistant(
+    const QString &conversationId,
+    const QString &tokenId)
+{
+    const QString conversation = conversationId.trimmed();
+    if (conversation.isEmpty())
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"));
+
+    const QString commandId = nextCommandId();
+    QJsonObject command;
+    command.insert(QStringLiteral("commandId"), commandId);
+    command.insert(QStringLiteral("conversationId"), conversation);
+    command.insert(QStringLiteral("status"), QStringLiteral("pending"));
+    command.insert(QStringLiteral("target"), QStringLiteral("assistant:") + conversation);
+    command.insert(QStringLiteral("action"), QStringLiteral("assistant.ask"));
+    command.insert(QStringLiteral("createdAt"), timestamp());
+
+    CommandRecord record;
+    record.json = command;
+    record.tokenId = tokenId;
+    m_commands.insert(commandId, record);
+    publishCommand(commandId);
+
+    SubmitResult result;
+    result.ok = true;
+    result.httpStatus = 202;
+    result.command = command;
+    return result;
+}
+
+void CommandManager::completeAssistant(const QString &commandId,
+                                       bool ok,
+                                       const QJsonObject &result,
+                                       const QString &errorCode,
+                                       const QString &errorMessage)
+{
+    auto it = m_commands.find(commandId.trimmed());
+    if (it == m_commands.end())
+        return;
+    QJsonObject &command = it->json;
+    const QString now = timestamp();
+    if (!command.contains(QStringLiteral("startedAt")))
+        command.insert(QStringLiteral("startedAt"), now);
+    command.insert(QStringLiteral("finishedAt"), now);
+    if (ok) {
+        command.insert(QStringLiteral("status"), QStringLiteral("done"));
+        if (!result.isEmpty())
+            command.insert(QStringLiteral("result"), result);
+    } else {
+        command.insert(QStringLiteral("status"), QStringLiteral("failed"));
+        const QString code = errorCode.trimmed().isEmpty()
+            ? QStringLiteral("internal_error")
+            : errorCode.trimmed();
+        const QString message = errorMessage.trimmed().isEmpty()
+            ? QStringLiteral("Échec de l'assistant")
+            : errorMessage.trimmed();
+        command.insert(QStringLiteral("error"), errorObject(code, message));
+    }
+    publishCommand(it.key());
+}
+
 QJsonObject CommandManager::command(const QString &commandId,
                                     const QString &tokenId) const
 {

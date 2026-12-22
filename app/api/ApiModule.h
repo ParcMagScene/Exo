@@ -13,6 +13,7 @@
 class QHttpServer;
 class ActionController;
 class ActionRegistry;
+class AssistantController;
 class AuditController;
 class CommandController;
 class CommandManager;
@@ -82,6 +83,12 @@ public:
     void setCameraServiceUrl(const QUrl &url);
     QUrl cameraServiceUrl() const;
 
+    // Orchestrateur existant lu par AssistantController (T-26).
+    // À appeler avant start() pour activer les questions texte. Sans appel,
+    // les routes assistant répondent 503 subsystem_unavailable.
+    void setOrchestratorUrl(const QUrl &url);
+    QUrl orchestratorUrl() const;
+
     // Charge la configuration depuis configPath, puis écoute sur
     // 127.0.0.1:<api.port>. Sans effet si déjà démarré avec ce chemin.
     bool start(const QString &configPath = ApiConfig::defaultPath());
@@ -123,6 +130,7 @@ public:
     MacroStore *macroStore() const;
     MacroExecutor *macroExecutor() const;
     MacroController *macroController() const;
+    AssistantController *assistantController() const;
 
 signals:
     void started(quint16 port);
@@ -160,6 +168,7 @@ private:
     std::unique_ptr<MacroStore> m_macroStore;
     std::unique_ptr<MacroExecutor> m_macroExecutor;
     std::unique_ptr<MacroController> m_macroController;
+    std::unique_ptr<AssistantController> m_assistantController;
     ApiConfig m_config;
     QString m_configPath;
     ServiceRegistry *m_serviceRegistry = nullptr;
@@ -170,6 +179,8 @@ private:
     bool m_networkEnabled = false;
     QUrl m_cameraServiceUrl;
     bool m_cameraEnabled = false;
+    QUrl m_orchestratorUrl;
+    bool m_orchestratorEnabled = false;
     QDateTime m_startedAt;
     bool m_running = false;
     quint16 m_port = 0;

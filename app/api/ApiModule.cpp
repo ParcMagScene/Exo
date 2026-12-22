@@ -2,6 +2,7 @@
 
 #include "ActionController.h"
 #include "ActionRegistry.h"
+#include "AssistantController.h"
 #include "AuditController.h"
 #include "CommandController.h"
 #include "CommandManager.h"
@@ -101,6 +102,17 @@ void ApiModule::setCameraServiceUrl(const QUrl &url)
 QUrl ApiModule::cameraServiceUrl() const
 {
     return m_cameraServiceUrl;
+}
+
+void ApiModule::setOrchestratorUrl(const QUrl &url)
+{
+    m_orchestratorUrl = url;
+    m_orchestratorEnabled = url.isValid() && !url.isEmpty();
+}
+
+QUrl ApiModule::orchestratorUrl() const
+{
+    return m_orchestratorUrl;
 }
 
 bool ApiModule::start(const QString &configPath)
@@ -248,6 +260,14 @@ bool ApiModule::start(const QString &configPath)
         m_commandController->idempotencyStore(), m_commandManager.get());
     m_floorplanCommandController->registerRoutes(*m_router);
 
+    // Assistant en texte (T-26) : adaptateur vers l'orchestrateur existant.
+    m_assistantController = std::make_unique<AssistantController>(
+        m_eventBus.get(), m_commandManager.get(),
+        m_commandController->idempotencyStore());
+    if (m_orchestratorEnabled)
+        m_assistantController->setOrchestratorUrl(m_orchestratorUrl);
+    m_assistantController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -371,6 +391,7 @@ void ApiModule::stop()
         m_cameraAdapter->stop();
     m_houseController.reset();
     m_houseAdapter.reset();
+    m_assistantController.reset();
     m_floorplanCommandController.reset();
     m_floorplanController.reset();
     m_floorplanAdapter.reset();
@@ -579,4 +600,9 @@ MacroExecutor *ApiModule::macroExecutor() const
 MacroController *ApiModule::macroController() const
 {
     return m_macroController.get();
+}
+
+AssistantController *ApiModule::assistantController() const
+{
+    return m_assistantController.get();
 }

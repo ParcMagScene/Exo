@@ -111,6 +111,17 @@ public:
                                  const QString &action,
                                  const QJsonObject &result,
                                  const QString &tokenId);
+    // Enregistre une question d'assistant (T-26) : target
+    // assistant:<conversationId>, action assistant.ask, statut pending.
+    SubmitResult submitAssistant(const QString &conversationId,
+                                 const QString &tokenId);
+    // Termine une commande d'assistant (done ou failed) et republie
+    // command.updated.
+    void completeAssistant(const QString &commandId,
+                           bool ok,
+                           const QJsonObject &result = QJsonObject(),
+                           const QString &errorCode = QString(),
+                           const QString &errorMessage = QString());
 
     // Commande visible seulement par le jeton qui l'a créée.
     QJsonObject command(const QString &commandId, const QString &tokenId) const;
