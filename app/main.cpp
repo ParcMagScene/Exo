@@ -38,6 +38,7 @@
 #include "safeboot/SafeBootAutoRepair.h"
 #include "test/TestController.h"
 #include "api/ApiModule.h"
+#include "api/AssistantController.h"
 
 // ═══════════════════════════════════════════════════════
 //  Crash handler — write minidump + log before dying
@@ -281,11 +282,20 @@ int main(int argc, char *argv[])
         apiModule.setCameraServiceUrl(QUrl(cameraUrl.isEmpty()
                                                ? QStringLiteral("ws://127.0.0.1:8786")
                                                : cameraUrl));
-        const QString orchestratorUrl = qEnvironmentVariable("EXO_ORCHESTRATOR_URL").trimmed();
-        apiModule.setOrchestratorUrl(QUrl(orchestratorUrl.isEmpty()
-                                              ? QStringLiteral("ws://127.0.0.1:8765")
-                                              : orchestratorUrl));
     }
+    // API assistant (T-26) : brancher sur l'AssistantManager existant.
+    AssistantBackend assistantBackend;
+    assistantBackend.send = [&assistantManager](const QString &text) {
+        if (!assistantManager.isInitialized())
+            return false;
+        assistantManager.sendMessage(text);
+        return true;
+    };
+    QObject::connect(&assistantManager, &AssistantManager::claudeResponseReceived,
+                     &assistantBackend, &AssistantBackend::responseReceived);
+    QObject::connect(&assistantManager, &AssistantManager::errorOccurred,
+                     &assistantBackend, &AssistantBackend::errorOccurred);
+    apiModule.setAssistantBackend(&assistantBackend);
     auto startApiWhenCoreReady = [&apiModule]() {
         if (apiModule.isRunning())
             return;

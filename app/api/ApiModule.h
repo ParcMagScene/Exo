@@ -13,6 +13,7 @@
 class QHttpServer;
 class ActionController;
 class ActionRegistry;
+class AssistantBackend;
 class AssistantController;
 class AuditController;
 class CommandController;
@@ -83,11 +84,11 @@ public:
     void setCameraServiceUrl(const QUrl &url);
     QUrl cameraServiceUrl() const;
 
-    // Orchestrateur existant lu par AssistantController (T-26).
+    // Assistant existant lu par AssistantController (T-26).
     // À appeler avant start() pour activer les questions texte. Sans appel,
     // les routes assistant répondent 503 subsystem_unavailable.
-    void setOrchestratorUrl(const QUrl &url);
-    QUrl orchestratorUrl() const;
+    // Le module ne prend pas possession du pointeur.
+    void setAssistantBackend(AssistantBackend *backend);
 
     // Charge la configuration depuis configPath, puis écoute sur
     // 127.0.0.1:<api.port>. Sans effet si déjà démarré avec ce chemin.
@@ -179,8 +180,7 @@ private:
     bool m_networkEnabled = false;
     QUrl m_cameraServiceUrl;
     bool m_cameraEnabled = false;
-    QUrl m_orchestratorUrl;
-    bool m_orchestratorEnabled = false;
+    AssistantBackend *m_assistantBackend = nullptr;
     QDateTime m_startedAt;
     bool m_running = false;
     quint16 m_port = 0;

@@ -480,6 +480,7 @@ void AssistantManager::onWeatherUpdate()
 void AssistantManager::onError(const QString &error)
 {
     if (m_errorManager) m_errorManager->handleError(error);
+    emit errorOccurred(error);
     // Énoncer vocalement les erreurs Claude « actionnables » pour l'utilisateur
     if (m_voicePipeline) {
         static const QStringList userActionablePrefixes = {

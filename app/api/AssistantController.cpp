@@ -6,18 +6,14 @@
 #include "HttpRouter.h"
 #include "IdempotencyStore.h"
 
-#include <QAbstractSocket>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QMetaObject>
-#include <QStringList>
 #include <QTimer>
 #include <QUuid>
-#include <QWebSocket>
-#include <QWebSocketProtocol>
 
 namespace {
 
@@ -39,25 +35,6 @@ QHttpServerResponse replayedResponse(const IdempotencyStore::Lookup &lookup)
     return QHttpServerResponse(lookup.mimeType, lookup.body, status);
 }
 
-QString nonEmptyString(const QJsonObject &object, const QString &key)
-{
-    const QJsonValue value = object.value(key);
-    if (!value.isString())
-        return QString();
-    const QString text = value.toString();
-    return text.trimmed().isEmpty() ? QString() : text;
-}
-
-QString firstString(const QJsonObject &object, const QStringList &keys)
-{
-    for (const QString &key : keys) {
-        const QString value = nonEmptyString(object, key);
-        if (!value.isEmpty())
-            return value;
-    }
-    return QString();
-}
-
 QString generateConversationId()
 {
     const QString hex =
@@ -65,160 +42,21 @@ QString generateConversationId()
     return QStringLiteral("conv_") + hex.left(16).toUpper();
 }
 
-QJsonValue intentValueFromResult(const QJsonObject &result)
-{
-    const QJsonValue intent = result.value(QStringLiteral("intent"));
-    if (intent.isObject()
-        || (intent.isString() && !intent.toString().trimmed().isEmpty())) {
-        return intent;
-    }
-    const QJsonObject stages = result.value(QStringLiteral("stages")).toObject();
-    return stages.value(QStringLiteral("intent"));
-}
-
-QString intentNameFromValue(const QJsonValue &value)
-{
-    if (value.isString())
-        return value.toString().trimmed();
-    if (!value.isObject())
-        return QString();
-    const QJsonObject object = value.toObject();
-    const QString intent = nonEmptyString(object, QStringLiteral("intent"));
-    if (!intent.isEmpty())
-        return intent;
-    return firstString(object, { QStringLiteral("intent_type"),
-                                 QStringLiteral("name") });
-}
-
-QString actionLabel(const QString &action)
-{
-    if (action == QLatin1String("on"))
-        return QStringLiteral("allumer");
-    if (action == QLatin1String("off"))
-        return QStringLiteral("éteindre");
-    return action;
-}
-
-QString formatIntentAnswer(const QJsonObject &result)
-{
-    const QJsonValue intentValue = intentValueFromResult(result);
-    const QString intentName = intentNameFromValue(intentValue);
-    const QJsonObject intentObject = intentValue.toObject();
-    const QJsonObject entities =
-        intentObject.value(QStringLiteral("entities")).toObject();
-
-    if (intentName == QLatin1String("greeting"))
-        return QStringLiteral("Bonjour !");
-    if (intentName == QLatin1String("goodbye"))
-        return QStringLiteral("À bientôt !");
-    if (intentName == QLatin1String("home_control")) {
-        const QString action =
-            actionLabel(nonEmptyString(entities, QStringLiteral("action")));
-        const QString device = nonEmptyString(entities, QStringLiteral("device"));
-        const QString room = nonEmptyString(entities, QStringLiteral("room"));
-        QStringList parts;
-        if (!action.isEmpty())
-            parts.append(action);
-        if (!device.isEmpty())
-            parts.append(device);
-        if (parts.isEmpty() && room.isEmpty())
-            return QStringLiteral("Commande maison comprise.");
-        QString text = QStringLiteral("J'ai compris : ") + parts.join(QLatin1Char(' '));
-        if (!room.isEmpty()) {
-            if (!parts.isEmpty())
-                text += QLatin1Char(' ');
-            text += QStringLiteral("(%1)").arg(room);
-        }
-        return text + QLatin1Char('.');
-    }
-    if (!intentName.isEmpty() && intentName != QLatin1String("unknown"))
-        return QStringLiteral("Demande comprise (intention : %1).").arg(intentName);
-
-    const QJsonArray goals = intentObject.value(QStringLiteral("goals")).toArray();
-    for (const QJsonValue &goal : goals) {
-        const QString text =
-            nonEmptyString(goal.toObject(), QStringLiteral("text"));
-        if (!text.isEmpty())
-            return QStringLiteral("Demande comprise : %1.").arg(text);
-    }
-    const QString input = nonEmptyString(result, QStringLiteral("input"));
-    if (!input.isEmpty())
-        return QStringLiteral("Demande reçue : « %1 ».").arg(input);
-    return QStringLiteral("Aucune réponse textuelle de l'orchestrateur.");
-}
-
-QString answerTextFromResult(const QJsonObject &result)
-{
-    const QStringList keys{ QStringLiteral("answer"), QStringLiteral("response"),
-                            QStringLiteral("reply"), QStringLiteral("text"),
-                            QStringLiteral("message") };
-
-    QString text = firstString(result, keys);
-    if (!text.isEmpty())
-        return text;
-
-    const QJsonObject stages = result.value(QStringLiteral("stages")).toObject();
-    text = firstString(stages, keys);
-    if (!text.isEmpty())
-        return text;
-
-    const QJsonObject execution = stages.value(QStringLiteral("execution")).toObject();
-    text = firstString(execution, keys);
-    if (!text.isEmpty())
-        return text;
-
-    return formatIntentAnswer(result);
-}
-
-QString intentFromResult(const QJsonObject &result)
-{
-    const QString intent = intentNameFromValue(intentValueFromResult(result));
-    if (!intent.isEmpty())
-        return intent;
-    return nonEmptyString(result, QStringLiteral("intent_type"));
-}
-
-QJsonObject answerFromResult(const QString &conversationId, const QJsonObject &result)
+QJsonObject answerFromText(const QString &conversationId, const QString &text)
 {
     QJsonObject answer;
     answer.insert(QStringLiteral("conversationId"), conversationId);
-    answer.insert(QStringLiteral("answer"), answerTextFromResult(result));
-    const QString intent = intentFromResult(result);
-    if (!intent.isEmpty())
-        answer.insert(QStringLiteral("intent"), intent);
-
-    const QJsonValue actionsValue = result.value(QStringLiteral("actions"));
-    answer.insert(QStringLiteral("actions"),
-                  actionsValue.isArray() ? actionsValue.toArray() : QJsonArray());
+    answer.insert(QStringLiteral("answer"), text);
+    answer.insert(QStringLiteral("actions"), QJsonArray());
     return answer;
 }
 
-bool isErrorResult(const QJsonObject &result)
-{
-    const QJsonValue success = result.value(QStringLiteral("success"));
-    if (success.isBool() && !success.toBool())
-        return true;
-    const QJsonValue error = result.value(QStringLiteral("error"));
-    if (error.isString())
-        return !error.toString().trimmed().isEmpty();
-    return error.isObject() && !error.toObject().isEmpty();
-}
-
-QString errorMessageFromResult(const QJsonObject &result)
-{
-    const QJsonValue error = result.value(QStringLiteral("error"));
-    if (error.isString() && !error.toString().trimmed().isEmpty())
-        return error.toString().trimmed();
-    if (error.isObject()) {
-        const QString message =
-            nonEmptyString(error.toObject(), QStringLiteral("message"));
-        if (!message.isEmpty())
-            return message;
-    }
-    return QStringLiteral("Échec de l'assistant");
-}
-
 } // namespace
+
+AssistantBackend::AssistantBackend(QObject *parent)
+    : QObject(parent)
+{
+}
 
 AssistantController::AssistantController(EventBus *eventBus,
                                          CommandManager *commandManager,
@@ -229,55 +67,35 @@ AssistantController::AssistantController(EventBus *eventBus,
     , m_commandManager(commandManager)
     , m_idempotency(idempotency)
 {
+    m_timeoutTimer.setSingleShot(true);
+    connect(&m_timeoutTimer, &QTimer::timeout, this,
+            &AssistantController::onRequestTimeout);
 }
 
-AssistantController::~AssistantController()
+void AssistantController::setAssistantBackend(AssistantBackend *backend)
 {
-    for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
-        if (it->timer)
-            it->timer->stop();
-        if (it->socket) {
-            QObject::disconnect(it->socket, nullptr, this, nullptr);
-            it->socket->abort();
-        }
+    if (m_backend)
+        QObject::disconnect(m_backend, nullptr, this, nullptr);
+    m_backend = backend;
+    if (m_backend) {
+        connect(m_backend, &AssistantBackend::responseReceived, this,
+                &AssistantController::onAssistantResponse);
+        connect(m_backend, &AssistantBackend::errorOccurred, this,
+                &AssistantController::onAssistantError);
     }
-    m_pending.clear();
-}
-
-void AssistantController::setOrchestratorUrl(const QUrl &url)
-{
-    m_orchestratorUrl = url;
-}
-
-QUrl AssistantController::orchestratorUrl() const
-{
-    return m_orchestratorUrl;
 }
 
 void AssistantController::setImmediateTimeoutMs(int ms)
 {
-    if (ms < kMinimumImmediateTimeoutMs)
-        return;
-    m_immediateTimeoutMs = ms;
-}
-
-int AssistantController::immediateTimeoutMs() const
-{
-    return m_immediateTimeoutMs;
+    if (ms >= kMinimumImmediateTimeoutMs)
+        m_immediateTimeoutMs = ms;
 }
 
 void AssistantController::setRequestTimeoutMs(int ms)
 {
     if (ms < kMinRequestTimeoutMs)
         return;
-    if (ms > kMaxRequestTimeoutMs)
-        ms = kMaxRequestTimeoutMs;
-    m_requestTimeoutMs = ms;
-}
-
-int AssistantController::requestTimeoutMs() const
-{
-    return m_requestTimeoutMs;
+    m_requestTimeoutMs = qMin(ms, kMaxRequestTimeoutMs);
 }
 
 void AssistantController::registerRoutes(HttpRouter &router)
@@ -297,7 +115,7 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
                                    QStringLiteral("Assistant indisponible"),
                                    context.requestId);
     };
-    if (!m_orchestratorUrl.isValid() || !m_commandManager)
+    if (!m_backend || !m_backend->send || !m_commandManager)
         return unavailable();
 
     return executeIdempotent(context, [this, &context, &unavailable]() {
@@ -371,15 +189,15 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
 
         if (it->finished) {
             const bool failed = it->failed;
-            const QJsonObject result = it->result;
+            const QString answer = it->answer;
             cleanup(requestKey);
             if (failed)
                 return unavailable();
-            return QHttpServerResponse(answerFromResult(conversationId, result));
+            return QHttpServerResponse(answerFromText(conversationId, answer));
         }
 
-        // Réponse différée : créer la commande 202 et laisser la socket
-        // continuer jusqu'à agent_result, l'erreur ou le délai maximal.
+        // Réponse différée : créer la commande 202 et laisser l'assistant
+        // répondre jusqu'à la réponse, l'erreur ou le délai maximal.
         const CommandManager::SubmitResult submitted =
             m_commandManager->submitAssistant(conversationId, context.identity.tokenId);
         if (!submitted.ok) {
@@ -391,7 +209,6 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
         it = m_pending.find(requestKey);
         if (it == m_pending.end())
             return unavailable();
-        it->deferred = true;
         it->commandId = submitted.command.value(QStringLiteral("commandId")).toString();
         QJsonObject started;
         started.insert(QStringLiteral("commandId"), it->commandId);
@@ -436,134 +253,126 @@ void AssistantController::beginRequest(const QString &requestKey,
                                        const QString &text,
                                        const QString &conversationId)
 {
-    auto *socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
-    auto *timer = new QTimer(this);
-    timer->setSingleShot(true);
-
     Pending pending;
     pending.conversationId = conversationId;
-    pending.socket = socket;
-    pending.timer = timer;
+    pending.text = text;
     m_pending.insert(requestKey, pending);
-
-    connect(socket, &QWebSocket::connected, this,
-            [this, requestKey, text]() { onSocketConnected(requestKey, text); });
-    connect(socket, &QWebSocket::textMessageReceived, this,
-            [this, requestKey](const QString &message) {
-                onSocketMessage(requestKey, message);
-            });
-    connect(socket, &QWebSocket::errorOccurred, this,
-            [this, requestKey](QAbstractSocket::SocketError) {
-                onSocketError(requestKey);
-            });
-    connect(socket, &QWebSocket::disconnected, this,
-            [this, requestKey]() { onSocketDisconnected(requestKey); });
-    connect(timer, &QTimer::timeout, this,
-            [this, requestKey]() { onRequestTimeout(requestKey); });
-
-    timer->start(m_requestTimeoutMs);
-    socket->open(m_orchestratorUrl);
+    m_pendingOrder.append(requestKey);
+    dispatchNext();
 }
 
-void AssistantController::onSocketConnected(const QString &requestKey, const QString &text)
+void AssistantController::scheduleDispatch()
 {
-    const auto it = m_pending.find(requestKey);
-    if (it == m_pending.end() || it->finished)
+    QTimer::singleShot(0, this, &AssistantController::dispatchNext);
+}
+
+void AssistantController::dispatchNext()
+{
+    if (!m_activeRequestKey.isEmpty())
         return;
 
-    // Message du protocole existant de l'orchestrateur (invariant).
-    QJsonObject message;
-    message.insert(QStringLiteral("type"), QStringLiteral("agent_process"));
-    message.insert(QStringLiteral("text"), text);
-    it->socket->sendTextMessage(
-        QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+    for (const QString &key : m_pendingOrder) {
+        auto it = m_pending.find(key);
+        if (it == m_pending.end() || it->finished)
+            continue;
+
+        m_activeRequestKey = key;
+        m_timeoutTimer.start(m_requestTimeoutMs);
+        if (!m_backend || !m_backend->send || !m_backend->send(it->text)) {
+            failRequest(key, QStringLiteral("subsystem_unavailable"),
+                        QStringLiteral("Assistant indisponible"));
+        }
+        return;
+    }
 }
 
-void AssistantController::onSocketMessage(const QString &requestKey, const QString &message)
+void AssistantController::onAssistantResponse(const QString &answer)
 {
+    if (m_activeRequestKey.isEmpty())
+        return;
+    const QString requestKey = m_activeRequestKey;
+    m_activeRequestKey.clear();
+    m_timeoutTimer.stop();
+
     auto it = m_pending.find(requestKey);
-    if (it == m_pending.end() || it->finished)
-        return;
-
-    QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(message.toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return;
-    const QJsonObject object = document.object();
-    if (object.value(QStringLiteral("type")).toString()
-        != QLatin1String("agent_result")) {
+    if (it == m_pending.end() || it->finished) {
+        scheduleDispatch();
         return;
     }
 
     it->finished = true;
-    it->result = object;
-    if (it->timer)
-        it->timer->stop();
-    if (isErrorResult(object)) {
-        it->failed = true;
-        it->failureMessage = errorMessageFromResult(object);
-    }
-
-    if (!it->deferred) {
+    it->answer = answer;
+    if (!it->commandId.isEmpty())
+        finalizeDeferredSuccess(requestKey);
+    else
         emit requestFinished(requestKey);
+    scheduleDispatch();
+}
+
+void AssistantController::onAssistantError(const QString &message)
+{
+    if (m_activeRequestKey.isEmpty())
         return;
-    }
-    if (it->failed) {
-        finalizeDeferredError(requestKey, QStringLiteral("internal_error"),
-                              it->failureMessage);
-    } else {
-        finalizeDeferredSuccess(requestKey, object);
-    }
-}
+    const QString requestKey = m_activeRequestKey;
+    m_activeRequestKey.clear();
+    m_timeoutTimer.stop();
 
-void AssistantController::onSocketError(const QString &requestKey)
-{
-    failRequest(requestKey, QStringLiteral("Assistant indisponible"));
-}
-
-void AssistantController::onSocketDisconnected(const QString &requestKey)
-{
-    failRequest(requestKey, QStringLiteral("Assistant indisponible"));
-}
-
-void AssistantController::onRequestTimeout(const QString &requestKey)
-{
-    failRequest(requestKey, QStringLiteral("Délai dépassé pour l'assistant"));
-}
-
-void AssistantController::failRequest(const QString &requestKey, const QString &message)
-{
     auto it = m_pending.find(requestKey);
-    if (it == m_pending.end() || it->finished)
+    if (it == m_pending.end() || it->finished) {
+        scheduleDispatch();
         return;
+    }
 
     it->finished = true;
     it->failed = true;
-    it->failureMessage = message;
-    if (it->timer)
-        it->timer->stop();
-
-    if (!it->deferred) {
+    if (!it->commandId.isEmpty())
+        finalizeDeferredError(requestKey, QStringLiteral("internal_error"), message);
+    else
         emit requestFinished(requestKey);
-        return;
-    }
-    finalizeDeferredError(requestKey, QStringLiteral("subsystem_unavailable"), message);
+    scheduleDispatch();
 }
 
-void AssistantController::finalizeDeferredSuccess(const QString &requestKey,
-                                                  const QJsonObject &result)
+void AssistantController::onRequestTimeout()
+{
+    if (m_activeRequestKey.isEmpty())
+        return;
+    failRequest(m_activeRequestKey, QStringLiteral("subsystem_unavailable"),
+                QStringLiteral("Délai dépassé pour l'assistant"));
+}
+
+void AssistantController::failRequest(QString requestKey,
+                                      const QString &code,
+                                      const QString &message)
+{
+    auto it = m_pending.find(requestKey);
+    if (it == m_pending.end() || it->finished)
+        return;
+
+    m_activeRequestKey.clear();
+    m_timeoutTimer.stop();
+    it->finished = true;
+    it->failed = true;
+
+    if (!it->commandId.isEmpty())
+        finalizeDeferredError(requestKey, code, message);
+    else
+        emit requestFinished(requestKey);
+    scheduleDispatch();
+}
+
+void AssistantController::finalizeDeferredSuccess(const QString &requestKey)
 {
     const auto it = m_pending.constFind(requestKey);
     if (it == m_pending.constEnd())
         return;
     const QString conversationId = it->conversationId;
     const QString commandId = it->commandId;
+    const QString answer = it->answer;
     cleanup(requestKey);
 
-    const QJsonObject answer = answerFromResult(conversationId, result);
-    if (m_commandManager)
-        m_commandManager->completeAssistant(commandId, true, answer);
-    publish(conversationId, QStringLiteral("assistant.final"), answer);
+    const QJsonObject payload = answerFromText(conversationId, answer);
+    m_commandManager->completeAssistant(commandId, true, payload);
+    publish(conversationId, QStringLiteral("assistant.final"), payload);
 }
 
 void AssistantController::finalizeDeferredError(const QString &requestKey,
@@ -575,36 +384,26 @@ void AssistantController::finalizeDeferredError(const QString &requestKey,
         return;
     const QString conversationId = it->conversationId;
     const QString commandId = it->commandId;
-    const QString errorCodeText = code;
-    const QString errorMessageText = message;
     cleanup(requestKey);
 
     QJsonObject error;
-    error.insert(QStringLiteral("code"), errorCodeText);
-    error.insert(QStringLiteral("message"), errorMessageText);
-    if (m_commandManager)
-        m_commandManager->completeAssistant(commandId, false, QJsonObject(),
-                                            errorCodeText, errorMessageText);
+    error.insert(QStringLiteral("code"), code);
+    error.insert(QStringLiteral("message"), message);
+    m_commandManager->completeAssistant(commandId, false, QJsonObject(),
+                                        code, message);
     publish(conversationId, QStringLiteral("assistant.error"), error);
 }
 
 void AssistantController::cleanup(const QString &requestKey)
 {
-    auto it = m_pending.find(requestKey);
-    if (it == m_pending.end())
+    if (!m_pending.contains(requestKey))
         return;
-    const Pending pending = *it;
-    m_pending.erase(it);
-
-    if (pending.timer) {
-        pending.timer->stop();
-        pending.timer->deleteLater();
+    if (m_activeRequestKey == requestKey) {
+        m_activeRequestKey.clear();
+        m_timeoutTimer.stop();
     }
-    if (pending.socket) {
-        QObject::disconnect(pending.socket, nullptr, this, nullptr);
-        pending.socket->abort();
-        pending.socket->deleteLater();
-    }
+    m_pending.remove(requestKey);
+    m_pendingOrder.removeAll(requestKey);
 }
 
 void AssistantController::publish(const QString &conversationId,

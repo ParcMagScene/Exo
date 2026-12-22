@@ -104,15 +104,9 @@ QUrl ApiModule::cameraServiceUrl() const
     return m_cameraServiceUrl;
 }
 
-void ApiModule::setOrchestratorUrl(const QUrl &url)
+void ApiModule::setAssistantBackend(AssistantBackend *backend)
 {
-    m_orchestratorUrl = url;
-    m_orchestratorEnabled = url.isValid() && !url.isEmpty();
-}
-
-QUrl ApiModule::orchestratorUrl() const
-{
-    return m_orchestratorUrl;
+    m_assistantBackend = backend;
 }
 
 bool ApiModule::start(const QString &configPath)
@@ -260,12 +254,13 @@ bool ApiModule::start(const QString &configPath)
         m_commandController->idempotencyStore(), m_commandManager.get());
     m_floorplanCommandController->registerRoutes(*m_router);
 
-    // Assistant en texte (T-26) : adaptateur vers l'orchestrateur existant.
+    // Assistant en texte (T-26) : passe par l'assistant existant
+    // (AssistantManager en production).
     m_assistantController = std::make_unique<AssistantController>(
         m_eventBus.get(), m_commandManager.get(),
         m_commandController->idempotencyStore());
-    if (m_orchestratorEnabled)
-        m_assistantController->setOrchestratorUrl(m_orchestratorUrl);
+    if (m_assistantBackend)
+        m_assistantController->setAssistantBackend(m_assistantBackend);
     m_assistantController->registerRoutes(*m_router);
 
     // Appairage et routes des jetons (T-07, T-09).

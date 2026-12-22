@@ -5,7 +5,8 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
-#include <QUrl>
+#include <QStringList>
+#include <QTimer>
 
 #include <functional>
 
@@ -14,15 +15,31 @@ class CommandManager;
 class EventBus;
 class HttpRouter;
 class IdempotencyStore;
-class QTimer;
-class QWebSocket;
+
+// Passerelle vers l'assistant existant (AssistantManager en production).
+// Le backend envoie le texte à l'assistant et émet la réponse complète ou
+// l'erreur. Les tests utilisent une passerelle simulée.
+class AssistantBackend : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit AssistantBackend(QObject *parent = nullptr);
+
+    // Envoie un texte à l'assistant. Retourne false si indisponible.
+    std::function<bool(const QString &text)> send;
+
+signals:
+    void responseReceived(const QString &answer);
+    void errorOccurred(const QString &message);
+};
 
 // Routes de l'assistant en texte (T-26, contrat API v1) :
 //   POST /api/v1/assistant/ask (pilotage, idempotence)
 //
-// L'adaptateur utilise l'orchestrateur existant (ws://127.0.0.1:8765,
-// message agent_process -> agent_result) sans modifier son protocole.
-// Une connexion WebSocket courte est ouverte pour chaque question.
+// L'API passe par l'assistant existant (AssistantManager) : réponse texte
+// réelle, sans reconstruire l'intention. Une seule demande est envoyée à
+// l'assistant à la fois ; les suivantes attendent leur tour.
 // - Réponse reçue avant immediateTimeoutMs : 200 AssistantAnswer.
 // - Réponse plus tardive : 202 Command avec conversationId, événement
 //   assistant.started, puis assistant.final ou assistant.error.
@@ -45,14 +62,10 @@ public:
                                  CommandManager *commandManager = nullptr,
                                  IdempotencyStore *idempotency = nullptr,
                                  QObject *parent = nullptr);
-    ~AssistantController() override;
 
-    void setOrchestratorUrl(const QUrl &url);
-    QUrl orchestratorUrl() const;
+    void setAssistantBackend(AssistantBackend *backend);
     void setImmediateTimeoutMs(int ms);
-    int immediateTimeoutMs() const;
     void setRequestTimeoutMs(int ms);
-    int requestTimeoutMs() const;
 
     void registerRoutes(HttpRouter &router);
     QHttpServerResponse ask(const ApiRequestContext &context);
@@ -63,14 +76,11 @@ signals:
 private:
     struct Pending {
         QString conversationId;
-        QString commandId;
-        QWebSocket *socket = nullptr;
-        QTimer *timer = nullptr;
-        bool deferred = false;
+        QString commandId; // non vide quand la réponse est différée (202)
+        QString text;
+        QString answer;
         bool finished = false;
         bool failed = false;
-        QJsonObject result;
-        QString failureMessage;
     };
 
     QHttpServerResponse executeIdempotent(const ApiRequestContext &context,
@@ -78,13 +88,15 @@ private:
     void beginRequest(const QString &requestKey,
                       const QString &text,
                       const QString &conversationId);
-    void onSocketConnected(const QString &requestKey, const QString &text);
-    void onSocketMessage(const QString &requestKey, const QString &message);
-    void onSocketError(const QString &requestKey);
-    void onSocketDisconnected(const QString &requestKey);
-    void onRequestTimeout(const QString &requestKey);
-    void failRequest(const QString &requestKey, const QString &message);
-    void finalizeDeferredSuccess(const QString &requestKey, const QJsonObject &result);
+    void scheduleDispatch();
+    void dispatchNext();
+    void onAssistantResponse(const QString &answer);
+    void onAssistantError(const QString &message);
+    void onRequestTimeout();
+    void failRequest(QString requestKey,
+                     const QString &code,
+                     const QString &message);
+    void finalizeDeferredSuccess(const QString &requestKey);
     void finalizeDeferredError(const QString &requestKey,
                                const QString &code,
                                const QString &message);
@@ -96,8 +108,11 @@ private:
     EventBus *m_eventBus = nullptr;
     CommandManager *m_commandManager = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
-    QUrl m_orchestratorUrl;
+    AssistantBackend *m_backend = nullptr;
     int m_immediateTimeoutMs = kDefaultImmediateTimeoutMs;
     int m_requestTimeoutMs = kDefaultRequestTimeoutMs;
     QHash<QString, Pending> m_pending;
+    QStringList m_pendingOrder;
+    QString m_activeRequestKey;
+    QTimer m_timeoutTimer;
 };
