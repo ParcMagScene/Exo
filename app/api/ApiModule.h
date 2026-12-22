@@ -19,6 +19,9 @@ class CommandManager;
 class GroupController;
 class GroupExecutor;
 class GroupStore;
+class MacroController;
+class MacroExecutor;
+class MacroStore;
 class EventBus;
 class WsHub;
 class WsTicketStore;
@@ -115,6 +118,9 @@ public:
     GroupStore *groupStore() const;
     GroupExecutor *groupExecutor() const;
     GroupController *groupController() const;
+    MacroStore *macroStore() const;
+    MacroExecutor *macroExecutor() const;
+    MacroController *macroController() const;
 
 signals:
     void started(quint16 port);
@@ -148,6 +154,9 @@ private:
     std::unique_ptr<GroupStore> m_groupStore;
     std::unique_ptr<GroupExecutor> m_groupExecutor;
     std::unique_ptr<GroupController> m_groupController;
+    std::unique_ptr<MacroStore> m_macroStore;
+    std::unique_ptr<MacroExecutor> m_macroExecutor;
+    std::unique_ptr<MacroController> m_macroController;
     ApiConfig m_config;
     QString m_configPath;
     ServiceRegistry *m_serviceRegistry = nullptr;

@@ -14,6 +14,9 @@
 #include "GroupController.h"
 #include "GroupExecutor.h"
 #include "GroupStore.h"
+#include "MacroController.h"
+#include "MacroExecutor.h"
+#include "MacroStore.h"
 #include "HealthAdapter.h"
 #include "HealthController.h"
 #include "HouseAdapter.h"
@@ -225,6 +228,18 @@ bool ApiModule::start(const QString &configPath)
         m_commandController->idempotencyStore());
     m_groupController->registerRoutes(*m_router);
 
+    // Macros (T-24) : stockage persistant config/api/macros.json et exécution
+    // séquentielle des étapes avec délais et arrêt sur échec.
+    m_macroStore = std::make_unique<MacroStore>(loadedConfig.macrosFile());
+    QString macrosError;
+    if (!m_macroStore->load(&macrosError) && !macrosError.isEmpty())
+        qCWarning(lcApiModule) << "Macros non chargées :" << macrosError;
+    m_macroExecutor = std::make_unique<MacroExecutor>(m_commandManager.get());
+    m_macroController = std::make_unique<MacroController>(
+        m_macroStore.get(), m_macroExecutor.get(), m_eventBus.get(),
+        m_commandController->idempotencyStore());
+    m_macroController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -295,6 +310,10 @@ bool ApiModule::start(const QString &configPath)
                     QJsonObject snapshot;
                     snapshot.insert(QStringLiteral("items"), m_groupStore->groupsJson());
                     data.insert(topic, snapshot);
+                } else if (topic == QLatin1String("macros") && m_macroStore) {
+                    QJsonObject snapshot;
+                    snapshot.insert(QStringLiteral("items"), m_macroStore->macrosJson());
+                    data.insert(topic, snapshot);
                 } else if (topic.startsWith(QLatin1String("command:")) && m_commandManager) {
                     data.insert(topic,
                                 m_commandManager->command(topic.mid(8), identity.tokenId));
@@ -355,6 +374,9 @@ void ApiModule::stop()
     m_groupController.reset();
     m_groupExecutor.reset();
     m_groupStore.reset();
+    m_macroController.reset();
+    m_macroExecutor.reset();
+    m_macroStore.reset();
     m_commandController.reset();
     m_commandManager.reset();
     m_eventBus.reset();
@@ -528,4 +550,19 @@ GroupExecutor *ApiModule::groupExecutor() const
 GroupController *ApiModule::groupController() const
 {
     return m_groupController.get();
+}
+
+MacroStore *ApiModule::macroStore() const
+{
+    return m_macroStore.get();
+}
+
+MacroExecutor *ApiModule::macroExecutor() const
+{
+    return m_macroExecutor.get();
+}
+
+MacroController *ApiModule::macroController() const
+{
+    return m_macroController.get();
 }

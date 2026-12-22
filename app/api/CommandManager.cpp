@@ -534,11 +534,123 @@ CommandManager::SubmitResult CommandManager::submitGroup(const QString &groupId,
                        QStringLiteral("Requête invalide"), details);
     }
 
-    return submitItemsBatch(QStringLiteral("group:") + id, QStringLiteral("run"),
+        return submitItemsBatch(QStringLiteral("group:") + id, QStringLiteral("run"),
                             QStringLiteral("parallel"), parsedItems, tokenId);
 }
 
-CommandManager::SubmitResult CommandManager::submitItemsBatch(const QString &target,
+CommandManager::SubmitResult CommandManager::submitMacro(const QString &macroId,
+                                                         const QJsonArray &steps,
+                                                         bool stopOnError,
+                                                         const QString &tokenId)
+{
+    const QString id = macroId.trimmed();
+    if (id.isEmpty())
+        return failure(404, QStringLiteral("not_found"),
+                       QStringLiteral("Ressource inconnue"));
+
+    QJsonObject details;
+    if (steps.size() < kMinBatchItems || steps.size() > kMaxBatchItems) {
+        details.insert(QStringLiteral("steps"),
+                       QStringLiteral("1 à 50 étapes attendues"));
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"), details);
+    }
+
+    QList<MacroStep> parsedSteps;
+    for (int index = 0; index < steps.size(); ++index) {
+        const QJsonValue value = steps.at(index);
+        const QString prefix = QStringLiteral("steps[%1]").arg(index);
+        if (!value.isObject()) {
+            details.insert(prefix, QStringLiteral("Objet attendu"));
+            parsedSteps.append(MacroStep());
+            continue;
+        }
+        const QJsonObject raw = value.toObject();
+        MacroStep step;
+        const QString deviceId = raw.value(QStringLiteral("deviceId")).toString().trimmed();
+        const QString groupId = raw.value(QStringLiteral("groupId")).toString().trimmed();
+        const QString sceneId = raw.value(QStringLiteral("sceneId")).toString().trimmed();
+        if (!deviceId.isEmpty()) {
+            QJsonObject stepDetails;
+            if (!validateRequestObject(raw, &step.request, &stepDetails)) {
+                for (auto it = stepDetails.constBegin(); it != stepDetails.constEnd(); ++it) {
+                    details.insert(prefix + QStringLiteral(".") + it.key(),
+                                   it.value().toString());
+                }
+            }
+        } else if (!groupId.isEmpty()) {
+            step.groupId = groupId;
+            step.request.action = raw.value(QStringLiteral("action")).toString().trimmed();
+        } else if (!sceneId.isEmpty()) {
+            step.sceneId = sceneId;
+            step.request.action = raw.value(QStringLiteral("action")).toString().trimmed();
+        } else {
+            details.insert(prefix + QStringLiteral(".deviceId"),
+                           QStringLiteral("Identifiant d'appareil, de groupe ou de scène requis"));
+        }
+
+        const QJsonValue delayValue = raw.value(QStringLiteral("delayMs"));
+        if (!delayValue.isUndefined() && !delayValue.isNull()) {
+            const double rawDelay = delayValue.isDouble() ? delayValue.toDouble() : -1.0;
+            const bool valid = delayValue.isDouble() && std::isfinite(rawDelay)
+                && std::floor(rawDelay) == rawDelay && rawDelay >= 0.0
+                && rawDelay <= 3600000.0;
+            if (!valid) {
+                details.insert(prefix + QStringLiteral(".delayMs"),
+                               QStringLiteral("Entier entre 0 et 3600000 attendu"));
+            } else {
+                step.delayMs = static_cast<int>(rawDelay);
+            }
+        }
+        const QJsonValue waitValue = raw.value(QStringLiteral("waitForCompletion"));
+        if (!waitValue.isUndefined() && !waitValue.isNull()) {
+            if (!waitValue.isBool()) {
+                details.insert(prefix + QStringLiteral(".waitForCompletion"),
+                               QStringLiteral("Booléen attendu"));
+            } else {
+                step.waitForCompletion = waitValue.toBool();
+            }
+        }
+        parsedSteps.append(step);
+    }
+    if (!details.isEmpty()) {
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"), details);
+    }
+
+    if (!subsystemReady())
+        return failure(503, QStringLiteral("subsystem_unavailable"),
+                       QStringLiteral("Service domotique indisponible"));
+
+    const QString commandId = nextCommandId();
+    QJsonObject command;
+    command.insert(QStringLiteral("commandId"), commandId);
+    command.insert(QStringLiteral("status"), QStringLiteral("pending"));
+    command.insert(QStringLiteral("target"), QStringLiteral("macro:") + id);
+    command.insert(QStringLiteral("action"), QStringLiteral("run"));
+    command.insert(QStringLiteral("createdAt"), timestamp());
+
+    CommandRecord record;
+    record.json = command;
+    record.tokenId = tokenId;
+    record.macro = true;
+    record.macroId = id;
+    record.macroSteps = parsedSteps;
+    record.stopOnError = stopOnError;
+    m_commands.insert(commandId, record);
+
+    publishCommand(commandId);
+    QTimer::singleShot(0, this, [this, commandId]() { startMacro(commandId); });
+
+    SubmitResult result;
+    result.ok = true;
+    result.httpStatus = 202;
+    result.command = command;
+    return result;
+}
+
+CommandManager::SubmitResult CommandManager::submitItemsBatch(
+const QString &target,
                                                               const QString &action,
                                                               const QString &mode,
                                                               const QList<Request> &items,
@@ -720,6 +832,149 @@ void CommandManager::startScene(const QString &commandId)
         m_sceneExecutor->start(commandId, record.sceneName, record.sceneTimeoutMs);
 }
 
+void CommandManager::startMacro(const QString &commandId)
+{
+    auto it = m_commands.find(commandId);
+    if (it == m_commands.constEnd() || !it->macro)
+        return;
+    CommandRecord &record = it.value();
+    if (record.json.value(QStringLiteral("status")).toString()
+        != QLatin1String("pending")) {
+        return;
+    }
+    record.json.insert(QStringLiteral("status"), QStringLiteral("running"));
+    record.json.insert(QStringLiteral("startedAt"), timestamp());
+    publishCommand(commandId);
+    if (record.macroSteps.isEmpty()) {
+        finalizeMacroIfDone(commandId);
+        return;
+    }
+    scheduleMacroStep(commandId, 0);
+}
+
+void CommandManager::scheduleMacroStep(const QString &commandId, int index)
+{
+    auto it = m_commands.find(commandId);
+    if (it == m_commands.constEnd() || !it->macro || it->macroStopped)
+        return;
+    if (index >= it->macroSteps.size()) {
+        finalizeMacroIfDone(commandId);
+        return;
+    }
+    const int delayMs = it->macroSteps.at(index).delayMs;
+    QTimer::singleShot(qMax(0, delayMs), this, [this, commandId, index]() {
+        beginMacroStep(commandId, index);
+    });
+}
+
+void CommandManager::beginMacroStep(const QString &commandId, int index)
+{
+    auto it = m_commands.find(commandId);
+    if (it == m_commands.constEnd() || !it->macro || it->macroStopped)
+        return;
+    CommandRecord &record = it.value();
+    if (index < 0 || index >= record.macroSteps.size()) {
+        finalizeMacroIfDone(commandId);
+        return;
+    }
+    const MacroStep step = record.macroSteps.at(index);
+    const bool stopOnError = record.stopOnError;
+
+    // Étape ciblant un groupe ou une scène : refusée en v1.
+    if (step.request.deviceId.isEmpty() || step.request.action.isEmpty()
+        || !step.groupId.isEmpty() || !step.sceneId.isEmpty()) {
+        const QString target = !step.groupId.isEmpty()
+            ? QStringLiteral("group:") + step.groupId
+            : (!step.sceneId.isEmpty() ? QStringLiteral("scene:") + step.sceneId
+                                       : QStringLiteral("device:") + step.request.deviceId);
+        record.macroResults.insert(
+            index, resultObject(target, step.request.action, QStringLiteral("failed"),
+                                QStringLiteral("capability_not_supported"),
+                                QStringLiteral("Étape non prise en charge")));
+        if (stopOnError) {
+            record.macroStopped = true;
+            finalizeMacroIfDone(commandId);
+        } else {
+            scheduleMacroStep(commandId, index + 1);
+        }
+        return;
+    }
+
+    QString errorCode;
+    QString errorMessage;
+    int httpStatus = 0;
+    QJsonObject itemDetails;
+    if (!checkItem(step.request, &errorCode, &errorMessage, &httpStatus, &itemDetails)) {
+        record.macroResults.insert(
+            index, resultObject(QStringLiteral("device:") + step.request.deviceId,
+                                step.request.action, QStringLiteral("failed"),
+                                errorCode, errorMessage, itemDetails));
+        if (stopOnError) {
+            record.macroStopped = true;
+            finalizeMacroIfDone(commandId);
+        } else {
+            scheduleMacroStep(commandId, index + 1);
+        }
+        return;
+    }
+
+    record.pending += 1;
+    m_busyByDevice.insert(step.request.deviceId, commandId);
+    startExecution(executionKey(commandId, index), commandId, step.request, index);
+    if (!step.waitForCompletion)
+        scheduleMacroStep(commandId, index + 1);
+}
+
+void CommandManager::finalizeMacroIfDone(const QString &commandId)
+{
+    auto it = m_commands.find(commandId);
+    if (it == m_commands.constEnd() || !it->macro)
+        return;
+    CommandRecord &record = it.value();
+    if (record.pending > 0)
+        return;
+    if (!record.macroStopped && record.macroResults.size() < record.macroSteps.size())
+        return;
+    const QString current = record.json.value(QStringLiteral("status")).toString();
+    if (current == QLatin1String("done") || current == QLatin1String("failed")
+        || current == QLatin1String("partial") || current == QLatin1String("timeout")) {
+        return;
+    }
+
+    QJsonArray results;
+    int doneCount = 0;
+    int failedCount = 0;
+    int timeoutCount = 0;
+    for (int index = 0; index < record.macroSteps.size(); ++index) {
+        if (!record.macroResults.contains(index))
+            continue;
+        const QJsonObject result = record.macroResults.value(index);
+        results.append(result);
+        const QString status = result.value(QStringLiteral("status")).toString();
+        if (status == QLatin1String("done"))
+            ++doneCount;
+        else if (status == QLatin1String("timeout"))
+            ++timeoutCount;
+        else
+            ++failedCount;
+    }
+
+    QString finalStatus;
+    if (doneCount > 0 && failedCount == 0 && timeoutCount == 0)
+        finalStatus = QStringLiteral("done");
+    else if (doneCount > 0)
+        finalStatus = QStringLiteral("partial");
+    else if (timeoutCount > 0 && failedCount == 0)
+        finalStatus = QStringLiteral("timeout");
+    else
+        finalStatus = QStringLiteral("failed");
+
+    record.json.insert(QStringLiteral("status"), finalStatus);
+    record.json.insert(QStringLiteral("finishedAt"), timestamp());
+    record.json.insert(QStringLiteral("results"), results);
+    publishCommand(commandId);
+}
+
 void CommandManager::onSceneFinished(const QString &requestId,
                                      bool ok,
                                      const QJsonObject &result,
@@ -886,6 +1141,21 @@ void CommandManager::finishExecutionSuccess(const QString &execKey,
         return;
     CommandRecord &record = it.value();
 
+    if (record.macro) {
+        record.macroResults.insert(
+            execution.itemIndex,
+            resultObject(QStringLiteral("device:") + execution.deviceId,
+                         execution.action, QStringLiteral("done")));
+        record.pending -= 1;
+        const bool wait = execution.itemIndex < 0
+            || execution.itemIndex >= record.macroSteps.size()
+            || record.macroSteps.at(execution.itemIndex).waitForCompletion;
+        if (!record.macroStopped && wait)
+            scheduleMacroStep(execution.commandId, execution.itemIndex + 1);
+        finalizeMacroIfDone(execution.commandId);
+        return;
+    }
+
     if (execution.itemIndex < 0) {
         record.json.insert(QStringLiteral("status"), QStringLiteral("done"));
         record.json.insert(QStringLiteral("finishedAt"), timestamp());
@@ -921,6 +1191,23 @@ void CommandManager::finishExecutionFailure(const QString &execKey,
     if (it == m_commands.constEnd())
         return;
     CommandRecord &record = it.value();
+
+    if (record.macro) {
+        record.macroResults.insert(
+            execution.itemIndex,
+            resultObject(QStringLiteral("device:") + execution.deviceId,
+                         execution.action, status, code, message, details));
+        record.pending -= 1;
+        if (record.stopOnError)
+            record.macroStopped = true;
+        const bool wait = execution.itemIndex < 0
+            || execution.itemIndex >= record.macroSteps.size()
+            || record.macroSteps.at(execution.itemIndex).waitForCompletion;
+        if (!record.macroStopped && wait)
+            scheduleMacroStep(execution.commandId, execution.itemIndex + 1);
+        finalizeMacroIfDone(execution.commandId);
+        return;
+    }
 
     if (execution.itemIndex < 0) {
         record.json.insert(QStringLiteral("status"), status);

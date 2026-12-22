@@ -69,6 +69,9 @@ set(SOURCES
     app/api/GroupStore.cpp
     app/api/GroupExecutor.cpp
     app/api/GroupController.cpp
+    app/api/MacroStore.cpp
+    app/api/MacroExecutor.cpp
+    app/api/MacroController.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -179,6 +182,9 @@ set(HEADERS
     app/api/GroupStore.h
     app/api/GroupExecutor.h
     app/api/GroupController.h
+    app/api/MacroStore.h
+    app/api/MacroExecutor.h
+    app/api/MacroController.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h

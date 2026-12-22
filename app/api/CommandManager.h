@@ -58,6 +58,14 @@ public:
         QJsonObject command;
     };
 
+    struct MacroStep {
+        Request request;
+        QString groupId;
+        QString sceneId;
+        int delayMs = 0;
+        bool waitForCompletion = true;
+    };
+
     explicit CommandManager(EventBus *eventBus = nullptr,
                             HouseAdapter *houseAdapter = nullptr,
                             QObject *parent = nullptr);
@@ -83,6 +91,12 @@ public:
     // action run, un résultat par élément (statut global partial si échec).
     SubmitResult submitGroup(const QString &groupId,
                              const QJsonArray &items,
+                             const QString &tokenId);
+    // Lance une macro existante (T-24) : commande target macro:<macroId>,
+    // action run, étapes séquentielles avec délais et arrêt sur échec.
+    SubmitResult submitMacro(const QString &macroId,
+                             const QJsonArray &steps,
+                             bool stopOnError,
                              const QString &tokenId);
     // Lance une scène existante (T-22) : commande target scene:<sceneId>,
     // action run, exécution par run_scenario du service domotique.
@@ -112,6 +126,12 @@ private:
         Request single;
         bool batch = false;
         bool scene = false;
+        bool macro = false;
+        QString macroId;
+        QList<MacroStep> macroSteps;
+        bool stopOnError = true;
+        bool macroStopped = false;
+        QHash<int, QJsonObject> macroResults;
         QString sceneId;
         QString sceneName;
         int sceneTimeoutMs = kDefaultSceneTimeoutMs;
@@ -155,6 +175,10 @@ private:
     void startSingle(const QString &commandId);
     void startBatch(const QString &commandId);
     void startScene(const QString &commandId);
+    void startMacro(const QString &commandId);
+    void scheduleMacroStep(const QString &commandId, int index);
+    void beginMacroStep(const QString &commandId, int index);
+    void finalizeMacroIfDone(const QString &commandId);
     void onSceneFinished(const QString &requestId,
                          bool ok,
                          const QJsonObject &result,
