@@ -36,8 +36,8 @@ bool parsePath(const QString &path, ParsedPath *parsed)
     // Qt 6.9 utilise le motif "<arg>" pour chaque paramètre.
     qtPath.replace(openBrace, QStringLiteral("<arg>"));
 
-    // Un seul paramètre par chemin pour l'instant (contrat v1).
-    if (names.size() > 1)
+    // Contrat v1 : jusqu'à deux paramètres par chemin.
+    if (names.size() > 2)
         return false;
     if (qtPath.count(QLatin1Char('<')) != names.size()
         || qtPath.count(QLatin1Char('>')) != names.size()) {
@@ -189,6 +189,21 @@ void HttpRouter::registerRoute(const RouteDefinition &definition)
         m_server->route(parsed.qtPath, definition.method,
                         [this, definition](const QHttpServerRequest &request) {
                             return dispatch(request, QHash<QString, QString>(), definition);
+                        });
+        return;
+    }
+
+    if (parsed.paramNames.size() == 2) {
+        const QString firstName = parsed.paramNames.at(0);
+        const QString secondName = parsed.paramNames.at(1);
+        m_server->route(parsed.qtPath, definition.method,
+                        [this, definition, firstName, secondName](
+                            const QString &firstValue, const QString &secondValue,
+                            const QHttpServerRequest &request) {
+                            QHash<QString, QString> params;
+                            params.insert(firstName, firstValue);
+                            params.insert(secondName, secondValue);
+                            return dispatch(request, params, definition);
                         });
         return;
     }

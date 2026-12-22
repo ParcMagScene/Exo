@@ -61,6 +61,13 @@ public:
     // Contenu du sujet cameras : {items: [...]}.
     QJsonObject camerasSnapshot() const;
 
+    // Résout l'URL source côté serveur via l'action get_stream_url du
+    // service caméra. L'URL n'est ni affichée, ni journalisée, ni exposée
+    // dans l'objet Camera.
+    bool resolveStreamUrl(const QString &cameraId,
+                          QString *sourceUrl,
+                          QString *error) const;
+
     // Conversions depuis le service caméra (statiques, testables).
     static QJsonObject cameraFromService(const QJsonObject &raw);
     static QJsonObject statePayload(const QJsonObject &camera);
@@ -85,6 +92,19 @@ private:
     void sendAction(const QString &action);
     void handleActionResponse(const QJsonObject &response);
     bool publish(const QString &topic, const QString &type, const QJsonObject &data);
+    bool requestServiceData(const QString &action,
+                            const QJsonObject &params,
+                            const QString &requestId,
+                            int timeoutMs,
+                            QJsonObject *data,
+                            bool *timedOut) const;
+
+    static constexpr int kServiceTimeoutMs = 25000;
+
+    struct SourceRef {
+        QString serial;
+        int channel = 1;
+    };
 
     EventBus *m_eventBus = nullptr;
     QWebSocket *m_socket = nullptr;
@@ -102,5 +122,6 @@ private:
     int m_reconnectDelayMs = kDefaultReconnectDelayMs;
 
     QHash<QString, QJsonObject> m_cameras;
+    QHash<QString, SourceRef> m_sourceRefs;
     QStringList m_cameraOrder;
 };

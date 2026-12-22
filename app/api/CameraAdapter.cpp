@@ -3,6 +3,7 @@
 #include "EventBus.h"
 
 #include <QAbstractSocket>
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
@@ -205,6 +206,139 @@ QJsonObject CameraAdapter::camerasSnapshot() const
     return snapshot;
 }
 
+bool CameraAdapter::requestServiceData(const QString &action,
+                                       const QJsonObject &params,
+                                       const QString &requestId,
+                                       int timeoutMs,
+                                       QJsonObject *data,
+                                       bool *timedOut) const
+{
+    if (data)
+        *data = QJsonObject();
+    if (timedOut)
+        *timedOut = false;
+    if (!m_url.isValid() || m_url.isEmpty())
+        return false;
+
+    QWebSocket socket;
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+    bool done = false;
+    bool success = false;
+    QJsonObject result;
+    const auto quit = [&done, &loop]() {
+        if (done)
+            return;
+        done = true;
+        loop.quit();
+    };
+
+    QObject::connect(&socket, &QWebSocket::connected, &socket, [&]() {
+        QJsonObject request;
+        request.insert(QStringLiteral("action"), action);
+        request.insert(QStringLiteral("params"), params);
+        if (!requestId.isEmpty())
+            request.insert(QStringLiteral("id"), requestId);
+        socket.sendTextMessage(
+            QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+    });
+    QObject::connect(&socket, &QWebSocket::textMessageReceived, &socket,
+                     [&](const QString &message) {
+        QJsonParseError parseError;
+        const QJsonDocument document =
+            QJsonDocument::fromJson(message.toUtf8(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject())
+            return;
+        const QJsonObject response = document.object();
+        if (!response.contains(QStringLiteral("ok")))
+            return;
+        if (!requestId.isEmpty() && response.contains(QStringLiteral("id"))
+            && response.value(QStringLiteral("id")).toString() != requestId) {
+            return;
+        }
+        if (!response.value(QStringLiteral("ok")).toBool()) {
+            quit();
+            return;
+        }
+        result = response.value(QStringLiteral("data")).toObject();
+        success = true;
+        quit();
+    });
+    QObject::connect(&socket, &QWebSocket::errorOccurred, &socket,
+                     [&](QAbstractSocket::SocketError) { quit(); });
+    QObject::connect(&socket, &QWebSocket::disconnected, &socket, [&]() {
+        if (!done)
+            quit();
+    });
+    QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+        if (timedOut)
+            *timedOut = true;
+        quit();
+    });
+
+    timer.start(timeoutMs);
+    socket.open(m_url);
+    if (!done)
+        loop.exec();
+    timer.stop();
+    if (socket.state() != QAbstractSocket::UnconnectedState)
+        socket.abort();
+    if (!success)
+        return false;
+    if (data)
+        *data = result;
+    return true;
+}
+
+bool CameraAdapter::resolveStreamUrl(const QString &cameraId,
+                                     QString *sourceUrl,
+                                     QString *error) const
+{
+    if (sourceUrl)
+        sourceUrl->clear();
+    if (error)
+        error->clear();
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (!m_url.isValid() || m_url.isEmpty())
+        return fail(QStringLiteral("Service caméra indisponible"));
+    const SourceRef ref = m_sourceRefs.value(cameraId);
+    if (ref.serial.trimmed().isEmpty())
+        return fail(QStringLiteral("Source de flux indisponible"));
+
+    QJsonObject params;
+    params.insert(QStringLiteral("serial"), ref.serial);
+    params.insert(QStringLiteral("channel"), ref.channel);
+    params.insert(QStringLiteral("quality"), 2);
+    QJsonObject data;
+    bool timedOut = false;
+    if (!requestServiceData(QStringLiteral("get_stream_url"), params,
+                            QStringLiteral("stream-source"), kServiceTimeoutMs,
+                            &data, &timedOut)) {
+        return fail(timedOut ? QStringLiteral("Délai dépassé pour la source vidéo")
+                             : QStringLiteral("Source de flux indisponible"));
+    }
+
+    const QString url = data.value(QStringLiteral("url")).toString().trimmed();
+    const QUrl parsed(url);
+    const QString scheme = parsed.scheme().toLower();
+    const bool schemeAllowed = scheme == QLatin1String("http")
+        || scheme == QLatin1String("https") || scheme == QLatin1String("rtsp")
+        || scheme == QLatin1String("rtsps");
+    if (url.isEmpty() || !parsed.isValid() || !schemeAllowed
+        || parsed.host().isEmpty() || url.contains(QLatin1Char('\r'))
+        || url.contains(QLatin1Char('\n'))) {
+        return fail(QStringLiteral("Source de flux indisponible"));
+    }
+    if (sourceUrl)
+        *sourceUrl = url;
+    return true;
+}
+
 QJsonObject CameraAdapter::cameraFromService(const QJsonObject &raw)
 {
     const QString cameraId = stringField(raw, { QStringLiteral("cameraId"),
@@ -275,13 +409,29 @@ QJsonObject CameraAdapter::statePayload(const QJsonObject &camera)
 bool CameraAdapter::applyCamerasPayload(const QJsonArray &rawDevices)
 {
     QHash<QString, QJsonObject> newCameras;
+    QHash<QString, SourceRef> newSourceRefs;
     QStringList newOrder;
     for (const QJsonValue &value : rawDevices) {
-        const QJsonObject camera = cameraFromService(value.toObject());
+        const QJsonObject raw = value.toObject();
+        const QJsonObject camera = cameraFromService(raw);
         const QString cameraId = camera.value(QStringLiteral("cameraId")).toString();
         if (cameraId.isEmpty() || newCameras.contains(cameraId))
             continue;
         newCameras.insert(cameraId, camera);
+        SourceRef sourceRef;
+        sourceRef.serial = stringField(raw, { QStringLiteral("serial") });
+        const QJsonValue channelValue = raw.value(QStringLiteral("channel"));
+        if (channelValue.isDouble()) {
+            const int channel = channelValue.toInt(1);
+            if (channel >= 1)
+                sourceRef.channel = channel;
+        } else if (channelValue.isString()) {
+            bool ok = false;
+            const int channel = channelValue.toString().trimmed().toInt(&ok);
+            if (ok && channel >= 1)
+                sourceRef.channel = channel;
+        }
+        newSourceRefs.insert(cameraId, sourceRef);
         newOrder.append(cameraId);
     }
 
@@ -303,6 +453,7 @@ bool CameraAdapter::applyCamerasPayload(const QJsonArray &rawDevices)
 
     const bool cacheChanged = m_cameras != newCameras || m_cameraOrder != newOrder;
     m_cameras = newCameras;
+    m_sourceRefs = newSourceRefs;
     m_cameraOrder = newOrder;
     const bool firstData = !m_hasData;
     m_hasData = true;

@@ -40,6 +40,8 @@ class NetworkController;
 class CameraAdapter;
 class CameraController;
 class HttpRouter;
+class MediaGatewayClient;
+class StreamSessionManager;
 class PairingService;
 class ServiceRegistry;
 class TokenController;
@@ -121,6 +123,7 @@ public:
     NetworkController *networkController() const;
     CameraAdapter *cameraAdapter() const;
     CameraController *cameraController() const;
+    StreamSessionManager *streamSessionManager() const;
     ActionRegistry *actionRegistry() const;
     ActionController *actionController() const;
     CommandManager *commandManager() const;
@@ -159,6 +162,8 @@ private:
     std::unique_ptr<NetworkController> m_networkController;
     std::unique_ptr<CameraAdapter> m_cameraAdapter;
     std::unique_ptr<CameraController> m_cameraController;
+    std::unique_ptr<MediaGatewayClient> m_mediaGatewayClient;
+    std::unique_ptr<StreamSessionManager> m_streamSessionManager;
     std::unique_ptr<ActionRegistry> m_actionRegistry;
     std::unique_ptr<ActionController> m_actionController;
     std::unique_ptr<CommandManager> m_commandManager;

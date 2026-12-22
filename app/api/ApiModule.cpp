@@ -23,10 +23,12 @@
 #include "HealthController.h"
 #include "HouseAdapter.h"
 #include "HouseController.h"
+#include "MediaGatewayClient.h"
 #include "NetworkAdapter.h"
 #include "NetworkController.h"
 #include "HttpRouter.h"
 #include "PairingService.h"
+#include "StreamSessionManager.h"
 #include "TokenController.h"
 #include "TokenStore.h"
 #include "WsHub.h"
@@ -198,8 +200,18 @@ bool ApiModule::start(const QString &configPath)
         m_networkAdapter->setServiceUrl(m_networkUrl);
     m_networkController->registerRoutes(*m_router);
 
+    m_mediaGatewayClient = std::make_unique<MediaGatewayClient>(
+        QUrl(QStringLiteral("http://127.0.0.1:%1").arg(loadedConfig.go2rtcApiPort())));
+    m_streamSessionManager = std::make_unique<StreamSessionManager>(
+        m_mediaGatewayClient.get());
+    m_streamSessionManager->setPublicBaseUrl(QUrl(loadedConfig.publicUrl()));
+    m_streamSessionManager->setTtlSeconds(loadedConfig.streamSessionTtlSeconds());
+    m_streamSessionManager->start();
+
     m_cameraAdapter = std::make_unique<CameraAdapter>(m_eventBus.get());
     m_cameraController = std::make_unique<CameraController>(m_cameraAdapter.get());
+    m_cameraController->setStreamSessionManager(m_streamSessionManager.get());
+    m_cameraController->setAuditLog(m_auditLog.get());
     if (m_cameraEnabled)
         m_cameraAdapter->setServiceUrl(m_cameraServiceUrl);
     m_cameraController->registerRoutes(*m_router);
@@ -390,6 +402,8 @@ void ApiModule::stop()
         m_networkAdapter->stop();
     if (m_cameraAdapter)
         m_cameraAdapter->stop();
+    if (m_streamSessionManager)
+        m_streamSessionManager->stop();
     m_houseController.reset();
     m_houseAdapter.reset();
     m_assistantController.reset();
@@ -400,6 +414,8 @@ void ApiModule::stop()
     m_networkAdapter.reset();
     m_cameraController.reset();
     m_cameraAdapter.reset();
+    m_streamSessionManager.reset();
+    m_mediaGatewayClient.reset();
     m_actionController.reset();
     m_actionRegistry.reset();
     m_groupController.reset();
@@ -551,6 +567,11 @@ CameraAdapter *ApiModule::cameraAdapter() const
 CameraController *ApiModule::cameraController() const
 {
     return m_cameraController.get();
+}
+
+StreamSessionManager *ApiModule::streamSessionManager() const
+{
+    return m_streamSessionManager.get();
 }
 
 ActionRegistry *ApiModule::actionRegistry() const

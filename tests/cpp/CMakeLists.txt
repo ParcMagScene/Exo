@@ -22,6 +22,11 @@ set(EXO_API_PLAN_SOURCES
     ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanSerializer.h
     ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanController.cpp
     ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanController.h
+    # Modules média requis par ApiModule (T-28, T-29).
+    ${CMAKE_SOURCE_DIR}/app/api/MediaGatewayClient.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/MediaGatewayClient.h
+    ${CMAKE_SOURCE_DIR}/app/api/StreamSessionManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/StreamSessionManager.h
 )
 
 # ── Bibliothèque objet partagée par tous les tests ──
@@ -2102,6 +2107,32 @@ target_include_directories(test_api_media_gateway PRIVATE
 target_link_libraries(test_api_media_gateway PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME test_api_media_gateway COMMAND test_api_media_gateway)
 set_tests_properties(test_api_media_gateway PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Sessions de flux vidéo (T-29) : StreamSessionManager, CameraController,
+#    CameraAdapter, HttpRouter à deux paramètres, audit et limites.
+get_target_property(_stream_session_base_sources test_api_plan_reseau_cameras SOURCES)
+set(_stream_session_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_stream_sessions.cpp
+)
+foreach(_source IN LISTS _stream_session_base_sources)
+    if(NOT _source MATCHES "test_api_plan_reseau_cameras\\.cpp$")
+        list(APPEND _stream_session_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_stream_sessions ${_stream_session_sources})
+target_compile_definitions(test_api_stream_sessions PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_stream_sessions PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+)
+target_link_libraries(test_api_stream_sessions PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_stream_sessions COMMAND test_api_stream_sessions)
+set_tests_properties(test_api_stream_sessions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

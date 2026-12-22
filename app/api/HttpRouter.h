@@ -66,8 +66,8 @@ public:
     const RateLimiter &pilotageLimiter() const;
 
     // Enregistre une route. Le chemin accepte {nom} ou <nom> pour un
-    // paramètre (un seul paramètre par chemin). Retourne false si le motif
-    // est invalide (plus d'un paramètre ou motif vide).
+    // paramètre (un ou deux paramètres par chemin). Retourne false si le
+    // motif est invalide (plus de deux paramètres ou motif vide).
     bool route(const QString &path,
                QHttpServerRequest::Method method,
                const QString &requiredRole,

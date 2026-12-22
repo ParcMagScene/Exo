@@ -63,6 +63,7 @@ set(SOURCES
     app/api/CameraAdapter.cpp
     app/api/CameraController.cpp
     app/api/MediaGatewayClient.cpp
+    app/api/StreamSessionManager.cpp
     app/api/ActionRegistry.cpp
     app/api/ActionController.cpp
     app/api/CommandManager.cpp
@@ -179,6 +180,7 @@ set(HEADERS
     app/api/CameraAdapter.h
     app/api/CameraController.h
     app/api/MediaGatewayClient.h
+    app/api/StreamSessionManager.h
     app/api/ActionRegistry.h
     app/api/ActionController.h
     app/api/CommandManager.h

@@ -94,7 +94,7 @@
         "body": {
           "sessionId": "stream_01J9Z7S1",
           "cameraId": "cam-salon-01",
-          "playUrl": "https://exo.hal9000.local:4443/webrtc/cam-salon-01?session=stream_01J9Z7S1",
+          "playUrl": "https://exo.hal9000.local:4443/webrtc/stream_01J9Z7S1",
           "protocol": "webrtc",
           "expiresAt": "2026-12-21T08:41:00Z",
           "createdAt": "2026-12-21T08:40:00Z"
