@@ -204,6 +204,12 @@ bool ApiModule::start(const QString &configPath)
     m_commandController = std::make_unique<CommandController>(m_commandManager.get());
     m_commandController->registerRoutes(*m_router);
 
+    // Scènes (T-22) : lancement par run_scenario et idempotence commune.
+    if (m_houseController) {
+        m_houseController->setCommandManager(m_commandManager.get());
+        m_houseController->setIdempotencyStore(m_commandController->idempotencyStore());
+    }
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());

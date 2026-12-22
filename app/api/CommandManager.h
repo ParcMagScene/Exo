@@ -13,6 +13,7 @@
 
 class EventBus;
 class HouseAdapter;
+class SceneExecutor;
 class QTimer;
 class QWebSocket;
 
@@ -37,6 +38,7 @@ public:
     static constexpr int kDefaultTimeoutMs = 5000;
     static constexpr int kMinTimeoutMs = 100;
     static constexpr int kMaxTimeoutMs = 60000;
+    static constexpr int kDefaultSceneTimeoutMs = 30000;
     static constexpr int kMinBatchItems = 1;
     static constexpr int kMaxBatchItems = 50;
 
@@ -77,6 +79,13 @@ public:
     // pending ; l'exécution démarre juste après (boucle d'événements).
     SubmitResult submit(const QJsonObject &requestBody, const QString &tokenId);
     SubmitResult submitBatch(const QJsonObject &requestBody, const QString &tokenId);
+    // Lance une scène existante (T-22) : commande target scene:<sceneId>,
+    // action run, exécution par run_scenario du service domotique.
+    SubmitResult submitScene(const QString &sceneId,
+                             const QString &sceneName,
+                             const QString &tokenId,
+                             const QJsonObject &params = QJsonObject(),
+                             int timeoutMs = kDefaultSceneTimeoutMs);
 
     // Commande visible seulement par le jeton qui l'a créée.
     QJsonObject command(const QString &commandId, const QString &tokenId) const;
@@ -97,6 +106,10 @@ private:
         QString tokenId;
         Request single;
         bool batch = false;
+        bool scene = false;
+        QString sceneId;
+        QString sceneName;
+        int sceneTimeoutMs = kDefaultSceneTimeoutMs;
         QString mode = QStringLiteral("parallel");
         QList<Request> items;
         QList<int> acceptedIndices;
@@ -131,6 +144,12 @@ private:
 
     void startSingle(const QString &commandId);
     void startBatch(const QString &commandId);
+    void startScene(const QString &commandId);
+    void onSceneFinished(const QString &requestId,
+                         bool ok,
+                         const QJsonObject &result,
+                         const QString &errorMessage,
+                         bool timedOut);
     void launchNextBatchItem(const QString &commandId);
     void startExecution(const QString &execKey,
                         const QString &commandId,
@@ -152,6 +171,7 @@ private:
 
     EventBus *m_eventBus = nullptr;
     HouseAdapter *m_houseAdapter = nullptr;
+    SceneExecutor *m_sceneExecutor = nullptr;
     QUrl m_homeGraphUrl;
     std::function<QDateTime()> m_clock;
 

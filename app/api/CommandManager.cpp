@@ -2,6 +2,7 @@
 
 #include "EventBus.h"
 #include "HouseAdapter.h"
+#include "SceneExecutor.h"
 
 #include <QAbstractSocket>
 #include <QJsonDocument>
@@ -57,7 +58,10 @@ CommandManager::CommandManager(EventBus *eventBus,
     : QObject(parent)
     , m_eventBus(eventBus)
     , m_houseAdapter(houseAdapter)
+    , m_sceneExecutor(new SceneExecutor(this))
 {
+    connect(m_sceneExecutor, &SceneExecutor::finished, this,
+            &CommandManager::onSceneFinished);
 }
 
 CommandManager::~CommandManager()
@@ -88,6 +92,8 @@ HouseAdapter *CommandManager::houseAdapter() const
 void CommandManager::setHomeGraphUrl(const QUrl &url)
 {
     m_homeGraphUrl = url;
+    if (m_sceneExecutor)
+        m_sceneExecutor->setHomeGraphUrl(url);
 }
 
 QUrl CommandManager::homeGraphUrl() const
@@ -114,6 +120,8 @@ QString CommandManager::timestamp() const
 
 void CommandManager::stop()
 {
+    if (m_sceneExecutor)
+        m_sceneExecutor->stop();
     const QStringList keys = m_executions.keys();
     for (const QString &key : keys) {
         const Execution execution = m_executions.take(key);
@@ -530,6 +538,50 @@ CommandManager::SubmitResult CommandManager::submitBatch(const QJsonObject &requ
     return result;
 }
 
+CommandManager::SubmitResult CommandManager::submitScene(const QString &sceneId,
+                                                         const QString &sceneName,
+                                                         const QString &tokenId,
+                                                         const QJsonObject &params,
+                                                         int timeoutMs)
+{
+    const QString id = sceneId.trimmed();
+    const QString name = sceneName.trimmed();
+    if (id.isEmpty() || name.isEmpty())
+        return failure(404, QStringLiteral("not_found"),
+                       QStringLiteral("Ressource inconnue"));
+    if (!subsystemReady())
+        return failure(503, QStringLiteral("subsystem_unavailable"),
+                       QStringLiteral("Service domotique indisponible"));
+
+    const QString commandId = nextCommandId();
+    QJsonObject command;
+    command.insert(QStringLiteral("commandId"), commandId);
+    command.insert(QStringLiteral("status"), QStringLiteral("pending"));
+    command.insert(QStringLiteral("target"), QStringLiteral("scene:") + id);
+    command.insert(QStringLiteral("action"), QStringLiteral("run"));
+    if (!params.isEmpty())
+        command.insert(QStringLiteral("params"), params);
+    command.insert(QStringLiteral("createdAt"), timestamp());
+
+    CommandRecord record;
+    record.json = command;
+    record.tokenId = tokenId;
+    record.scene = true;
+    record.sceneId = id;
+    record.sceneName = name;
+    record.sceneTimeoutMs = timeoutMs > 0 ? timeoutMs : kDefaultSceneTimeoutMs;
+    m_commands.insert(commandId, record);
+
+    publishCommand(commandId);
+    QTimer::singleShot(0, this, [this, commandId]() { startScene(commandId); });
+
+    SubmitResult result;
+    result.ok = true;
+    result.httpStatus = 202;
+    result.command = command;
+    return result;
+}
+
 QJsonObject CommandManager::command(const QString &commandId,
                                     const QString &tokenId) const
 {
@@ -592,6 +644,52 @@ void CommandManager::startBatch(const QString &commandId)
     for (int index : record.acceptedIndices)
         startExecution(executionKey(commandId, index), commandId,
                        record.items.at(index), index);
+}
+
+void CommandManager::startScene(const QString &commandId)
+{
+    auto it = m_commands.find(commandId);
+    if (it == m_commands.constEnd() || !it->scene)
+        return;
+    CommandRecord &record = it.value();
+    if (record.json.value(QStringLiteral("status")).toString()
+        != QLatin1String("pending")) {
+        return;
+    }
+    record.json.insert(QStringLiteral("status"), QStringLiteral("running"));
+    record.json.insert(QStringLiteral("startedAt"), timestamp());
+    publishCommand(commandId);
+    if (m_sceneExecutor)
+        m_sceneExecutor->start(commandId, record.sceneName, record.sceneTimeoutMs);
+}
+
+void CommandManager::onSceneFinished(const QString &requestId,
+                                     bool ok,
+                                     const QJsonObject &result,
+                                     const QString &errorMessage,
+                                     bool timedOut)
+{
+    auto it = m_commands.find(requestId);
+    if (it == m_commands.constEnd() || !it->scene)
+        return;
+    CommandRecord &record = it.value();
+    record.json.insert(QStringLiteral("finishedAt"), timestamp());
+    if (ok) {
+        record.json.insert(QStringLiteral("status"), QStringLiteral("done"));
+        if (!result.isEmpty())
+            record.json.insert(QStringLiteral("result"), result);
+    } else {
+        record.json.insert(QStringLiteral("status"),
+                           timedOut ? QStringLiteral("timeout") : QStringLiteral("failed"));
+        const QString message = errorMessage.trimmed().isEmpty()
+            ? QStringLiteral("Échec de la scène")
+            : errorMessage;
+        record.json.insert(QStringLiteral("error"),
+                           errorObject(timedOut ? QStringLiteral("command_timeout")
+                                                : QStringLiteral("internal_error"),
+                                       message));
+    }
+    publishCommand(requestId);
 }
 
 void CommandManager::launchNextBatchItem(const QString &commandId)

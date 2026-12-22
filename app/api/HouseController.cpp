@@ -1,12 +1,16 @@
 #include "HouseController.h"
 
 #include "ApiErrors.h"
+#include "CommandManager.h"
 #include "HouseAdapter.h"
 #include "HttpRouter.h"
+#include "IdempotencyStore.h"
 
 #include <QHttpServerRequest>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QUrlQuery>
 
 namespace {
@@ -75,11 +79,38 @@ void HouseController::registerRoutes(HttpRouter &router)
     router.route(QStringLiteral("/api/v1/scenes"), QHttpServerRequest::Method::Get,
                  QStringLiteral("lecture"),
                  [this](const ApiRequestContext &context) { return listScenes(context); });
+
+    HttpRouter::Options sceneOptions;
+    sceneOptions.pilotageRateLimit = true;
+    router.route(QStringLiteral("/api/v1/scenes/{sceneId}/run"),
+                 QHttpServerRequest::Method::Post, QStringLiteral("pilotage"),
+                 [this](const ApiRequestContext &context) { return runScene(context); },
+                 sceneOptions);
 }
 
 HouseAdapter *HouseController::adapter() const
 {
     return m_adapter;
+}
+
+void HouseController::setCommandManager(CommandManager *manager)
+{
+    m_commandManager = manager;
+}
+
+CommandManager *HouseController::commandManager() const
+{
+    return m_commandManager;
+}
+
+void HouseController::setIdempotencyStore(IdempotencyStore *store)
+{
+    m_idempotency = store;
+}
+
+IdempotencyStore *HouseController::idempotencyStore() const
+{
+    return m_idempotency;
 }
 
 QHttpServerResponse HouseController::unavailable(const ApiRequestContext &context) const
@@ -185,4 +216,106 @@ QHttpServerResponse HouseController::listScenes(const ApiRequestContext &context
     QJsonObject body;
     body.insert(QStringLiteral("items"), items);
     return QHttpServerResponse(body);
+}
+
+QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
+{
+    if (!m_adapter || !m_adapter->hasData())
+        return unavailable(context);
+    if (!m_commandManager) {
+        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
+                                   QStringLiteral("Service domotique indisponible"),
+                                   context.requestId);
+    }
+
+    const QString sceneId =
+        context.pathParams.value(QStringLiteral("sceneId")).trimmed();
+    if (sceneId.isEmpty())
+        return ApiErrors::notFound(context.requestId);
+    QJsonObject scene;
+    for (const QJsonObject &candidate : m_adapter->scenes()) {
+        if (candidate.value(QStringLiteral("sceneId")).toString() == sceneId) {
+            scene = candidate;
+            break;
+        }
+    }
+    if (scene.isEmpty())
+        return ApiErrors::notFound(context.requestId);
+
+    // Confirmation obligatoire pour une scène à risque. Contrôlée avant
+    // l'idempotence : un rejeu sans en-tête ne contourne pas X-Confirm.
+    const bool risky = scene.value(QStringLiteral("requiresConfirmation")).toBool()
+        || scene.value(QStringLiteral("riskLevel")).toString() == QLatin1String("high");
+    if (risky && !context.confirmed) {
+        return ApiErrors::response(
+            422, QStringLiteral("confirmation_required"),
+            QStringLiteral("En-tête X-Confirm: true obligatoire pour cette scène"),
+            context.requestId);
+    }
+
+    const bool hasKey = context.hasIdempotencyKey() && m_idempotency != nullptr;
+    QByteArray fingerprint;
+    if (hasKey) {
+        const QByteArray canonical =
+            context.body.trimmed().isEmpty() ? QByteArrayLiteral("{}") : context.body;
+        fingerprint = IdempotencyStore::fingerprint(canonical);
+        const IdempotencyStore::Lookup lookup = m_idempotency->lookup(
+            context.identity.tokenId, context.idempotencyKey, fingerprint);
+        if (lookup.outcome == IdempotencyStore::Outcome::Conflict) {
+            return ApiErrors::response(409, QStringLiteral("idempotency_conflict"),
+                                       QStringLiteral("Même clé d'idempotence avec un autre corps"),
+                                       context.requestId);
+        }
+        if (lookup.outcome == IdempotencyStore::Outcome::Hit) {
+            return QHttpServerResponse(
+                lookup.mimeType, lookup.body,
+                static_cast<QHttpServerResponse::StatusCode>(lookup.httpStatus));
+        }
+    }
+
+    auto finalize = [this, &context, hasKey, &fingerprint](QHttpServerResponse response) {
+        if (hasKey) {
+            QByteArray mimeType = response.mimeType();
+            if (mimeType.isEmpty())
+                mimeType = QByteArrayLiteral("application/json");
+            m_idempotency->store(context.identity.tokenId, context.idempotencyKey,
+                                 fingerprint, static_cast<int>(response.statusCode()),
+                                 mimeType, response.data());
+        }
+        return response;
+    };
+
+    // Corps facultatif : absent ou objet JSON avec params facultatif objet.
+    QJsonObject requestObject;
+    if (!context.body.trimmed().isEmpty()) {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(context.body, &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            QJsonObject details;
+            details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
+            return finalize(ApiErrors::validationFailed(context.requestId, details));
+        }
+        requestObject = document.object();
+    }
+    QJsonObject params;
+    const QJsonValue paramsValue = requestObject.value(QStringLiteral("params"));
+    if (!paramsValue.isUndefined() && !paramsValue.isNull()) {
+        if (!paramsValue.isObject()) {
+            QJsonObject details;
+            details.insert(QStringLiteral("params"), QStringLiteral("Objet attendu"));
+            return finalize(ApiErrors::validationFailed(context.requestId, details));
+        }
+        params = paramsValue.toObject();
+    }
+
+    const CommandManager::SubmitResult result = m_commandManager->submitScene(
+        sceneId, scene.value(QStringLiteral("name")).toString(),
+        context.identity.tokenId, params);
+    if (!result.ok) {
+        return finalize(ApiErrors::response(result.httpStatus, result.errorCode,
+                                            result.errorMessage, context.requestId,
+                                            result.details));
+    }
+    return finalize(QHttpServerResponse(result.command,
+                                        QHttpServerResponse::StatusCode::Accepted));
 }
