@@ -14,6 +14,8 @@ class QHttpServer;
 class ActionController;
 class ActionRegistry;
 class AuditController;
+class CommandController;
+class CommandManager;
 class EventBus;
 class WsHub;
 class WsTicketStore;
@@ -105,6 +107,8 @@ public:
     CameraController *cameraController() const;
     ActionRegistry *actionRegistry() const;
     ActionController *actionController() const;
+    CommandManager *commandManager() const;
+    CommandController *commandController() const;
 
 signals:
     void started(quint16 port);
@@ -133,6 +137,8 @@ private:
     std::unique_ptr<CameraController> m_cameraController;
     std::unique_ptr<ActionRegistry> m_actionRegistry;
     std::unique_ptr<ActionController> m_actionController;
+    std::unique_ptr<CommandManager> m_commandManager;
+    std::unique_ptr<CommandController> m_commandController;
     ApiConfig m_config;
     QString m_configPath;
     ServiceRegistry *m_serviceRegistry = nullptr;

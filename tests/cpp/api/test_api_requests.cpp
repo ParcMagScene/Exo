@@ -189,7 +189,7 @@ struct RequestServer {
         HttpRouter *router = module.router();
         const bool routesOk =
             router->route(
-                QStringLiteral("/api/v1/commands"), QHttpServerRequest::Method::Post,
+                QStringLiteral("/api/v1/test/commands"), QHttpServerRequest::Method::Post,
                 QStringLiteral("pilotage"),
                 [this](const ApiRequestContext &context) {
                     ++(*commandCalls);
@@ -203,7 +203,7 @@ struct RequestServer {
                 },
                 HttpRouter::Options{ true, false })
             && router->route(
-                QStringLiteral("/api/v1/scenes/{sceneId}/run"),
+                QStringLiteral("/api/v1/test/scenes/{sceneId}/run"),
                 QHttpServerRequest::Method::Post, QStringLiteral("pilotage"),
                 [this](const ApiRequestContext &context) {
                     ++(*sceneCalls);
@@ -348,18 +348,18 @@ void TestApiRequests::testAuthenticationAndRoles()
 
     // Action de pilotage : lecture refusée, pilotage et administration acceptées.
     const HttpResult lectureCommand =
-        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/commands"),
+        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/test/commands"),
                     QByteArrayLiteral("{}"), bearerHeaders(server.lectureToken));
     QCOMPARE(lectureCommand.status, 403);
     QCOMPARE(errorCode(lectureCommand.json), QStringLiteral("forbidden"));
     const HttpResult pilotageCommand =
-        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/commands"),
+        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/test/commands"),
                     QByteArrayLiteral("{}"), bearerHeaders(server.pilotageToken));
     QCOMPARE(pilotageCommand.status, 200);
     QCOMPARE(pilotageCommand.json.value(QStringLiteral("role")).toString(),
              QStringLiteral("pilotage"));
     const HttpResult adminCommand =
-        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/commands"),
+        httpRequest(server.port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/test/commands"),
                     QByteArrayLiteral("{}"), bearerHeaders(server.adminToken));
     QCOMPARE(adminCommand.status, 200);
     QCOMPARE(adminCommand.json.value(QStringLiteral("role")).toString(),
@@ -477,14 +477,14 @@ void TestApiRequests::testSC03BodyTooLarge()
     // Exactement 1 Mo : accepté par la limite de taille.
     const QByteArray atLimit(1048576, 'a');
     const HttpResult accepted = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                            QStringLiteral("/api/v1/commands"), atLimit,
+                                            QStringLiteral("/api/v1/test/commands"), atLimit,
                                             pilotage);
     QCOMPARE(accepted.status, 200);
 
     // 1 Mo + 1 octet : 413 payload_too_large au format JSON.
     const QByteArray tooLarge(1048576 + 1, 'b');
     const HttpResult refused = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                           QStringLiteral("/api/v1/commands"), tooLarge,
+                                           QStringLiteral("/api/v1/test/commands"), tooLarge,
                                            pilotage);
     QCOMPARE(refused.status, 413);
     QVERIFY(refused.contentType.startsWith("application/json"));
@@ -511,7 +511,7 @@ void TestApiRequests::testIdempotencyKeyValidation()
     Headers withKey = pilotage;
     withKey.append({ QByteArrayLiteral("Idempotency-Key"), QByteArrayLiteral("cmd-cle-0001") });
     HttpResult result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                    QStringLiteral("/api/v1/commands"), QByteArrayLiteral("{}"),
+                                    QStringLiteral("/api/v1/test/commands"), QByteArrayLiteral("{}"),
                                     withKey);
     QCOMPARE(result.status, 200);
     QCOMPARE(result.json.value(QStringLiteral("idempotencyKey")).toString(),
@@ -519,7 +519,7 @@ void TestApiRequests::testIdempotencyKeyValidation()
 
     // Sans en-tête : clé vide.
     result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                         QStringLiteral("/api/v1/commands"), QByteArrayLiteral("{}"), pilotage);
+                         QStringLiteral("/api/v1/test/commands"), QByteArrayLiteral("{}"), pilotage);
     QCOMPARE(result.status, 200);
     QVERIFY(result.json.value(QStringLiteral("idempotencyKey")).toString().isEmpty());
 
@@ -529,7 +529,7 @@ void TestApiRequests::testIdempotencyKeyValidation()
         Headers headers = pilotage;
         headers.append({ QByteArrayLiteral("Idempotency-Key"), key });
         result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                             QStringLiteral("/api/v1/commands"), QByteArrayLiteral("{}"), headers);
+                             QStringLiteral("/api/v1/test/commands"), QByteArrayLiteral("{}"), headers);
         QCOMPARE(result.status, 200);
         QCOMPARE(result.json.value(QStringLiteral("idempotencyKey")).toVariant().toByteArray(),
                  key);
@@ -547,7 +547,7 @@ void TestApiRequests::testIdempotencyKeyValidation()
         Headers headers = pilotage;
         headers.append({ QByteArrayLiteral("Idempotency-Key"), key });
         result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                             QStringLiteral("/api/v1/commands"), QByteArrayLiteral("{}"), headers);
+                             QStringLiteral("/api/v1/test/commands"), QByteArrayLiteral("{}"), headers);
         QCOMPARE(result.status, 422);
         QCOMPARE(errorCode(result.json), QStringLiteral("validation_failed"));
         QVERIFY(errorDetails(result.json).contains(QStringLiteral("Idempotency-Key")));
@@ -566,7 +566,7 @@ void TestApiRequests::testXConfirmHeader()
 
     // Sans en-tête : 422 confirmation_required, aucune exécution.
     HttpResult result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                    QStringLiteral("/api/v1/scenes/scene-nuit/run"),
+                                    QStringLiteral("/api/v1/test/scenes/scene-nuit/run"),
                                     QByteArrayLiteral("{}"), pilotage);
     QCOMPARE(result.status, 422);
     QCOMPARE(errorCode(result.json), QStringLiteral("confirmation_required"));
@@ -579,7 +579,7 @@ void TestApiRequests::testXConfirmHeader()
         Headers headers = pilotage;
         headers.append({ QByteArrayLiteral("X-Confirm"), value });
         result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                             QStringLiteral("/api/v1/scenes/scene-nuit/run"),
+                             QStringLiteral("/api/v1/test/scenes/scene-nuit/run"),
                              QByteArrayLiteral("{}"), headers);
         QCOMPARE(result.status, 422);
         QCOMPARE(errorCode(result.json), QStringLiteral("confirmation_required"));
@@ -587,7 +587,7 @@ void TestApiRequests::testXConfirmHeader()
 
     // Un champ dans le corps ne confirme pas.
     result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                         QStringLiteral("/api/v1/scenes/scene-nuit/run"),
+                         QStringLiteral("/api/v1/test/scenes/scene-nuit/run"),
                          QByteArrayLiteral("{\"confirm\":true}"), pilotage);
     QCOMPARE(result.status, 422);
     QCOMPARE(errorCode(result.json), QStringLiteral("confirmation_required"));
@@ -597,7 +597,7 @@ void TestApiRequests::testXConfirmHeader()
     Headers confirmed = pilotage;
     confirmed.append({ QByteArrayLiteral("X-Confirm"), QByteArrayLiteral("true") });
     result = httpRequest(server.port, QByteArrayLiteral("POST"),
-                         QStringLiteral("/api/v1/scenes/scene-nuit/run"),
+                         QStringLiteral("/api/v1/test/scenes/scene-nuit/run"),
                          QByteArrayLiteral("{}"), confirmed);
     QCOMPARE(result.status, 200);
     QCOMPARE(result.json.value(QStringLiteral("sceneId")).toString(),
@@ -616,13 +616,13 @@ void TestApiRequests::testPilotageRateLimit()
 
     for (int attempt = 0; attempt < 3; ++attempt) {
         const HttpResult ok = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                          QStringLiteral("/api/v1/commands"),
+                                          QStringLiteral("/api/v1/test/commands"),
                                           QByteArrayLiteral("{}"), pilotage);
         QCOMPARE(ok.status, 200);
     }
 
     const HttpResult blocked = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                           QStringLiteral("/api/v1/commands"),
+                                           QStringLiteral("/api/v1/test/commands"),
                                            QByteArrayLiteral("{}"), pilotage);
     QCOMPARE(blocked.status, 429);
     QVERIFY(blocked.contentType.startsWith("application/json"));
@@ -639,7 +639,7 @@ void TestApiRequests::testPilotageRateLimit()
         QStringLiteral("mobile-02"));
     QVERIFY(other.ok);
     const HttpResult otherOk = httpRequest(server.port, QByteArrayLiteral("POST"),
-                                           QStringLiteral("/api/v1/commands"),
+                                           QStringLiteral("/api/v1/test/commands"),
                                            QByteArrayLiteral("{}"),
                                            bearerHeaders(other.plainToken));
     QCOMPARE(otherOk.status, 200);

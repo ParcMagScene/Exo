@@ -3,6 +3,8 @@
 #include "ActionController.h"
 #include "ActionRegistry.h"
 #include "AuditController.h"
+#include "CommandController.h"
+#include "CommandManager.h"
 #include "AuditLog.h"
 #include "CameraAdapter.h"
 #include "CameraController.h"
@@ -194,6 +196,14 @@ bool ApiModule::start(const QString &configPath)
     m_actionController = std::make_unique<ActionController>(m_actionRegistry.get());
     m_actionController->registerRoutes(*m_router);
 
+    // Commandes (T-20) : envoi aux appareils, lots, délais et événements.
+    m_commandManager = std::make_unique<CommandManager>(m_eventBus.get(),
+                                                         m_houseAdapter.get());
+    if (m_homeGraphEnabled)
+        m_commandManager->setHomeGraphUrl(m_homeGraphUrl);
+    m_commandController = std::make_unique<CommandController>(m_commandManager.get());
+    m_commandController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -235,7 +245,7 @@ bool ApiModule::start(const QString &configPath)
     // cache de HouseAdapter. Aucune sonde réseau ici : le snapshot doit
     // rester immédiat et ne pas bloquer le battement de cœur.
     m_wsHub->setSnapshotProvider(
-        [this](const QStringList &topics, const ApiAuth::Identity &) {
+        [this](const QStringList &topics, const ApiAuth::Identity &identity) {
             QJsonObject data;
             for (const QString &topic : topics) {
                 if (topic == QLatin1String("house") && m_houseAdapter) {
@@ -260,6 +270,9 @@ bool ApiModule::start(const QString &configPath)
                     data.insert(topic, m_cameraAdapter->camerasSnapshot());
                 } else if (topic.startsWith(QLatin1String("camera:")) && m_cameraAdapter) {
                     data.insert(topic, m_cameraAdapter->camera(topic.mid(7)));
+                } else if (topic.startsWith(QLatin1String("command:")) && m_commandManager) {
+                    data.insert(topic,
+                                m_commandManager->command(topic.mid(8), identity.tokenId));
                 } else {
                     data.insert(topic, QJsonObject());
                 }
@@ -314,6 +327,8 @@ void ApiModule::stop()
     m_cameraAdapter.reset();
     m_actionController.reset();
     m_actionRegistry.reset();
+    m_commandController.reset();
+    m_commandManager.reset();
     m_eventBus.reset();
     // Le destructeur de QHttpServer ferme le serveur et son QTcpServer enfant.
     m_server.reset();
@@ -460,4 +475,14 @@ ActionRegistry *ApiModule::actionRegistry() const
 ActionController *ApiModule::actionController() const
 {
     return m_actionController.get();
+}
+
+CommandManager *ApiModule::commandManager() const
+{
+    return m_commandManager.get();
+}
+
+CommandController *ApiModule::commandController() const
+{
+    return m_commandController.get();
 }
