@@ -487,6 +487,63 @@ CommandManager::SubmitResult CommandManager::submitBatch(const QJsonObject &requ
         return failure(422, QStringLiteral("validation_failed"),
                        QStringLiteral("Requête invalide"), details);
 
+    return submitItemsBatch(QStringLiteral("batch"), QStringLiteral("batch"), mode,
+                            items, tokenId);
+}
+
+CommandManager::SubmitResult CommandManager::submitGroup(const QString &groupId,
+                                                         const QJsonArray &items,
+                                                         const QString &tokenId)
+{
+    const QString id = groupId.trimmed();
+    if (id.isEmpty())
+        return failure(404, QStringLiteral("not_found"),
+                       QStringLiteral("Ressource inconnue"));
+
+    QJsonObject details;
+    if (items.size() < kMinBatchItems || items.size() > kMaxBatchItems) {
+        details.insert(QStringLiteral("items"),
+                       QStringLiteral("1 à 50 commandes attendues"));
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"), details);
+    }
+
+    QList<Request> parsedItems;
+    for (int index = 0; index < items.size(); ++index) {
+        const QJsonValue value = items.at(index);
+        if (!value.isObject()) {
+            details.insert(QStringLiteral("items[%1]").arg(index),
+                           QStringLiteral("Objet attendu"));
+            parsedItems.append(Request());
+            continue;
+        }
+        Request item;
+        QJsonObject itemDetails;
+        if (!validateRequestObject(value.toObject(), &item, &itemDetails)) {
+            for (auto it = itemDetails.constBegin(); it != itemDetails.constEnd(); ++it) {
+                details.insert(QStringLiteral("items[%1].%2").arg(index).arg(it.key()),
+                               it.value().toString());
+            }
+            parsedItems.append(Request());
+            continue;
+        }
+        parsedItems.append(item);
+    }
+    if (!details.isEmpty()) {
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"), details);
+    }
+
+    return submitItemsBatch(QStringLiteral("group:") + id, QStringLiteral("run"),
+                            QStringLiteral("parallel"), parsedItems, tokenId);
+}
+
+CommandManager::SubmitResult CommandManager::submitItemsBatch(const QString &target,
+                                                              const QString &action,
+                                                              const QString &mode,
+                                                              const QList<Request> &items,
+                                                              const QString &tokenId)
+{
     if (!subsystemReady())
         return failure(503, QStringLiteral("subsystem_unavailable"),
                        QStringLiteral("Service domotique indisponible"));
@@ -495,8 +552,8 @@ CommandManager::SubmitResult CommandManager::submitBatch(const QJsonObject &requ
     QJsonObject command;
     command.insert(QStringLiteral("commandId"), commandId);
     command.insert(QStringLiteral("status"), QStringLiteral("pending"));
-    command.insert(QStringLiteral("target"), QStringLiteral("batch"));
-    command.insert(QStringLiteral("action"), QStringLiteral("batch"));
+    command.insert(QStringLiteral("target"), target);
+    command.insert(QStringLiteral("action"), action);
     command.insert(QStringLiteral("createdAt"), timestamp());
 
     CommandRecord record;

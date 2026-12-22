@@ -11,6 +11,9 @@
 #include "EventBus.h"
 #include "FloorplanAdapter.h"
 #include "FloorplanController.h"
+#include "GroupController.h"
+#include "GroupExecutor.h"
+#include "GroupStore.h"
 #include "HealthAdapter.h"
 #include "HealthController.h"
 #include "HouseAdapter.h"
@@ -210,6 +213,18 @@ bool ApiModule::start(const QString &configPath)
         m_houseController->setIdempotencyStore(m_commandController->idempotencyStore());
     }
 
+    // Groupes (T-23) : stockage persistant config/api/groups.json et exécution
+    // par le moteur de commandes avec résultat par élément.
+    m_groupStore = std::make_unique<GroupStore>(loadedConfig.groupsFile());
+    QString groupsError;
+    if (!m_groupStore->load(&groupsError) && !groupsError.isEmpty())
+        qCWarning(lcApiModule) << "Groupes non chargés :" << groupsError;
+    m_groupExecutor = std::make_unique<GroupExecutor>(m_commandManager.get());
+    m_groupController = std::make_unique<GroupController>(
+        m_groupStore.get(), m_groupExecutor.get(), m_eventBus.get(),
+        m_commandController->idempotencyStore());
+    m_groupController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -276,6 +291,10 @@ bool ApiModule::start(const QString &configPath)
                     data.insert(topic, m_cameraAdapter->camerasSnapshot());
                 } else if (topic.startsWith(QLatin1String("camera:")) && m_cameraAdapter) {
                     data.insert(topic, m_cameraAdapter->camera(topic.mid(7)));
+                } else if (topic == QLatin1String("groups") && m_groupStore) {
+                    QJsonObject snapshot;
+                    snapshot.insert(QStringLiteral("items"), m_groupStore->groupsJson());
+                    data.insert(topic, snapshot);
                 } else if (topic.startsWith(QLatin1String("command:")) && m_commandManager) {
                     data.insert(topic,
                                 m_commandManager->command(topic.mid(8), identity.tokenId));
@@ -333,6 +352,9 @@ void ApiModule::stop()
     m_cameraAdapter.reset();
     m_actionController.reset();
     m_actionRegistry.reset();
+    m_groupController.reset();
+    m_groupExecutor.reset();
+    m_groupStore.reset();
     m_commandController.reset();
     m_commandManager.reset();
     m_eventBus.reset();
@@ -491,4 +513,19 @@ CommandManager *ApiModule::commandManager() const
 CommandController *ApiModule::commandController() const
 {
     return m_commandController.get();
+}
+
+GroupStore *ApiModule::groupStore() const
+{
+    return m_groupStore.get();
+}
+
+GroupExecutor *ApiModule::groupExecutor() const
+{
+    return m_groupExecutor.get();
+}
+
+GroupController *ApiModule::groupController() const
+{
+    return m_groupController.get();
 }

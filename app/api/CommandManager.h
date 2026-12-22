@@ -79,6 +79,11 @@ public:
     // pending ; l'exécution démarre juste après (boucle d'événements).
     SubmitResult submit(const QJsonObject &requestBody, const QString &tokenId);
     SubmitResult submitBatch(const QJsonObject &requestBody, const QString &tokenId);
+    // Lance un groupe existant (T-23) : commande target group:<groupId>,
+    // action run, un résultat par élément (statut global partial si échec).
+    SubmitResult submitGroup(const QString &groupId,
+                             const QJsonArray &items,
+                             const QString &tokenId);
     // Lance une scène existante (T-22) : commande target scene:<sceneId>,
     // action run, exécution par run_scenario du service domotique.
     SubmitResult submitScene(const QString &sceneId,
@@ -127,6 +132,11 @@ private:
         QTimer *timer = nullptr;
     };
 
+    SubmitResult submitItemsBatch(const QString &target,
+                                  const QString &action,
+                                  const QString &mode,
+                                  const QList<Request> &items,
+                                  const QString &tokenId);
     SubmitResult failure(int status,
                          const QString &code,
                          const QString &message,

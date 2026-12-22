@@ -240,6 +240,12 @@ add_executable(test_api_health
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -351,6 +357,12 @@ add_executable(test_api_requests
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -441,6 +453,12 @@ add_executable(test_api_token_routes
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -531,6 +549,12 @@ add_executable(test_api_audit
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -617,6 +641,12 @@ add_executable(test_api_socle
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -718,6 +748,12 @@ add_executable(test_api_ws_hub
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
@@ -826,6 +862,12 @@ add_executable(test_api_ws
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -911,6 +953,12 @@ add_executable(test_api_house
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -997,6 +1045,12 @@ add_executable(test_api_plan_reseau_cameras
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -1084,6 +1138,12 @@ add_executable(test_api_action_registry
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -1171,6 +1231,12 @@ add_executable(test_api_commands
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -1258,6 +1324,12 @@ add_executable(test_api_idempotency
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -1345,6 +1417,12 @@ add_executable(test_api_scenes
     ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
     ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
@@ -1361,6 +1439,98 @@ target_include_directories(test_api_scenes PRIVATE
 target_link_libraries(test_api_scenes PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_scenes COMMAND test_api_scenes)
 set_tests_properties(test_api_scenes PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+add_executable(test_api_groups
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_groups.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/IdempotencyStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ActionRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ActionRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/api/ActionController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ActionController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CommandManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CommandManager.h
+    ${CMAKE_SOURCE_DIR}/app/api/CommandController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CommandController.h
+    ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/GroupController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_groups PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_groups PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+)
+target_link_libraries(test_api_groups PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_groups COMMAND test_api_groups)
+set_tests_properties(test_api_groups PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

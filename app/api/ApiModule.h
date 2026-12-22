@@ -16,6 +16,9 @@ class ActionRegistry;
 class AuditController;
 class CommandController;
 class CommandManager;
+class GroupController;
+class GroupExecutor;
+class GroupStore;
 class EventBus;
 class WsHub;
 class WsTicketStore;
@@ -109,6 +112,9 @@ public:
     ActionController *actionController() const;
     CommandManager *commandManager() const;
     CommandController *commandController() const;
+    GroupStore *groupStore() const;
+    GroupExecutor *groupExecutor() const;
+    GroupController *groupController() const;
 
 signals:
     void started(quint16 port);
@@ -139,6 +145,9 @@ private:
     std::unique_ptr<ActionController> m_actionController;
     std::unique_ptr<CommandManager> m_commandManager;
     std::unique_ptr<CommandController> m_commandController;
+    std::unique_ptr<GroupStore> m_groupStore;
+    std::unique_ptr<GroupExecutor> m_groupExecutor;
+    std::unique_ptr<GroupController> m_groupController;
     ApiConfig m_config;
     QString m_configPath;
     ServiceRegistry *m_serviceRegistry = nullptr;

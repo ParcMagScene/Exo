@@ -66,6 +66,9 @@ set(SOURCES
     app/api/CommandController.cpp
     app/api/IdempotencyStore.cpp
     app/api/SceneExecutor.cpp
+    app/api/GroupStore.cpp
+    app/api/GroupExecutor.cpp
+    app/api/GroupController.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -173,6 +176,9 @@ set(HEADERS
     app/api/CommandController.h
     app/api/IdempotencyStore.h
     app/api/SceneExecutor.h
+    app/api/GroupStore.h
+    app/api/GroupExecutor.h
+    app/api/GroupController.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h
