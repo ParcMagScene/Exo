@@ -1,0 +1,15 @@
+# Modele de configuration go2rtc (T-28).
+# Copie d'execution : cache/go2rtc/go2rtc.yaml. Aucun identifiant camera ici.
+
+api:
+  listen: "127.0.0.1:1984"
+
+rtsp:
+  listen: "127.0.0.1:8554"
+
+webrtc:
+  listen: ":8555"
+  candidates:
+    - "192.168.1.40:8555"
+
+streams:

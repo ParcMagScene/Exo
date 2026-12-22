@@ -2087,4 +2087,23 @@ set_tests_properties(test_api_actions PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )
 
+# -- Passerelle video locale go2rtc (T-28) : MediaGatewayClient --
+add_executable(test_api_media_gateway
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_media_gateway.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/MediaGatewayClient.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/MediaGatewayClient.h
+)
+target_compile_definitions(test_api_media_gateway PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_media_gateway PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app
+)
+target_link_libraries(test_api_media_gateway PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME test_api_media_gateway COMMAND test_api_media_gateway)
+set_tests_properties(test_api_media_gateway PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
 # -- Commandes du plan 2D (T-25, CM-14 à CM-16) : FloorplanCommandController --
