@@ -751,6 +751,43 @@ CommandManager::SubmitResult CommandManager::submitScene(const QString &sceneId,
     return result;
 }
 
+CommandManager::SubmitResult CommandManager::submitFloorplan(
+    const QString &floorId,
+    const QString &action,
+    const QJsonObject &result,
+    const QString &tokenId)
+{
+    const QString floor = floorId.trimmed();
+    if (floor.isEmpty() || action.trimmed().isEmpty())
+        return failure(422, QStringLiteral("validation_failed"),
+                       QStringLiteral("Requête invalide"));
+
+    const QString commandId = nextCommandId();
+    const QString now = timestamp();
+    QJsonObject command;
+    command.insert(QStringLiteral("commandId"), commandId);
+    command.insert(QStringLiteral("status"), QStringLiteral("done"));
+    command.insert(QStringLiteral("target"), QStringLiteral("floorplan:") + floor);
+    command.insert(QStringLiteral("action"), action);
+    command.insert(QStringLiteral("createdAt"), now);
+    command.insert(QStringLiteral("startedAt"), now);
+    command.insert(QStringLiteral("finishedAt"), now);
+    if (!result.isEmpty())
+        command.insert(QStringLiteral("result"), result);
+
+    CommandRecord record;
+    record.json = command;
+    record.tokenId = tokenId;
+    m_commands.insert(commandId, record);
+    publishCommand(commandId);
+
+    SubmitResult submitResult;
+    submitResult.ok = true;
+    submitResult.httpStatus = 202;
+    submitResult.command = command;
+    return submitResult;
+}
+
 QJsonObject CommandManager::command(const QString &commandId,
                                     const QString &tokenId) const
 {

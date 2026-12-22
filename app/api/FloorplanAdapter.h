@@ -21,7 +21,8 @@ class FloorPlanModel;
 // sujet floorplan:<floor>.
 //
 // Par défaut, le plan est chargé depuis config/floorplan.json (ou
-// EXO_FLOORPLAN_FILE). Aucun fichier n'est modifié par l'adaptateur.
+// EXO_FLOORPLAN_FILE). save() écrit le plan courant dans planPath, de
+// façon atomique, pour le conserver après un redémarrage.
 class FloorplanAdapter : public QObject
 {
     Q_OBJECT
@@ -47,6 +48,9 @@ public:
     // Charge le plan depuis planPath (sans événement) et branche les signaux
     // du modèle. Sans effet sur le journal d'événements.
     void load();
+    // Enregistre le plan courant dans planPath (écriture atomique).
+    // Retourne false si le fichier n'a pas pu être écrit.
+    bool save();
     bool isLoaded() const;
     int revision() const;
     QDateTime updatedAt() const;
@@ -55,6 +59,12 @@ public:
     // Modèle du plan. Toute modification (createItem, moveItem, setItemData,
     // deleteItem...) publie floorplan.updated.
     FloorPlanModel *model() const;
+
+    // Lot de modifications (applyScene) : pendant le lot, aucune version ni
+    // aucun événement n'est publié. endBatch() publie une seule paire
+    // floorplan.updated + floorplan.item.changed pour changedItemId.
+    void beginBatch();
+    void endBatch(const QString &changedItemId);
 
     // Schéma Floorplan du contrat OpenAPI.
     QJsonObject floorplanJson() const;
@@ -70,6 +80,7 @@ signals:
 
 private:
     void onItemChanged(const QString &itemId);
+    void onItemRemoved(const QString &itemId);
     void publishPlanUpdated(const QString &changedItemId);
 
     EventBus *m_eventBus = nullptr;
@@ -78,6 +89,7 @@ private:
     QString m_floorId = QStringLiteral("0");
     bool m_loaded = false;
     int m_revision = 0;
+    int m_batchDepth = 0;
     QDateTime m_updatedAt;
     std::function<QDateTime()> m_clock;
 };

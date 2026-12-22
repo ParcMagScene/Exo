@@ -1,6 +1,7 @@
 #include "FloorplanAdapter.h"
 
 #include "EventBus.h"
+#include "JsonFileStore.h"
 #include "floorplan/FloorPlanModel.h"
 
 #include <QFileInfo>
@@ -53,7 +54,7 @@ FloorplanAdapter::FloorplanAdapter(EventBus *eventBus, QObject *parent)
     connect(m_model, &FloorPlanModel::itemAdded, this,
             [this](const QString &id) { onItemChanged(id); });
     connect(m_model, &FloorPlanModel::itemRemoved, this,
-            [this](const QString &id) { onItemChanged(id); });
+            [this](const QString &id) { onItemRemoved(id); });
     connect(m_model, &FloorPlanModel::itemUpdated, this,
             [this](const QString &id) { onItemChanged(id); });
 }
@@ -116,6 +117,21 @@ void FloorplanAdapter::load()
     emit planChanged();
 }
 
+bool FloorplanAdapter::save()
+{
+    if (!m_model)
+        return false;
+    const QString path = m_planPath.trimmed();
+    if (path.isEmpty())
+        return false;
+    QString error;
+    if (!JsonFileStore::writeObject(path, m_model->exportJson(), &error)) {
+        qCWarning(lcFloorplanAdapter) << "Plan non enregistré :" << error;
+        return false;
+    }
+    return true;
+}
+
 bool FloorplanAdapter::isLoaded() const
 {
     return m_loaded;
@@ -140,6 +156,27 @@ QString FloorplanAdapter::version() const
 FloorPlanModel *FloorplanAdapter::model() const
 {
     return m_model;
+}
+
+void FloorplanAdapter::beginBatch()
+{
+    ++m_batchDepth;
+}
+
+void FloorplanAdapter::endBatch(const QString &changedItemId)
+{
+    if (m_batchDepth <= 0)
+        return;
+    if (--m_batchDepth > 0)
+        return;
+    if (changedItemId.isEmpty()) {
+        ++m_revision;
+        m_updatedAt = now();
+        emit planChanged();
+        publishPlanUpdated(QString());
+        return;
+    }
+    onItemChanged(changedItemId);
 }
 
 QJsonObject FloorplanAdapter::floorplanJson() const
@@ -283,10 +320,38 @@ QJsonObject FloorplanAdapter::itemToApi(const QVariantMap &item)
 
 void FloorplanAdapter::onItemChanged(const QString &itemId)
 {
+    if (m_batchDepth > 0)
+        return;
     ++m_revision;
     m_updatedAt = now();
     emit planChanged();
     publishPlanUpdated(itemId);
+    if (!m_eventBus || itemId.isEmpty())
+        return;
+    const QVariantMap item = m_model->getItemData(itemId);
+    const QJsonObject apiItem = itemToApi(item);
+    if (!apiItem.isEmpty()) {
+        QJsonObject data;
+        data.insert(QStringLiteral("item"), apiItem);
+        m_eventBus->publish(QStringLiteral("floorplan:") + m_floorId,
+                            QStringLiteral("floorplan.item.changed"), data);
+    }
+}
+
+void FloorplanAdapter::onItemRemoved(const QString &itemId)
+{
+    if (m_batchDepth > 0)
+        return;
+    ++m_revision;
+    m_updatedAt = now();
+    emit planChanged();
+    publishPlanUpdated(itemId);
+    if (!m_eventBus || itemId.isEmpty())
+        return;
+    QJsonObject data;
+    data.insert(QStringLiteral("itemId"), itemId);
+    m_eventBus->publish(QStringLiteral("floorplan:") + m_floorId,
+                        QStringLiteral("floorplan.item.removed"), data);
 }
 
 void FloorplanAdapter::publishPlanUpdated(const QString &changedItemId)

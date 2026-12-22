@@ -105,6 +105,12 @@ public:
                              const QString &tokenId,
                              const QJsonObject &params = QJsonObject(),
                              int timeoutMs = kDefaultSceneTimeoutMs);
+    // Enregistre une commande du plan 2D (T-25) : target floorplan:<floor>,
+    // action = commande, résultat immédiat (statut done).
+    SubmitResult submitFloorplan(const QString &floorId,
+                                 const QString &action,
+                                 const QJsonObject &result,
+                                 const QString &tokenId);
 
     // Commande visible seulement par le jeton qui l'a créée.
     QJsonObject command(const QString &commandId, const QString &tokenId) const;

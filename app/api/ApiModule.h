@@ -31,6 +31,7 @@ class HealthController;
 class HouseAdapter;
 class HouseController;
 class FloorplanAdapter;
+class FloorplanCommandController;
 class FloorplanController;
 class NetworkAdapter;
 class NetworkController;
@@ -107,6 +108,7 @@ public:
     HouseController *houseController() const;
     FloorplanAdapter *floorplanAdapter() const;
     FloorplanController *floorplanController() const;
+    FloorplanCommandController *floorplanCommandController() const;
     NetworkAdapter *networkAdapter() const;
     NetworkController *networkController() const;
     CameraAdapter *cameraAdapter() const;
@@ -143,6 +145,7 @@ private:
     std::unique_ptr<HouseController> m_houseController;
     std::unique_ptr<FloorplanAdapter> m_floorplanAdapter;
     std::unique_ptr<FloorplanController> m_floorplanController;
+    std::unique_ptr<FloorplanCommandController> m_floorplanCommandController;
     std::unique_ptr<NetworkAdapter> m_networkAdapter;
     std::unique_ptr<NetworkController> m_networkController;
     std::unique_ptr<CameraAdapter> m_cameraAdapter;

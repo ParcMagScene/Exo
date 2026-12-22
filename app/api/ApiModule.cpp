@@ -10,6 +10,7 @@
 #include "CameraController.h"
 #include "EventBus.h"
 #include "FloorplanAdapter.h"
+#include "FloorplanCommandController.h"
 #include "FloorplanController.h"
 #include "GroupController.h"
 #include "GroupExecutor.h"
@@ -240,6 +241,13 @@ bool ApiModule::start(const QString &configPath)
         m_commandController->idempotencyStore());
     m_macroController->registerRoutes(*m_router);
 
+    // Commandes du plan 2D (T-25) : création, modification, suppression
+    // d'éléments et application de scène, avec contrôle de version.
+    m_floorplanCommandController = std::make_unique<FloorplanCommandController>(
+        m_floorplanAdapter.get(), m_houseAdapter.get(),
+        m_commandController->idempotencyStore(), m_commandManager.get());
+    m_floorplanCommandController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -363,6 +371,7 @@ void ApiModule::stop()
         m_cameraAdapter->stop();
     m_houseController.reset();
     m_houseAdapter.reset();
+    m_floorplanCommandController.reset();
     m_floorplanController.reset();
     m_floorplanAdapter.reset();
     m_networkController.reset();
@@ -495,6 +504,11 @@ FloorplanAdapter *ApiModule::floorplanAdapter() const
 FloorplanController *ApiModule::floorplanController() const
 {
     return m_floorplanController.get();
+}
+
+FloorplanCommandController *ApiModule::floorplanCommandController() const
+{
+    return m_floorplanCommandController.get();
 }
 
 NetworkAdapter *ApiModule::networkAdapter() const
