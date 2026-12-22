@@ -11,6 +11,8 @@
 #include <memory>
 
 class QHttpServer;
+class ActionController;
+class ActionRegistry;
 class AuditController;
 class EventBus;
 class WsHub;
@@ -101,6 +103,8 @@ public:
     NetworkController *networkController() const;
     CameraAdapter *cameraAdapter() const;
     CameraController *cameraController() const;
+    ActionRegistry *actionRegistry() const;
+    ActionController *actionController() const;
 
 signals:
     void started(quint16 port);
@@ -127,6 +131,8 @@ private:
     std::unique_ptr<NetworkController> m_networkController;
     std::unique_ptr<CameraAdapter> m_cameraAdapter;
     std::unique_ptr<CameraController> m_cameraController;
+    std::unique_ptr<ActionRegistry> m_actionRegistry;
+    std::unique_ptr<ActionController> m_actionController;
     ApiConfig m_config;
     QString m_configPath;
     ServiceRegistry *m_serviceRegistry = nullptr;

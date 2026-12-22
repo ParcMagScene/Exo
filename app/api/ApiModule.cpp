@@ -1,5 +1,7 @@
 #include "ApiModule.h"
 
+#include "ActionController.h"
+#include "ActionRegistry.h"
 #include "AuditController.h"
 #include "AuditLog.h"
 #include "CameraAdapter.h"
@@ -186,6 +188,12 @@ bool ApiModule::start(const QString &configPath)
         m_cameraAdapter->setServiceUrl(m_cameraServiceUrl);
     m_cameraController->registerRoutes(*m_router);
 
+    // Catalogue des actions (T-19) : actions fixes des contrôleurs et actions
+    // des appareils déduites de leurs capacités.
+    m_actionRegistry = std::make_unique<ActionRegistry>(m_houseAdapter.get());
+    m_actionController = std::make_unique<ActionController>(m_actionRegistry.get());
+    m_actionController->registerRoutes(*m_router);
+
     // Appairage et routes des jetons (T-07, T-09).
     m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
     m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
@@ -304,6 +312,8 @@ void ApiModule::stop()
     m_networkAdapter.reset();
     m_cameraController.reset();
     m_cameraAdapter.reset();
+    m_actionController.reset();
+    m_actionRegistry.reset();
     m_eventBus.reset();
     // Le destructeur de QHttpServer ferme le serveur et son QTcpServer enfant.
     m_server.reset();
@@ -440,4 +450,14 @@ CameraAdapter *ApiModule::cameraAdapter() const
 CameraController *ApiModule::cameraController() const
 {
     return m_cameraController.get();
+}
+
+ActionRegistry *ApiModule::actionRegistry() const
+{
+    return m_actionRegistry.get();
+}
+
+ActionController *ApiModule::actionController() const
+{
+    return m_actionController.get();
 }
