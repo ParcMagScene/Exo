@@ -2137,4 +2137,29 @@ set_tests_properties(test_api_stream_sessions PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )
 
+# -- Vidéo (T-30) : capture JPEG et événements caméra.
+get_target_property(_video_base_sources test_api_stream_sessions SOURCES)
+set(_video_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_api_video.cpp
+)
+foreach(_source IN LISTS _video_base_sources)
+    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$")
+        list(APPEND _video_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_video ${_video_sources})
+target_compile_definitions(test_api_video PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_video PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+)
+target_link_libraries(test_api_video PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_video COMMAND test_api_video)
+set_tests_properties(test_api_video PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
 # -- Commandes du plan 2D (T-25, CM-14 à CM-16) : FloorplanCommandController --

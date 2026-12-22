@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
@@ -67,6 +68,10 @@ public:
     bool resolveStreamUrl(const QString &cameraId,
                           QString *sourceUrl,
                           QString *error) const;
+
+    // Capture une image JPEG unique côté serveur via l'action get_snapshot
+    // du service caméra. L'image n'est jamais journalisée.
+    bool captureSnapshot(const QString &cameraId, QByteArray *jpeg) const;
 
     // Conversions depuis le service caméra (statiques, testables).
     static QJsonObject cameraFromService(const QJsonObject &raw);

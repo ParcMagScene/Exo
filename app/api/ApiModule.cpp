@@ -206,6 +206,18 @@ bool ApiModule::start(const QString &configPath)
         m_mediaGatewayClient.get());
     m_streamSessionManager->setPublicBaseUrl(QUrl(loadedConfig.publicUrl()));
     m_streamSessionManager->setTtlSeconds(loadedConfig.streamSessionTtlSeconds());
+    connect(m_streamSessionManager.get(), &StreamSessionManager::sessionEnding,
+            this, [this](const QString &cameraId, const QString &sessionId,
+                         const QDateTime &expiresAt) {
+                if (!m_eventBus || cameraId.isEmpty() || sessionId.isEmpty())
+                    return;
+                QJsonObject data;
+                data.insert(QStringLiteral("sessionId"), sessionId);
+                data.insert(QStringLiteral("expiresAt"),
+                            expiresAt.toUTC().toString(Qt::ISODate));
+                m_eventBus->publish(QStringLiteral("camera:") + cameraId,
+                                    QStringLiteral("camera.session.ending"), data);
+            });
     m_streamSessionManager->start();
 
     m_cameraAdapter = std::make_unique<CameraAdapter>(m_eventBus.get());

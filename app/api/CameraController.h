@@ -10,6 +10,7 @@ class StreamSessionManager;
 
 // Routes des caméras (T-16 et T-29, contrat API v1) :
 //   GET    /api/v1/cameras (lecture)
+//   POST   /api/v1/cameras/{cameraId}/snapshot (lecture, JPEG)
 //   POST   /api/v1/cameras/{cameraId}/stream (lecture)
 //   DELETE /api/v1/cameras/{cameraId}/stream/{sessionId} (lecture)
 // La liste renvoie {items: [...]} au schéma Camera. Les sessions de flux
@@ -27,6 +28,7 @@ public:
     void setAuditLog(AuditLog *auditLog);
 
     QHttpServerResponse listCameras(const ApiRequestContext &context) const;
+    QHttpServerResponse createSnapshot(const ApiRequestContext &context);
     QHttpServerResponse createStream(const ApiRequestContext &context);
     QHttpServerResponse deleteStream(const ApiRequestContext &context);
 

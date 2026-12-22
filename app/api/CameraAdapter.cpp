@@ -339,6 +339,47 @@ bool CameraAdapter::resolveStreamUrl(const QString &cameraId,
     return true;
 }
 
+bool CameraAdapter::captureSnapshot(const QString &cameraId, QByteArray *jpeg) const
+{
+    if (jpeg)
+        jpeg->clear();
+    const SourceRef ref = m_sourceRefs.value(cameraId);
+    if (ref.serial.trimmed().isEmpty())
+        return false;
+    QJsonObject params;
+    params.insert(QStringLiteral("serial"), ref.serial);
+    params.insert(QStringLiteral("channel"), ref.channel);
+    QJsonObject data;
+    if (!requestServiceData(QStringLiteral("get_snapshot"), params,
+                            QStringLiteral("snapshot-request"), kServiceTimeoutMs,
+                            &data, nullptr)) {
+        return false;
+    }
+
+    const QString image = data.value(QStringLiteral("image")).toString().trimmed();
+    const QString prefix = QStringLiteral("data:image/jpeg;base64,");
+    if (!image.startsWith(prefix))
+        return false;
+    const QByteArray encoded = image.mid(prefix.size()).toLatin1();
+    constexpr int kMaxSnapshotBytes = 10 * 1024 * 1024;
+    if (encoded.isEmpty()
+        || encoded.size() > ((kMaxSnapshotBytes + 2) / 3) * 4 + 64) {
+        return false;
+    }
+    const QByteArray decoded =
+        QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+    static const QByteArray kJpegSoi("\xFF\xD8\xFF", 3);
+    static const QByteArray kJpegEoi("\xFF\xD9", 2);
+    if (decoded.size() <= kJpegSoi.size() + kJpegEoi.size()
+        || decoded.size() > kMaxSnapshotBytes || !decoded.startsWith(kJpegSoi)
+        || !decoded.endsWith(kJpegEoi)) {
+        return false;
+    }
+    if (jpeg)
+        *jpeg = decoded;
+    return true;
+}
+
 QJsonObject CameraAdapter::cameraFromService(const QJsonObject &raw)
 {
     const QString cameraId = stringField(raw, { QStringLiteral("cameraId"),

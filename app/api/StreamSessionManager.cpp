@@ -70,6 +70,7 @@ void StreamSessionManager::stop()
         m_sessions.erase(it);
         deleteStreamBestEffort(sessionId);
     }
+    m_endingAnnounced.clear();
 }
 
 QString StreamSessionManager::generateSessionId() const
@@ -199,11 +200,20 @@ void StreamSessionManager::purgeExpired()
     for (auto it = m_sessions.constBegin(); it != m_sessions.constEnd(); ++it) {
         const QString &sessionId = it.key();
         const Session &session = it.value();
-        if (!session.expiresAt.isValid() || current >= session.expiresAt.toUTC())
+        const QDateTime expiresAt = session.expiresAt.toUTC();
+        if (!session.expiresAt.isValid() || current >= expiresAt) {
             expired.append(sessionId);
+            continue;
+        }
+        if (!m_endingAnnounced.contains(sessionId)
+            && current >= expiresAt.addSecs(-kEndingNoticeSeconds)) {
+            m_endingAnnounced.insert(sessionId);
+            emit sessionEnding(session.cameraId, sessionId, expiresAt);
+        }
     }
     for (const QString &sessionId : expired) {
         m_sessions.remove(sessionId);
+        m_endingAnnounced.remove(sessionId);
         deleteStreamBestEffort(sessionId);
     }
 }
@@ -221,6 +231,7 @@ bool StreamSessionManager::close(const QString &cameraId,
     if (it.value().cameraId != cameraId || it.value().tokenId != tokenId)
         return false;
     m_sessions.remove(sessionId);
+    m_endingAnnounced.remove(sessionId);
     deleteStreamBestEffort(sessionId);
     return true;
 }

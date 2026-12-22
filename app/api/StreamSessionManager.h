@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QUrl>
 
@@ -32,6 +33,7 @@ public:
     static constexpr int kDefaultTtlSeconds = 60;
     static constexpr int kSessionsPerDevice = 2;
     static constexpr int kSessionsKiosk = 1;
+    static constexpr int kEndingNoticeSeconds = 5;
 
     enum class Outcome {
         Created,
@@ -76,6 +78,13 @@ public:
                const QString &sessionId,
                const QString &tokenId);
 
+signals:
+    // Émis une seule fois, kEndingNoticeSeconds avant l'expiration d'une
+    // session active. Aucune URL source ni playUrl dans les données.
+    void sessionEnding(const QString &cameraId,
+                       const QString &sessionId,
+                       const QDateTime &expiresAt);
+
 private:
     struct Session {
         QString cameraId;
@@ -98,4 +107,5 @@ private:
     std::function<QDateTime()> m_clock;
     QTimer *m_purgeTimer = nullptr;
     QHash<QString, Session> m_sessions;
+    QSet<QString> m_endingAnnounced;
 };

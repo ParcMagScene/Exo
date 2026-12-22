@@ -30,6 +30,9 @@ void CameraController::registerRoutes(HttpRouter &router)
     router.route(QStringLiteral("/api/v1/cameras"), QHttpServerRequest::Method::Get,
                  QStringLiteral("lecture"),
                  [this](const ApiRequestContext &context) { return listCameras(context); });
+    router.route(QStringLiteral("/api/v1/cameras/{cameraId}/snapshot"),
+                 QHttpServerRequest::Method::Post, QStringLiteral("lecture"),
+                 [this](const ApiRequestContext &context) { return createSnapshot(context); });
     router.route(QStringLiteral("/api/v1/cameras/{cameraId}/stream"),
                  QHttpServerRequest::Method::Post, QStringLiteral("lecture"),
                  [this](const ApiRequestContext &context) { return createStream(context); });
@@ -81,6 +84,36 @@ QHttpServerResponse CameraController::listCameras(const ApiRequestContext &conte
     QJsonObject body;
     body.insert(QStringLiteral("items"), items);
     return QHttpServerResponse(body);
+}
+
+QHttpServerResponse CameraController::createSnapshot(const ApiRequestContext &context)
+{
+    const QString cameraId = context.pathParams.value(QStringLiteral("cameraId")).trimmed();
+    if (cameraId.isEmpty() || !m_adapter)
+        return ApiErrors::notFound(context.requestId);
+    const QJsonObject camera = m_adapter->camera(cameraId);
+    if (camera.isEmpty())
+        return ApiErrors::notFound(context.requestId);
+
+    // Caméra privée : rôle administration exigé, même avec lecture ou pilotage.
+    if (camera.value(QStringLiteral("private")).toBool()
+        && context.identity.role != QLatin1String("administration")) {
+        return ApiErrors::response(
+            403, QStringLiteral("camera_private"),
+            QStringLiteral("Caméra privée : rôle administration exigé"),
+            context.requestId);
+    }
+    if (!camera.value(QStringLiteral("online")).toBool())
+        return ApiErrors::response(503, QStringLiteral("device_offline"),
+                                   QStringLiteral("Appareil hors ligne"),
+                                   context.requestId);
+
+    QByteArray jpeg;
+    if (!m_adapter->captureSnapshot(cameraId, &jpeg))
+        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
+                                   QStringLiteral("Capture indisponible"),
+                                   context.requestId);
+    return QHttpServerResponse(QByteArrayLiteral("image/jpeg"), jpeg);
 }
 
 QHttpServerResponse CameraController::createStream(const ApiRequestContext &context)
