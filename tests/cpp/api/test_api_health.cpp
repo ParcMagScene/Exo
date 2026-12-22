@@ -6,6 +6,7 @@
 #include "ServiceDescriptor.h"
 #include "ServiceRegistry.h"
 #include "ServiceState.h"
+#include "TokenStore.h"
 
 #include <QEventLoop>
 #include <QFile>
@@ -76,44 +77,12 @@ HttpResult httpGet(quint16 port, const QString &path, const Headers &headers = {
     return result;
 }
 
-HealthController::AuthOutcome testAuthorizer(const QHttpServerRequest &request,
-                                             const QString &requiredRole)
+Headers authHeaders(const QString &token)
 {
-    const QByteArray header = request.value("Authorization").trimmed();
-    if (!header.startsWith("Bearer "))
-        return HealthController::AuthOutcome::Unauthorized;
-
-    const QByteArray token = header.mid(7).trimmed();
-    QString role;
-    if (token == "jeton_lecture")
-        role = QStringLiteral("lecture");
-    else if (token == "jeton_pilotage")
-        role = QStringLiteral("pilotage");
-    else if (token == "jeton_administration")
-        role = QStringLiteral("administration");
-    else
-        return HealthController::AuthOutcome::Unauthorized;
-
-    if (requiredRole == QLatin1String("lecture")
-        && (role == QLatin1String("lecture") || role == QLatin1String("pilotage")
-            || role == QLatin1String("administration"))) {
-        return HealthController::AuthOutcome::Allowed;
-    }
-    if (requiredRole == QLatin1String("pilotage")
-        && (role == QLatin1String("pilotage") || role == QLatin1String("administration"))) {
-        return HealthController::AuthOutcome::Allowed;
-    }
-    if (requiredRole == QLatin1String("administration")
-        && role == QLatin1String("administration")) {
-        return HealthController::AuthOutcome::Allowed;
-    }
-    return HealthController::AuthOutcome::Forbidden;
+    return { { QByteArrayLiteral("Authorization"),
+               QByteArrayLiteral("Bearer ") + token.toLatin1() } };
 }
 
-const Headers kNoHeaders;
-const Headers kLectureHeaders = {
-    { QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer jeton_lecture") },
-};
 const Headers kInvalidHeaders = {
     { QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer jeton_invalide") },
 };
@@ -210,13 +179,19 @@ struct TestServer {
     ServiceRegistry registry;
     ApiModule module;
     quint16 port = 0;
+    QString lectureToken;
 
     ~TestServer()
     {
         module.stop();
     }
 
-    bool start(bool withAuthorizer)
+    Headers lectureHeaders() const
+    {
+        return authHeaders(lectureToken);
+    }
+
+    bool start()
     {
         port = freePort();
         if (port == 0 || !temp.isValid())
@@ -231,15 +206,25 @@ struct TestServer {
         QJsonObject api = root.value(QStringLiteral("api")).toObject();
         api.insert(QStringLiteral("port"), static_cast<int>(port));
         root.insert(QStringLiteral("api"), api);
+        QJsonObject storage = root.value(QStringLiteral("storage")).toObject();
+        storage.insert(QStringLiteral("tokensFile"),
+                       temp.filePath(QStringLiteral("tokens.json")));
+        storage.insert(QStringLiteral("auditDir"), temp.filePath(QStringLiteral("audit")));
+        root.insert(QStringLiteral("storage"), storage);
         const QString configPath = temp.filePath(QStringLiteral("api.json"));
         if (!JsonFileStore::writeObject(configPath, root, &error))
             return false;
 
         addAllServicesReady(registry);
         module.setServiceRegistry(&registry);
-        if (withAuthorizer)
-            module.setAuthorizer(testAuthorizer);
-        return module.start(configPath) && module.port() == port;
+        if (!(module.start(configPath) && module.port() == port))
+            return false;
+        const TokenStore::IssueResult lecture = module.tokenStore()->issueToken(
+            QStringLiteral("Platine"), QStringLiteral("panel"), QStringLiteral("lecture"));
+        if (!lecture.ok)
+            return false;
+        lectureToken = lecture.plainToken;
+        return true;
     }
 };
 
@@ -267,7 +252,7 @@ private slots:
 void TestApiHealth::testHealthLive()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
 
     const HttpResult result = httpGet(server.port, QStringLiteral("/health/live"));
     QCOMPARE(result.status, 200);
@@ -287,7 +272,7 @@ void TestApiHealth::testHealthLive()
 void TestApiHealth::testHealthReadyAllOk()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
 
     const HttpResult result = httpGet(server.port, QStringLiteral("/health/ready"));
     QCOMPARE(result.status, 200);
@@ -310,7 +295,7 @@ void TestApiHealth::testHealthReadyAllOk()
 void TestApiHealth::testHealthReadyDomotiqueStopped()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
 
     server.registry.setState(QStringLiteral("domotique"), Exo::ServiceState::Stopped);
     HttpResult result = httpGet(server.port, QStringLiteral("/health/ready"));
@@ -392,7 +377,7 @@ void TestApiHealth::testHealthReadyProbeDomotique()
 void TestApiHealth::testStatusAuth()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
 
     HttpResult result = httpGet(server.port, QStringLiteral("/api/v1/status"));
     QCOMPARE(result.status, 401);
@@ -406,13 +391,13 @@ void TestApiHealth::testStatusAuth()
     QCOMPARE(result.status, 401);
 
     // L'identifiant de requête fourni est repris dans l'erreur.
-    Headers withRequestId = kNoHeaders;
+    Headers withRequestId;
     withRequestId.append({ QByteArrayLiteral("X-Request-Id"), QByteArrayLiteral("req_test_abc") });
     result = httpGet(server.port, QStringLiteral("/api/v1/status"), withRequestId);
     QCOMPARE(result.status, 401);
     QCOMPARE(result.json.value(QStringLiteral("requestId")).toString(), QStringLiteral("req_test_abc"));
 
-    result = httpGet(server.port, QStringLiteral("/api/v1/status"), kLectureHeaders);
+    result = httpGet(server.port, QStringLiteral("/api/v1/status"), server.lectureHeaders());
     QCOMPARE(result.status, 200);
     QVERIFY(result.contentType.startsWith(QStringLiteral("application/json")));
     QCOMPARE(result.json.value(QStringLiteral("ready")).toBool(true), true);
@@ -428,7 +413,7 @@ void TestApiHealth::testStatusAuth()
 
     // Après arrêt de la domotique : 200 avec ready false et domotique down.
     server.registry.setState(QStringLiteral("domotique"), Exo::ServiceState::Stopped);
-    result = httpGet(server.port, QStringLiteral("/api/v1/status"), kLectureHeaders);
+    result = httpGet(server.port, QStringLiteral("/api/v1/status"), server.lectureHeaders());
     QCOMPARE(result.status, 200);
     QCOMPARE(result.json.value(QStringLiteral("ready")).toBool(true), false);
     QCOMPARE(findSubsystem(result.json, QStringLiteral("domotique")).value(QStringLiteral("status")).toString(),
@@ -439,14 +424,14 @@ void TestApiHealth::testStatusAuth()
 void TestApiHealth::testInfoAuth()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
 
     HttpResult result = httpGet(server.port, QStringLiteral("/api/v1/info"));
     QCOMPARE(result.status, 401);
     QCOMPARE(result.json.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
              QStringLiteral("unauthorized"));
 
-    result = httpGet(server.port, QStringLiteral("/api/v1/info"), kLectureHeaders);
+    result = httpGet(server.port, QStringLiteral("/api/v1/info"), server.lectureHeaders());
     QCOMPARE(result.status, 200);
     QVERIFY(result.contentType.startsWith(QStringLiteral("application/json")));
     QCOMPARE(result.json.value(QStringLiteral("apiVersion")).toString(), QStringLiteral("1.0.0"));
@@ -457,23 +442,20 @@ void TestApiHealth::testInfoAuth()
     QVERIFY(isValidDateTime(result.json.value(QStringLiteral("startedAt"))));
     QCOMPARE(result.json.size(), 5);
 
-    // Sans Authorizer (production avant T-07/T-08) : aucun jeton accepté.
-    TestServer closed;
-    QVERIFY(closed.start(false));
-    result = httpGet(closed.port, QStringLiteral("/api/v1/info"), kLectureHeaders);
+    // Un jeton inconnu est refusé ; les routes publiques restent ouvertes.
+    result = httpGet(server.port, QStringLiteral("/api/v1/info"), kInvalidHeaders);
     QCOMPARE(result.status, 401);
-    result = httpGet(closed.port, QStringLiteral("/api/v1/status"), kLectureHeaders);
-    QCOMPARE(result.status, 401);
-    // Les routes publiques restent ouvertes.
-    QCOMPARE(httpGet(closed.port, QStringLiteral("/health/live")).status, 200);
-    QCOMPARE(httpGet(closed.port, QStringLiteral("/health/ready")).status, 200);
+    QCOMPARE(result.json.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
+             QStringLiteral("unauthorized"));
+    QCOMPARE(httpGet(server.port, QStringLiteral("/health/live")).status, 200);
+    QCOMPARE(httpGet(server.port, QStringLiteral("/health/ready")).status, 200);
 }
 
 // SA-07 : aucune fuite dans /health/live et /health/ready.
 void TestApiHealth::testNoLeakInHealth()
 {
     TestServer server;
-    QVERIFY(server.start(true));
+    QVERIFY(server.start());
     server.registry.setState(QStringLiteral("domotique"), Exo::ServiceState::Stopped);
 
     const HttpResult live = httpGet(server.port, QStringLiteral("/health/live"));

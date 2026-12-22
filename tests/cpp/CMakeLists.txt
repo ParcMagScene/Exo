@@ -3,10 +3,24 @@
 # ═══════════════════════════════════════════════════════
 cmake_minimum_required(VERSION 3.21)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Test Network WebSockets Multimedia TextToSpeech Sql HttpServer)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Test Network WebSockets Multimedia TextToSpeech Sql HttpServer Qml)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_CXX_STANDARD 17)
+
+# app/ racine : résout "floorplan/FloorPlanModel.h" et "core/LogManager.h"
+# depuis les sources compilées dans les cibles API (T-16).
+include_directories(${CMAKE_SOURCE_DIR}/app)
+
+# Sources du plan 2D existant, lues par FloorplanAdapter sans modification (T-16).
+set(EXO_API_PLAN_SOURCES
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanItem.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanItem.h
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanModel.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanModel.h
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanSerializer.cpp
+    ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanSerializer.h
+)
 
 # ── Bibliothèque objet partagée par tous les tests ──
 # On compile les modules testables une seule fois.
@@ -190,21 +204,68 @@ add_executable(test_api_health
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
     ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
     ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
     ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
 )
 target_compile_definitions(test_api_health PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_include_directories(test_api_health PRIVATE
     ${CMAKE_SOURCE_DIR}/app/api
     ${CMAKE_SOURCE_DIR}/app/core
 )
-target_link_libraries(test_api_health PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer)
+target_link_libraries(test_api_health PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_health COMMAND test_api_health)
 set_tests_properties(test_api_health PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -229,6 +290,621 @@ target_include_directories(test_api_tokens PRIVATE
 target_link_libraries(test_api_tokens PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME test_api_tokens COMMAND test_api_tokens)
 set_tests_properties(test_api_tokens PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Controle des requetes API (T-08) : jeton, role, en-tetes, limites --
+add_executable(test_api_requests
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_requests.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+)
+target_compile_definitions(test_api_requests PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_requests PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_requests PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_requests COMMAND test_api_requests)
+set_tests_properties(test_api_requests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+
+# -- Routes jetons et appairage API (T-09) --
+add_executable(test_api_token_routes
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_token_routes.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_token_routes PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_token_routes PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_token_routes PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_token_routes COMMAND test_api_token_routes)
+set_tests_properties(test_api_token_routes PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+
+# -- Journal d'audit API (T-10) : entrees, rotation, SC-06 --
+add_executable(test_api_audit
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_audit.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_audit PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_audit PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_audit PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_audit COMMAND test_api_audit)
+set_tests_properties(test_api_audit PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+
+# -- Tests d'integration etape 1 (T-12) : SA, JT, RL-04, SC-01/02/03/06 --
+add_executable(test_api_socle
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_api_socle.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_socle PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_socle PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_link_libraries(test_api_socle PRIVATE exo_api_fakes Qt6::Core Qt6::Network Qt6::Gui Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_socle COMMAND test_api_socle)
+set_tests_properties(test_api_socle PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+
+# -- Bus d'evenements interne (T-13) : sujets, enveloppe, seq, tampon 5 min --
+add_executable(test_api_eventbus
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_eventbus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+)
+target_include_directories(test_api_eventbus PRIVATE ${CMAKE_SOURCE_DIR}/app/api)
+target_link_libraries(test_api_eventbus PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME test_api_eventbus COMMAND test_api_eventbus)
+set_tests_properties(test_api_eventbus PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- WebSocket d'etat (T-14) : tickets, hello, snapshot, battement, limites --
+add_executable(test_api_ws_hub
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_ws_hub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_ws_hub PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_ws_hub PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_link_libraries(test_api_ws_hub PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_ws_hub COMMAND test_api_ws_hub)
+set_tests_properties(test_api_ws_hub PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Integration WebSocket etape 2 (T-18) : WS, JT-08 a JT-13 --
+add_executable(test_api_ws
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_api_ws.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_ws PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_ws PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_ws PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_ws COMMAND test_api_ws)
+set_tests_properties(test_api_ws PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Maison en lecture et routage des evenements (T-15) : HouseAdapter, HouseController, WS-03 --
+add_executable(test_api_house
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_house.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_house PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_house PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+)
+target_link_libraries(test_api_house PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_house COMMAND test_api_house)
+set_tests_properties(test_api_house PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Plan 2D, carte réseau (CM-18) et caméras (T-16) : FloorplanAdapter,
+#    NetworkAdapter, CameraAdapter et leurs contrôleurs, événements WS --
+add_executable(test_api_plan_reseau_cameras
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_plan_reseau_cameras.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiConfig.h
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HealthController.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiAuth.h
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HttpRouter.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenController.h
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TokenStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/PairingService.h
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/RateLimiter.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/AuditController.h
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsTicketStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/WsHub.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/HouseController.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/FloorplanController.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/NetworkController.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraAdapter.h
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/CameraController.h
+    ${EXO_API_PLAN_SOURCES}
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/ServiceRegistry.h
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/core/LogManager.h
+)
+target_compile_definitions(test_api_plan_reseau_cameras PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_plan_reseau_cameras PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+)
+target_link_libraries(test_api_plan_reseau_cameras PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_plan_reseau_cameras COMMAND test_api_plan_reseau_cameras)
+set_tests_properties(test_api_plan_reseau_cameras PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

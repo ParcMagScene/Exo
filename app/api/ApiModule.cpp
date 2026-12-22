@@ -1,11 +1,31 @@
 #include "ApiModule.h"
 
+#include "AuditController.h"
+#include "AuditLog.h"
+#include "CameraAdapter.h"
+#include "CameraController.h"
+#include "EventBus.h"
+#include "FloorplanAdapter.h"
+#include "FloorplanController.h"
 #include "HealthAdapter.h"
+#include "HealthController.h"
+#include "HouseAdapter.h"
+#include "HouseController.h"
+#include "NetworkAdapter.h"
+#include "NetworkController.h"
+#include "HttpRouter.h"
+#include "PairingService.h"
+#include "TokenController.h"
+#include "TokenStore.h"
+#include "WsHub.h"
+#include "WsTicketStore.h"
 
 #include <QCoreApplication>
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QHttpServer>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QTcpServer>
 
@@ -29,9 +49,47 @@ void ApiModule::setServiceRegistry(ServiceRegistry *registry)
     m_serviceRegistry = registry;
 }
 
-void ApiModule::setAuthorizer(HealthController::Authorizer authorizer)
+void ApiModule::setHomeGraphUrl(const QUrl &url)
 {
-    m_authorizer = std::move(authorizer);
+    m_homeGraphUrl = url;
+    m_homeGraphEnabled = url.isValid() && !url.isEmpty();
+}
+
+QUrl ApiModule::homeGraphUrl() const
+{
+    return m_homeGraphUrl;
+}
+
+void ApiModule::setFloorplanPath(const QString &path)
+{
+    m_floorplanPath = path;
+}
+
+QString ApiModule::floorplanPath() const
+{
+    return m_floorplanPath;
+}
+
+void ApiModule::setNetworkUrl(const QUrl &url)
+{
+    m_networkUrl = url;
+    m_networkEnabled = url.isValid() && !url.isEmpty();
+}
+
+QUrl ApiModule::networkUrl() const
+{
+    return m_networkUrl;
+}
+
+void ApiModule::setCameraServiceUrl(const QUrl &url)
+{
+    m_cameraServiceUrl = url;
+    m_cameraEnabled = url.isValid() && !url.isEmpty();
+}
+
+QUrl ApiModule::cameraServiceUrl() const
+{
+    return m_cameraServiceUrl;
 }
 
 bool ApiModule::start(const QString &configPath)
@@ -82,6 +140,74 @@ bool ApiModule::start(const QString &configPath)
     tcpServer.release();
     m_server = std::move(server);
 
+    // Jetons d'appareil (T-07) et contrôle commun des requêtes (T-08).
+    m_tokenStore = std::make_unique<TokenStore>(loadedConfig.tokensFile());
+    QString tokensError;
+    if (!m_tokenStore->load(&tokensError))
+        qCWarning(lcApiModule) << "Chargement des jetons impossible :" << tokensError;
+
+    m_router = std::make_unique<HttpRouter>(m_tokenStore.get());
+    m_router->setBodyLimit(loadedConfig.maxBodyBytes());
+    m_router->setPilotageLimit(loadedConfig.pilotageActionsPerMinutePerDevice());
+
+    // Journal d'audit (T-10) : dossier de la configuration, rotation par défaut.
+    m_auditLog = std::make_unique<AuditLog>(loadedConfig.auditDir());
+
+    // Bus d'événements (T-13) et WebSocket d'état (T-14).
+    m_eventBus = std::make_unique<EventBus>();
+    m_wsTicketStore = std::make_unique<WsTicketStore>();
+
+    // Maison (T-15) : lecture du service domotique existant.
+    m_houseAdapter = std::make_unique<HouseAdapter>(m_eventBus.get());
+    m_houseController = std::make_unique<HouseController>(m_houseAdapter.get());
+    if (m_homeGraphEnabled)
+        m_houseAdapter->setHomeGraphUrl(m_homeGraphUrl);
+    m_houseController->registerRoutes(*m_router);
+
+    // Plan 2D, carte réseau et caméras (T-16). Le plan est lu localement
+    // depuis le module app/floorplan ; le réseau et les caméras viennent des
+    // services existants, activés seulement si une URL est fournie.
+    m_floorplanAdapter = std::make_unique<FloorplanAdapter>(m_eventBus.get());
+    if (!m_floorplanPath.isEmpty())
+        m_floorplanAdapter->setPlanPath(m_floorplanPath);
+    m_floorplanAdapter->load();
+    m_floorplanController = std::make_unique<FloorplanController>(m_floorplanAdapter.get());
+    m_floorplanController->registerRoutes(*m_router);
+
+    m_networkAdapter = std::make_unique<NetworkAdapter>(m_eventBus.get());
+    m_networkController = std::make_unique<NetworkController>(m_networkAdapter.get());
+    if (m_networkEnabled)
+        m_networkAdapter->setServiceUrl(m_networkUrl);
+    m_networkController->registerRoutes(*m_router);
+
+    m_cameraAdapter = std::make_unique<CameraAdapter>(m_eventBus.get());
+    m_cameraController = std::make_unique<CameraController>(m_cameraAdapter.get());
+    if (m_cameraEnabled)
+        m_cameraAdapter->setServiceUrl(m_cameraServiceUrl);
+    m_cameraController->registerRoutes(*m_router);
+
+    // Appairage et routes des jetons (T-07, T-09).
+    m_pairingService = std::make_unique<PairingService>(m_tokenStore.get());
+    m_pairingService->setFailureLimit(loadedConfig.pairingFailuresPerFiveMinutes());
+        m_tokenController = std::make_unique<TokenController>(m_tokenStore.get(), m_pairingService.get());
+    m_tokenController->setAuditLog(m_auditLog.get());
+    m_tokenController->registerRoutes(*m_router);
+
+    // WebSocket d'état : tickets courts, sessions, battement de cœur.
+    m_wsHub = std::make_unique<WsHub>(m_eventBus.get(), m_tokenStore.get(),
+                                      m_wsTicketStore.get());
+    m_wsHub->setMaxStateSessions(loadedConfig.stateSessionsMax());
+    m_wsHub->setTicketRateLimit(loadedConfig.wsTicketsPerMinutePerDevice());
+    m_wsHub->registerRoutes(*m_router);
+    m_tokenController->setTokenChangedCallback(
+        [hub = m_wsHub.get()](const QString &tokenId) {
+            hub->closeSessionsForToken(tokenId, WsHub::kCloseUnauthorized);
+        });
+
+    // Consultation du journal d'audit (T-10).
+    m_auditController = std::make_unique<AuditController>(m_auditLog.get());
+    m_auditController->registerRoutes(*m_router);
+
     // Routes système (T-06) : santé publique, info et état protégés.
     ApiRuntimeInfo runtime;
     runtime.coreVersion = QCoreApplication::applicationVersion();
@@ -94,8 +220,53 @@ bool ApiModule::start(const QString &configPath)
     runtime.startedAt = m_startedAt;
 
     m_healthAdapter = std::make_unique<HealthAdapter>(m_serviceRegistry);
-    m_healthController = std::make_unique<HealthController>(m_healthAdapter.get(), runtime, m_authorizer);
-    m_healthController->registerRoutes(*m_server);
+    m_healthController = std::make_unique<HealthController>(m_healthAdapter.get(), runtime);
+    m_healthController->registerRoutes(*m_router);
+
+    // Snapshot WebSocket : état maison (appareils, pièces, scènes) depuis le
+    // cache de HouseAdapter. Aucune sonde réseau ici : le snapshot doit
+    // rester immédiat et ne pas bloquer le battement de cœur.
+    m_wsHub->setSnapshotProvider(
+        [this](const QStringList &topics, const ApiAuth::Identity &) {
+            QJsonObject data;
+            for (const QString &topic : topics) {
+                if (topic == QLatin1String("house") && m_houseAdapter) {
+                    data.insert(topic, m_houseAdapter->houseSnapshot());
+                } else if (topic == QLatin1String("status")) {
+                    QJsonObject status;
+                    status.insert(QStringLiteral("ready"), false);
+                    status.insert(QStringLiteral("subsystems"), QJsonArray());
+                    data.insert(topic, status);
+                } else if (topic.startsWith(QLatin1String("device:")) && m_houseAdapter) {
+                    data.insert(topic, m_houseAdapter->device(topic.mid(7)));
+                } else if (topic.startsWith(QLatin1String("floorplan:")) && m_floorplanAdapter) {
+                    if (topic == QLatin1String("floorplan:") + m_floorplanAdapter->floorId())
+                        data.insert(topic, m_floorplanAdapter->floorplanJson());
+                    else
+                        data.insert(topic, QJsonObject());
+                } else if (topic == QLatin1String("network") && m_networkAdapter) {
+                    data.insert(topic, m_networkAdapter->hasData()
+                                           ? m_networkAdapter->mapJson()
+                                           : QJsonObject());
+                } else if (topic == QLatin1String("cameras") && m_cameraAdapter) {
+                    data.insert(topic, m_cameraAdapter->camerasSnapshot());
+                } else if (topic.startsWith(QLatin1String("camera:")) && m_cameraAdapter) {
+                    data.insert(topic, m_cameraAdapter->camera(topic.mid(7)));
+                } else {
+                    data.insert(topic, QJsonObject());
+                }
+            }
+            return data;
+        });
+
+    m_router->attach(*m_server);
+    m_wsHub->attach(*m_server);
+    if (m_homeGraphEnabled && m_houseAdapter)
+        m_houseAdapter->start();
+    if (m_networkEnabled && m_networkAdapter)
+        m_networkAdapter->start();
+    if (m_cameraEnabled && m_cameraAdapter)
+        m_cameraAdapter->start();
 
     m_config = loadedConfig;
     m_configPath = configPath;
@@ -114,10 +285,36 @@ void ApiModule::stop()
         return;
 
     const quint16 previousPort = m_port;
+    // Fermer les WebSockets avant le serveur HTTP et les jetons.
+    if (m_wsHub)
+        m_wsHub->closeAll();
+    m_wsHub.reset();
+    m_wsTicketStore.reset();
+    if (m_houseAdapter)
+        m_houseAdapter->stop();
+    if (m_networkAdapter)
+        m_networkAdapter->stop();
+    if (m_cameraAdapter)
+        m_cameraAdapter->stop();
+    m_houseController.reset();
+    m_houseAdapter.reset();
+    m_floorplanController.reset();
+    m_floorplanAdapter.reset();
+    m_networkController.reset();
+    m_networkAdapter.reset();
+    m_cameraController.reset();
+    m_cameraAdapter.reset();
+    m_eventBus.reset();
     // Le destructeur de QHttpServer ferme le serveur et son QTcpServer enfant.
     m_server.reset();
+    m_router.reset();
+    m_auditController.reset();
+    m_tokenController.reset();
+    m_pairingService.reset();
     m_healthController.reset();
     m_healthAdapter.reset();
+    m_tokenStore.reset();
+    m_auditLog.reset();
     m_running = false;
     m_port = 0;
 
@@ -158,4 +355,89 @@ HealthAdapter *ApiModule::healthAdapter() const
 HealthController *ApiModule::healthController() const
 {
     return m_healthController.get();
+}
+
+HttpRouter *ApiModule::router() const
+{
+    return m_router.get();
+}
+
+TokenStore *ApiModule::tokenStore() const
+{
+    return m_tokenStore.get();
+}
+
+PairingService *ApiModule::pairingService() const
+{
+    return m_pairingService.get();
+}
+
+TokenController *ApiModule::tokenController() const
+{
+    return m_tokenController.get();
+}
+
+AuditLog *ApiModule::auditLog() const
+{
+    return m_auditLog.get();
+}
+
+AuditController *ApiModule::auditController() const
+{
+    return m_auditController.get();
+}
+
+EventBus *ApiModule::eventBus() const
+{
+    return m_eventBus.get();
+}
+
+WsTicketStore *ApiModule::wsTicketStore() const
+{
+    return m_wsTicketStore.get();
+}
+
+WsHub *ApiModule::wsHub() const
+{
+    return m_wsHub.get();
+}
+
+HouseAdapter *ApiModule::houseAdapter() const
+{
+    return m_houseAdapter.get();
+}
+
+HouseController *ApiModule::houseController() const
+{
+    return m_houseController.get();
+}
+
+FloorplanAdapter *ApiModule::floorplanAdapter() const
+{
+    return m_floorplanAdapter.get();
+}
+
+FloorplanController *ApiModule::floorplanController() const
+{
+    return m_floorplanController.get();
+}
+
+NetworkAdapter *ApiModule::networkAdapter() const
+{
+    return m_networkAdapter.get();
+}
+
+NetworkController *ApiModule::networkController() const
+{
+    return m_networkController.get();
+}
+
+CameraAdapter *ApiModule::cameraAdapter() const
+{
+    return m_cameraAdapter.get();
+}
+
+CameraController *ApiModule::cameraController() const
+{
+    return m_cameraController.get();
 }

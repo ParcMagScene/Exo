@@ -42,6 +42,24 @@ set(SOURCES
     app/api/RateLimiter.cpp
     app/api/TokenStore.cpp
     app/api/PairingService.cpp
+    app/api/ApiAuth.cpp
+    app/api/ApiErrors.cpp
+    app/api/HttpRouter.cpp
+    app/api/TokenController.cpp
+    app/api/AuditLog.cpp
+    app/api/AuditController.cpp
+    app/api/EventBus.cpp
+    app/api/TopicFilter.cpp
+    app/api/WsTicketStore.cpp
+    app/api/WsHub.cpp
+    app/api/HouseAdapter.cpp
+    app/api/HouseController.cpp
+    app/api/FloorplanAdapter.cpp
+    app/api/FloorplanController.cpp
+    app/api/NetworkAdapter.cpp
+    app/api/NetworkController.cpp
+    app/api/CameraAdapter.cpp
+    app/api/CameraController.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -125,6 +143,24 @@ set(HEADERS
     app/api/RateLimiter.h
     app/api/TokenStore.h
     app/api/PairingService.h
+    app/api/ApiAuth.h
+    app/api/ApiErrors.h
+    app/api/HttpRouter.h
+    app/api/TokenController.h
+    app/api/AuditLog.h
+    app/api/AuditController.h
+    app/api/EventBus.h
+    app/api/TopicFilter.h
+    app/api/WsTicketStore.h
+    app/api/WsHub.h
+    app/api/HouseAdapter.h
+    app/api/HouseController.h
+    app/api/FloorplanAdapter.h
+    app/api/FloorplanController.h
+    app/api/NetworkAdapter.h
+    app/api/NetworkController.h
+    app/api/CameraAdapter.h
+    app/api/CameraController.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h
@@ -329,12 +365,12 @@ endif()
 # Chemins d'inclusion — app/ comme racine + sous-dossiers
 target_include_directories(RaspberryAssistant PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/floorplan
     ${CMAKE_CURRENT_SOURCE_DIR}/app/api
     ${CMAKE_CURRENT_SOURCE_DIR}/app/core
     ${CMAKE_CURRENT_SOURCE_DIR}/app/audio
     ${CMAKE_CURRENT_SOURCE_DIR}/app/llm
     ${CMAKE_CURRENT_SOURCE_DIR}/app/utils
-    ${CMAKE_CURRENT_SOURCE_DIR}/app/floorplan
     ${CMAKE_CURRENT_SOURCE_DIR}/app/simulation
     ${CMAKE_CURRENT_SOURCE_DIR}/app/spatialcognition
     ${CMAKE_CURRENT_SOURCE_DIR}/app/safeboot

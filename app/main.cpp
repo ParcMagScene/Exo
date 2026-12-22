@@ -12,6 +12,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QIcon>
+#include <QUrl>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -261,6 +262,26 @@ int main(int argc, char *argv[])
     // Module API : démarre quand le cœur est prêt, s'arrête avant les services
     ApiModule apiModule;
     apiModule.setServiceRegistry(serviceSupervisor.registry());
+    {
+        const QString homeGraphUrl = qEnvironmentVariable("EXO_HOMEGRAPH_URL").trimmed();
+        apiModule.setHomeGraphUrl(QUrl(homeGraphUrl.isEmpty()
+                                           ? QStringLiteral("ws://127.0.0.1:8784")
+                                           : homeGraphUrl));
+    }
+    {
+        const QString floorplanFile = qEnvironmentVariable("EXO_FLOORPLAN_FILE").trimmed();
+        apiModule.setFloorplanPath(floorplanFile.isEmpty()
+                                       ? QStringLiteral("D:/EXO/config/floorplan.json")
+                                       : floorplanFile);
+        const QString networkUrl = qEnvironmentVariable("EXO_NETWORK_URL").trimmed();
+        apiModule.setNetworkUrl(QUrl(networkUrl.isEmpty()
+                                         ? QStringLiteral("ws://127.0.0.1:8790")
+                                         : networkUrl));
+        const QString cameraUrl = qEnvironmentVariable("EXO_CAMERA_URL").trimmed();
+        apiModule.setCameraServiceUrl(QUrl(cameraUrl.isEmpty()
+                                               ? QStringLiteral("ws://127.0.0.1:8786")
+                                               : cameraUrl));
+    }
     auto startApiWhenCoreReady = [&apiModule]() {
         if (apiModule.isRunning())
             return;
