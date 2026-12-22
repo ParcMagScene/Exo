@@ -5,6 +5,7 @@
 #include <QHttpServerResponse>
 
 struct ApiRequestContext;
+class AuditLog;
 class CommandManager;
 class HttpRouter;
 
@@ -23,6 +24,8 @@ public:
 
     void registerRoutes(HttpRouter &router);
     CommandManager *manager() const;
+    void setAuditLog(AuditLog *auditLog);
+    AuditLog *auditLog() const;
     IdempotencyStore *idempotencyStore();
     const IdempotencyStore *idempotencyStore() const;
 
@@ -34,5 +37,6 @@ private:
     QHttpServerResponse submitAction(const ApiRequestContext &context, bool batch);
 
     CommandManager *m_manager = nullptr;
+    AuditLog *m_auditLog = nullptr;
     IdempotencyStore m_idempotency;
 };

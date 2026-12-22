@@ -277,6 +277,44 @@ bool AuditLog::record(const QString &tokenId,
     return record(entry, error);
 }
 
+bool AuditLog::recordAction(const QString &tokenId,
+                            const QString &deviceName,
+                            const QString &role,
+                            const QString &requestId,
+                            const QString &action,
+                            const QString &target,
+                            int httpStatus,
+                            const QString &errorCode,
+                            QString *error)
+{
+    Entry entry;
+    entry.ts = now();
+    entry.tokenId = tokenId;
+    entry.deviceName = deviceName;
+    entry.role = role;
+    entry.action = action;
+    entry.target = target;
+    entry.result = (httpStatus >= 200 && httpStatus < 300)
+        ? QStringLiteral("ok")
+        : QStringLiteral("failed");
+    entry.requestId = requestId;
+    entry.errorCode = errorCode;
+    return record(entry, error);
+}
+
+QString AuditLog::errorCodeFromResponseBody(const QByteArray &responseBody)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(responseBody, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+        return QString();
+    return document.object()
+        .value(QStringLiteral("error"))
+        .toObject()
+        .value(QStringLiteral("code"))
+        .toString();
+}
+
 AuditLog::QueryResult AuditLog::query(const Filter &filter, int page, int limit) const
 {
     QueryResult result;

@@ -11,6 +11,7 @@
 #include <functional>
 
 struct ApiRequestContext;
+class AuditLog;
 class CommandManager;
 class EventBus;
 class HttpRouter;
@@ -66,6 +67,7 @@ public:
     void setAssistantBackend(AssistantBackend *backend);
     void setImmediateTimeoutMs(int ms);
     void setRequestTimeoutMs(int ms);
+    void setAuditLog(AuditLog *auditLog);
 
     void registerRoutes(HttpRouter &router);
     QHttpServerResponse ask(const ApiRequestContext &context);
@@ -108,6 +110,7 @@ private:
     EventBus *m_eventBus = nullptr;
     CommandManager *m_commandManager = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
+    AuditLog *m_auditLog = nullptr;
     AssistantBackend *m_backend = nullptr;
     int m_immediateTimeoutMs = kDefaultImmediateTimeoutMs;
     int m_requestTimeoutMs = kDefaultRequestTimeoutMs;

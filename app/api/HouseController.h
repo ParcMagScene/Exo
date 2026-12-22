@@ -3,6 +3,7 @@
 #include <QHttpServerResponse>
 
 class ApiRequestContext;
+class AuditLog;
 class CommandManager;
 class HouseAdapter;
 class HttpRouter;
@@ -28,6 +29,8 @@ public:
     CommandManager *commandManager() const;
     void setIdempotencyStore(IdempotencyStore *store);
     IdempotencyStore *idempotencyStore() const;
+    void setAuditLog(AuditLog *auditLog);
+    AuditLog *auditLog() const;
 
     QHttpServerResponse listRooms(const ApiRequestContext &context) const;
     QHttpServerResponse listDevices(const ApiRequestContext &context) const;
@@ -41,4 +44,5 @@ private:
     HouseAdapter *m_adapter = nullptr;
     CommandManager *m_commandManager = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
+    AuditLog *m_auditLog = nullptr;
 };

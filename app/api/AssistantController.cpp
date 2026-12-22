@@ -1,6 +1,7 @@
 #include "AssistantController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "CommandManager.h"
 #include "EventBus.h"
 #include "HttpRouter.h"
@@ -98,6 +99,11 @@ void AssistantController::setRequestTimeoutMs(int ms)
     m_requestTimeoutMs = qMin(ms, kMaxRequestTimeoutMs);
 }
 
+void AssistantController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
 void AssistantController::registerRoutes(HttpRouter &router)
 {
     HttpRouter::Options options;
@@ -115,10 +121,32 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
                                    QStringLiteral("Assistant indisponible"),
                                    context.requestId);
     };
+    auto audit = [this, &context](QHttpServerResponse response) {
+        if (!m_auditLog)
+            return response;
+        const QJsonDocument document = QJsonDocument::fromJson(response.data());
+        QString conversationId;
+        if (document.isObject()) {
+            conversationId = document.object()
+                                 .value(QStringLiteral("conversationId"))
+                                 .toString()
+                                 .trimmed();
+        }
+        const QString target = conversationId.isEmpty()
+            ? QStringLiteral("assistant")
+            : QStringLiteral("assistant:") + conversationId;
+        m_auditLog->recordAction(context.identity.tokenId,
+                                 context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("assistant.ask"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+        return response;
+    };
     if (!m_backend || !m_backend->send || !m_commandManager)
-        return unavailable();
+        return audit(unavailable());
 
-    return executeIdempotent(context, [this, &context, &unavailable]() {
+    return audit(executeIdempotent(context, [this, &context, &unavailable]() {
         QJsonObject body;
         if (!parseJsonObject(context.body, &body)) {
             QJsonObject details;
@@ -215,7 +243,7 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
         publish(conversationId, QStringLiteral("assistant.started"), started);
         return QHttpServerResponse(submitted.command,
                                    QHttpServerResponse::StatusCode::Accepted);
-    });
+    }));
 }
 
 QHttpServerResponse AssistantController::executeIdempotent(

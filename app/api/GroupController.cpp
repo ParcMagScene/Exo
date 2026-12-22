@@ -1,6 +1,7 @@
 #include "GroupController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "EventBus.h"
 #include "GroupExecutor.h"
 #include "GroupStore.h"
@@ -33,6 +34,14 @@ QHttpServerResponse replayedResponse(const IdempotencyStore::Lookup &lookup)
     return QHttpServerResponse(lookup.mimeType, lookup.body, status);
 }
 
+QString responseStringField(const QHttpServerResponse &response, const QString &key)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(response.data());
+    if (!document.isObject())
+        return QString();
+    return document.object().value(key).toString();
+}
+
 } // namespace
 
 GroupController::GroupController(GroupStore *store,
@@ -54,6 +63,16 @@ GroupStore *GroupController::store() const
 GroupExecutor *GroupController::executor() const
 {
     return m_executor;
+}
+
+void GroupController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
+AuditLog *GroupController::auditLog() const
+{
+    return m_auditLog;
 }
 
 void GroupController::registerRoutes(HttpRouter &router)
@@ -152,7 +171,7 @@ QHttpServerResponse GroupController::createGroup(const ApiRequestContext &contex
                                    QStringLiteral("Service des groupes indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         QJsonObject body;
         if (!parseJsonObject(context.body, &body)) {
             QJsonObject details;
@@ -170,6 +189,17 @@ QHttpServerResponse GroupController::createGroup(const ApiRequestContext &contex
         return QHttpServerResponse(result.group,
                                    QHttpServerResponse::StatusCode::Created);
     });
+    if (m_auditLog) {
+        const QString groupId = responseStringField(response, QStringLiteral("groupId"));
+        const QString target = groupId.isEmpty() ? QStringLiteral("group")
+                                                 : QStringLiteral("group:") + groupId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("group.create"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse GroupController::updateGroup(const ApiRequestContext &context)
@@ -179,7 +209,7 @@ QHttpServerResponse GroupController::updateGroup(const ApiRequestContext &contex
                                    QStringLiteral("Service des groupes indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         const QString groupId =
             context.pathParams.value(QStringLiteral("groupId")).trimmed();
         if (groupId.isEmpty())
@@ -202,6 +232,17 @@ QHttpServerResponse GroupController::updateGroup(const ApiRequestContext &contex
         publishUpdated(result.group);
         return QHttpServerResponse(result.group);
     });
+    if (m_auditLog) {
+        const QString groupId =
+            context.pathParams.value(QStringLiteral("groupId")).trimmed();
+        const QString target = QStringLiteral("group:") + groupId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("group.update"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse GroupController::deleteGroup(const ApiRequestContext &context)
@@ -211,7 +252,7 @@ QHttpServerResponse GroupController::deleteGroup(const ApiRequestContext &contex
                                    QStringLiteral("Service des groupes indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         const QString groupId =
             context.pathParams.value(QStringLiteral("groupId")).trimmed();
         if (groupId.isEmpty())
@@ -226,6 +267,17 @@ QHttpServerResponse GroupController::deleteGroup(const ApiRequestContext &contex
         publishUpdated(result.group);
         return QHttpServerResponse(QHttpServerResponse::StatusCode::NoContent);
     });
+    if (m_auditLog) {
+        const QString groupId =
+            context.pathParams.value(QStringLiteral("groupId")).trimmed();
+        const QString target = QStringLiteral("group:") + groupId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("group.delete"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse GroupController::runGroup(const ApiRequestContext &context)
@@ -246,13 +298,20 @@ QHttpServerResponse GroupController::runGroup(const ApiRequestContext &context)
     // Confirmation obligatoire pour un groupe à risque. Contrôlée avant
     // l'idempotence : un rejeu sans en-tête ne contourne pas X-Confirm.
     if (group.value(QStringLiteral("requiresConfirmation")).toBool() && !context.confirmed) {
+        if (m_auditLog) {
+            m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                     context.identity.role, context.requestId,
+                                     QStringLiteral("run"),
+                                     QStringLiteral("group:") + groupId, 422,
+                                     QStringLiteral("confirmation_required"));
+        }
         return ApiErrors::response(
             422, QStringLiteral("confirmation_required"),
             QStringLiteral("En-tête X-Confirm: true obligatoire pour ce groupe"),
             context.requestId);
     }
 
-    return executeIdempotent(context, [this, &context, &group]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context, &group]() {
         if (!m_executor) {
             return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                        QStringLiteral("Service domotique indisponible"),
@@ -288,4 +347,13 @@ QHttpServerResponse GroupController::runGroup(const ApiRequestContext &context)
         return QHttpServerResponse(result.command,
                                    QHttpServerResponse::StatusCode::Accepted);
     });
+    if (m_auditLog) {
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("run"),
+                                 QStringLiteral("group:") + groupId,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }

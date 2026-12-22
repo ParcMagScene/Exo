@@ -1,6 +1,7 @@
 #include "MacroController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "EventBus.h"
 #include "HttpRouter.h"
 #include "IdempotencyStore.h"
@@ -33,6 +34,14 @@ QHttpServerResponse replayedResponse(const IdempotencyStore::Lookup &lookup)
     return QHttpServerResponse(lookup.mimeType, lookup.body, status);
 }
 
+QString responseStringField(const QHttpServerResponse &response, const QString &key)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(response.data());
+    if (!document.isObject())
+        return QString();
+    return document.object().value(key).toString();
+}
+
 } // namespace
 
 MacroController::MacroController(MacroStore *store,
@@ -54,6 +63,16 @@ MacroStore *MacroController::store() const
 MacroExecutor *MacroController::executor() const
 {
     return m_executor;
+}
+
+void MacroController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
+AuditLog *MacroController::auditLog() const
+{
+    return m_auditLog;
 }
 
 void MacroController::registerRoutes(HttpRouter &router)
@@ -152,7 +171,7 @@ QHttpServerResponse MacroController::createMacro(const ApiRequestContext &contex
                                    QStringLiteral("Service des macros indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         QJsonObject body;
         if (!parseJsonObject(context.body, &body)) {
             QJsonObject details;
@@ -170,6 +189,17 @@ QHttpServerResponse MacroController::createMacro(const ApiRequestContext &contex
         return QHttpServerResponse(result.macro,
                                    QHttpServerResponse::StatusCode::Created);
     });
+    if (m_auditLog) {
+        const QString macroId = responseStringField(response, QStringLiteral("macroId"));
+        const QString target = macroId.isEmpty() ? QStringLiteral("macro")
+                                                 : QStringLiteral("macro:") + macroId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("macro.create"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse MacroController::updateMacro(const ApiRequestContext &context)
@@ -179,7 +209,7 @@ QHttpServerResponse MacroController::updateMacro(const ApiRequestContext &contex
                                    QStringLiteral("Service des macros indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         const QString macroId =
             context.pathParams.value(QStringLiteral("macroId")).trimmed();
         if (macroId.isEmpty())
@@ -202,6 +232,17 @@ QHttpServerResponse MacroController::updateMacro(const ApiRequestContext &contex
         publishUpdated(result.macro);
         return QHttpServerResponse(result.macro);
     });
+    if (m_auditLog) {
+        const QString macroId =
+            context.pathParams.value(QStringLiteral("macroId")).trimmed();
+        const QString target = QStringLiteral("macro:") + macroId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("macro.update"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse MacroController::deleteMacro(const ApiRequestContext &context)
@@ -211,7 +252,7 @@ QHttpServerResponse MacroController::deleteMacro(const ApiRequestContext &contex
                                    QStringLiteral("Service des macros indisponible"),
                                    context.requestId);
     }
-    return executeIdempotent(context, [this, &context]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         const QString macroId =
             context.pathParams.value(QStringLiteral("macroId")).trimmed();
         if (macroId.isEmpty())
@@ -226,6 +267,17 @@ QHttpServerResponse MacroController::deleteMacro(const ApiRequestContext &contex
         publishUpdated(result.macro);
         return QHttpServerResponse(QHttpServerResponse::StatusCode::NoContent);
     });
+    if (m_auditLog) {
+        const QString macroId =
+            context.pathParams.value(QStringLiteral("macroId")).trimmed();
+        const QString target = QStringLiteral("macro:") + macroId;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("macro.delete"), target,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }
 
 QHttpServerResponse MacroController::runMacro(const ApiRequestContext &context)
@@ -246,13 +298,20 @@ QHttpServerResponse MacroController::runMacro(const ApiRequestContext &context)
     // Confirmation obligatoire pour une macro à risque. Contrôlée avant
     // l'idempotence : un rejeu sans en-tête ne contourne pas X-Confirm.
     if (macro.value(QStringLiteral("requiresConfirmation")).toBool() && !context.confirmed) {
+        if (m_auditLog) {
+            m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                     context.identity.role, context.requestId,
+                                     QStringLiteral("run"),
+                                     QStringLiteral("macro:") + macroId, 422,
+                                     QStringLiteral("confirmation_required"));
+        }
         return ApiErrors::response(
             422, QStringLiteral("confirmation_required"),
             QStringLiteral("En-tête X-Confirm: true obligatoire pour cette macro"),
             context.requestId);
     }
 
-    return executeIdempotent(context, [this, &context, &macro]() {
+    QHttpServerResponse response = executeIdempotent(context, [this, &context, &macro]() {
         if (!m_executor) {
             return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                        QStringLiteral("Service domotique indisponible"),
@@ -288,4 +347,13 @@ QHttpServerResponse MacroController::runMacro(const ApiRequestContext &context)
         return QHttpServerResponse(result.command,
                                    QHttpServerResponse::StatusCode::Accepted);
     });
+    if (m_auditLog) {
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 QStringLiteral("run"),
+                                 QStringLiteral("macro:") + macroId,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }

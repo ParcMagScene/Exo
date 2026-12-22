@@ -77,6 +77,22 @@ public:
                 const QString &errorCode = QString(),
                 QString *error = nullptr);
 
+    // Entrée d'audit d'une action HTTP : result vaut ok pour un statut 2xx,
+    // failed sinon. Le code d'erreur peut venir de la réponse (voir
+    // errorCodeFromResponseBody) ou du contrôleur.
+    bool recordAction(const QString &tokenId,
+                      const QString &deviceName,
+                      const QString &role,
+                      const QString &requestId,
+                      const QString &action,
+                      const QString &target,
+                      int httpStatus,
+                      const QString &errorCode = QString(),
+                      QString *error = nullptr);
+
+    // Code d'erreur (error.code) d'une réponse JSON d'erreur, vide sinon.
+    static QString errorCodeFromResponseBody(const QByteArray &responseBody);
+
     // Liste filtrée, de l'entrée la plus récente à la plus ancienne.
     QueryResult query(const Filter &filter = Filter(),
                       int page = 1,

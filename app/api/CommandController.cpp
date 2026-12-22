@@ -1,6 +1,7 @@
 #include "CommandController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "CommandManager.h"
 #include "HttpRouter.h"
 
@@ -8,6 +9,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+
+#include <utility>
 
 namespace {
 
@@ -43,6 +46,16 @@ CommandManager *CommandController::manager() const
     return m_manager;
 }
 
+void CommandController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
+AuditLog *CommandController::auditLog() const
+{
+    return m_auditLog;
+}
+
 IdempotencyStore *CommandController::idempotencyStore()
 {
     return &m_idempotency;
@@ -74,7 +87,23 @@ void CommandController::registerRoutes(HttpRouter &router)
 QHttpServerResponse CommandController::submitAction(const ApiRequestContext &context,
                                                     bool batch)
 {
+    auto audit = [this, &context](const QString &action,
+                                  const QString &target,
+                                  int status,
+                                  const QString &errorCode = QString()) {
+        if (m_auditLog) {
+            m_auditLog->recordAction(context.identity.tokenId,
+                                     context.identity.deviceName,
+                                     context.identity.role, context.requestId,
+                                     action, target, status, errorCode);
+        }
+    };
+    const QString fallbackAction =
+        batch ? QStringLiteral("command.batch") : QStringLiteral("command.submit");
+
     if (!m_manager) {
+        audit(fallbackAction, QStringLiteral("command"), 503,
+              QStringLiteral("subsystem_unavailable"));
         return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                    QStringLiteral("Service domotique indisponible"),
                                    context.requestId);
@@ -90,6 +119,8 @@ QHttpServerResponse CommandController::submitAction(const ApiRequestContext &con
         const IdempotencyStore::Lookup lookup = m_idempotency.lookup(
             context.identity.tokenId, context.idempotencyKey, fingerprint);
         if (lookup.outcome == IdempotencyStore::Outcome::Conflict) {
+            audit(fallbackAction, QStringLiteral("command"), 409,
+                  QStringLiteral("idempotency_conflict"));
             return ApiErrors::response(409, QStringLiteral("idempotency_conflict"),
                                        QStringLiteral("Même clé d'idempotence avec un autre corps"),
                                        context.requestId);
@@ -117,6 +148,8 @@ QHttpServerResponse CommandController::submitAction(const ApiRequestContext &con
 
     QJsonObject body;
     if (!parseJsonObject(context.body, &body)) {
+        audit(fallbackAction, QStringLiteral("command"), 422,
+              QStringLiteral("validation_failed"));
         QJsonObject details;
         details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
         return finalize(ApiErrors::validationFailed(context.requestId, details));
@@ -125,7 +158,52 @@ QHttpServerResponse CommandController::submitAction(const ApiRequestContext &con
     const CommandManager::SubmitResult result =
         batch ? m_manager->submitBatch(body, context.identity.tokenId)
               : m_manager->submit(body, context.identity.tokenId);
-    return finalize(submitResponse(result, context.requestId));
+    QHttpServerResponse response = submitResponse(result, context.requestId);
+    const int status = static_cast<int>(response.statusCode());
+
+    if (batch && result.ok) {
+        // Une entrée par couple cible/action du lot.
+        const QJsonArray items = body.value(QStringLiteral("items")).toArray();
+        for (const QJsonValue &value : items) {
+            const QJsonObject item = value.toObject();
+            const QString deviceId =
+                item.value(QStringLiteral("deviceId")).toString().trimmed();
+            QString action = item.value(QStringLiteral("action")).toString().trimmed();
+            if (action.isEmpty())
+                action = QStringLiteral("command.batch");
+            const QString target = deviceId.isEmpty()
+                ? QStringLiteral("command")
+                : QStringLiteral("device:") + deviceId;
+            audit(action, target, status);
+        }
+    } else if (result.ok) {
+        QString action = result.command.value(QStringLiteral("action")).toString();
+        QString target = result.command.value(QStringLiteral("target")).toString();
+        const QString deviceId =
+            body.value(QStringLiteral("deviceId")).toString().trimmed();
+        if (action.isEmpty())
+            action = body.value(QStringLiteral("action")).toString().trimmed();
+        if (action.isEmpty())
+            action = fallbackAction;
+        if (target.isEmpty()) {
+            target = deviceId.isEmpty()
+                ? QStringLiteral("command")
+                : QStringLiteral("device:") + deviceId;
+        }
+        audit(action, target, status);
+    } else {
+        const QString deviceId =
+            body.value(QStringLiteral("deviceId")).toString().trimmed();
+        QString action = body.value(QStringLiteral("action")).toString().trimmed();
+        if (action.isEmpty())
+            action = fallbackAction;
+        const QString target = batch
+            ? QStringLiteral("batch")
+            : (deviceId.isEmpty() ? QStringLiteral("command")
+                                  : QStringLiteral("device:") + deviceId);
+        audit(action, target, status, result.errorCode);
+    }
+    return finalize(std::move(response));
 }
 
 QHttpServerResponse CommandController::createCommand(const ApiRequestContext &context)

@@ -1,6 +1,7 @@
 #include "HouseController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "CommandManager.h"
 #include "HouseAdapter.h"
 #include "HttpRouter.h"
@@ -113,6 +114,16 @@ IdempotencyStore *HouseController::idempotencyStore() const
     return m_idempotency;
 }
 
+void HouseController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
+AuditLog *HouseController::auditLog() const
+{
+    return m_auditLog;
+}
+
 QHttpServerResponse HouseController::unavailable(const ApiRequestContext &context) const
 {
     return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
@@ -220,18 +231,35 @@ QHttpServerResponse HouseController::listScenes(const ApiRequestContext &context
 
 QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
 {
-    if (!m_adapter || !m_adapter->hasData())
+    const QString sceneId =
+        context.pathParams.value(QStringLiteral("sceneId")).trimmed();
+    const QString auditTarget = QStringLiteral("scene:") + sceneId;
+    auto audit = [this, &context, &auditTarget](int status,
+                                                const QString &errorCode = QString()) {
+        if (m_auditLog) {
+            m_auditLog->recordAction(context.identity.tokenId,
+                                     context.identity.deviceName,
+                                     context.identity.role, context.requestId,
+                                     QStringLiteral("run"), auditTarget, status,
+                                     errorCode);
+        }
+    };
+
+    if (!m_adapter || !m_adapter->hasData()) {
+        audit(503, QStringLiteral("subsystem_unavailable"));
         return unavailable(context);
+    }
     if (!m_commandManager) {
+        audit(503, QStringLiteral("subsystem_unavailable"));
         return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                    QStringLiteral("Service domotique indisponible"),
                                    context.requestId);
     }
 
-    const QString sceneId =
-        context.pathParams.value(QStringLiteral("sceneId")).trimmed();
-    if (sceneId.isEmpty())
+    if (sceneId.isEmpty()) {
+        audit(404, QStringLiteral("not_found"));
         return ApiErrors::notFound(context.requestId);
+    }
     QJsonObject scene;
     for (const QJsonObject &candidate : m_adapter->scenes()) {
         if (candidate.value(QStringLiteral("sceneId")).toString() == sceneId) {
@@ -239,14 +267,17 @@ QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
             break;
         }
     }
-    if (scene.isEmpty())
+    if (scene.isEmpty()) {
+        audit(404, QStringLiteral("not_found"));
         return ApiErrors::notFound(context.requestId);
+    }
 
     // Confirmation obligatoire pour une scène à risque. Contrôlée avant
     // l'idempotence : un rejeu sans en-tête ne contourne pas X-Confirm.
     const bool risky = scene.value(QStringLiteral("requiresConfirmation")).toBool()
         || scene.value(QStringLiteral("riskLevel")).toString() == QLatin1String("high");
     if (risky && !context.confirmed) {
+        audit(422, QStringLiteral("confirmation_required"));
         return ApiErrors::response(
             422, QStringLiteral("confirmation_required"),
             QStringLiteral("En-tête X-Confirm: true obligatoire pour cette scène"),
@@ -262,6 +293,7 @@ QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
         const IdempotencyStore::Lookup lookup = m_idempotency->lookup(
             context.identity.tokenId, context.idempotencyKey, fingerprint);
         if (lookup.outcome == IdempotencyStore::Outcome::Conflict) {
+            audit(409, QStringLiteral("idempotency_conflict"));
             return ApiErrors::response(409, QStringLiteral("idempotency_conflict"),
                                        QStringLiteral("Même clé d'idempotence avec un autre corps"),
                                        context.requestId);
@@ -291,6 +323,7 @@ QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
         QJsonParseError error;
         const QJsonDocument document = QJsonDocument::fromJson(context.body, &error);
         if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            audit(422, QStringLiteral("validation_failed"));
             QJsonObject details;
             details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
             return finalize(ApiErrors::validationFailed(context.requestId, details));
@@ -301,6 +334,7 @@ QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
     const QJsonValue paramsValue = requestObject.value(QStringLiteral("params"));
     if (!paramsValue.isUndefined() && !paramsValue.isNull()) {
         if (!paramsValue.isObject()) {
+            audit(422, QStringLiteral("validation_failed"));
             QJsonObject details;
             details.insert(QStringLiteral("params"), QStringLiteral("Objet attendu"));
             return finalize(ApiErrors::validationFailed(context.requestId, details));
@@ -312,10 +346,12 @@ QHttpServerResponse HouseController::runScene(const ApiRequestContext &context)
         sceneId, scene.value(QStringLiteral("name")).toString(),
         context.identity.tokenId, params);
     if (!result.ok) {
+        audit(result.httpStatus, result.errorCode);
         return finalize(ApiErrors::response(result.httpStatus, result.errorCode,
                                             result.errorMessage, context.requestId,
                                             result.details));
     }
+    audit(202);
     return finalize(QHttpServerResponse(result.command,
                                         QHttpServerResponse::StatusCode::Accepted));
 }

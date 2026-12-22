@@ -5,6 +5,7 @@
 #include <functional>
 
 struct ApiRequestContext;
+class AuditLog;
 class EventBus;
 class GroupExecutor;
 class GroupStore;
@@ -29,6 +30,8 @@ public:
     void registerRoutes(HttpRouter &router);
     GroupStore *store() const;
     GroupExecutor *executor() const;
+    void setAuditLog(AuditLog *auditLog);
+    AuditLog *auditLog() const;
 
     QHttpServerResponse listGroups(const ApiRequestContext &context) const;
     QHttpServerResponse createGroup(const ApiRequestContext &context);
@@ -46,4 +49,5 @@ private:
     GroupExecutor *m_executor = nullptr;
     EventBus *m_eventBus = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
+    AuditLog *m_auditLog = nullptr;
 };

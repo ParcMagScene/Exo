@@ -1,6 +1,7 @@
 #include "FloorplanCommandController.h"
 
 #include "ApiErrors.h"
+#include "AuditLog.h"
 #include "CommandManager.h"
 #include "FloorplanAdapter.h"
 #include "HouseAdapter.h"
@@ -289,6 +290,16 @@ FloorPlanController *FloorplanCommandController::floorPlanController() const
     return m_controller.get();
 }
 
+void FloorplanCommandController::setAuditLog(AuditLog *auditLog)
+{
+    m_auditLog = auditLog;
+}
+
+AuditLog *FloorplanCommandController::auditLog() const
+{
+    return m_auditLog;
+}
+
 void FloorplanCommandController::registerRoutes(HttpRouter &router)
 {
     HttpRouter::Options options;
@@ -391,7 +402,7 @@ QHttpServerResponse FloorplanCommandController::createFloorplanCommand(
         }
     }
 
-    return executeIdempotent(context, [this, &context, &body, command, floor,
+    QHttpServerResponse response = executeIdempotent(context, [this, &context, &body, command, floor,
                                        expectedVersion, scene, sceneId]() {
         FloorPlanModel *model = m_adapter->model();
         QJsonObject details;
@@ -536,4 +547,14 @@ QHttpServerResponse FloorplanCommandController::createFloorplanCommand(
         return QHttpServerResponse(result.command,
                                    QHttpServerResponse::StatusCode::Accepted);
     });
+    if (m_auditLog) {
+        const QString auditAction = command.isEmpty() ? QStringLiteral("floorplan.command")
+                                                       : command;
+        m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
+                                 context.identity.role, context.requestId,
+                                 auditAction, QStringLiteral("floorplan:") + floor,
+                                 static_cast<int>(response.statusCode()),
+                                 AuditLog::errorCodeFromResponseBody(response.data()));
+    }
+    return response;
 }

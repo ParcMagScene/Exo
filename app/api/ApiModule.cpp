@@ -177,6 +177,7 @@ bool ApiModule::start(const QString &configPath)
     // Maison (T-15) : lecture du service domotique existant.
     m_houseAdapter = std::make_unique<HouseAdapter>(m_eventBus.get());
     m_houseController = std::make_unique<HouseController>(m_houseAdapter.get());
+    m_houseController->setAuditLog(m_auditLog.get());
     if (m_homeGraphEnabled)
         m_houseAdapter->setHomeGraphUrl(m_homeGraphUrl);
     m_houseController->registerRoutes(*m_router);
@@ -215,6 +216,7 @@ bool ApiModule::start(const QString &configPath)
     if (m_homeGraphEnabled)
         m_commandManager->setHomeGraphUrl(m_homeGraphUrl);
     m_commandController = std::make_unique<CommandController>(m_commandManager.get());
+    m_commandController->setAuditLog(m_auditLog.get());
     m_commandController->registerRoutes(*m_router);
 
     // Scènes (T-22) : lancement par run_scenario et idempotence commune.
@@ -233,6 +235,7 @@ bool ApiModule::start(const QString &configPath)
     m_groupController = std::make_unique<GroupController>(
         m_groupStore.get(), m_groupExecutor.get(), m_eventBus.get(),
         m_commandController->idempotencyStore());
+    m_groupController->setAuditLog(m_auditLog.get());
     m_groupController->registerRoutes(*m_router);
 
     // Macros (T-24) : stockage persistant config/api/macros.json et exécution
@@ -245,6 +248,7 @@ bool ApiModule::start(const QString &configPath)
     m_macroController = std::make_unique<MacroController>(
         m_macroStore.get(), m_macroExecutor.get(), m_eventBus.get(),
         m_commandController->idempotencyStore());
+    m_macroController->setAuditLog(m_auditLog.get());
     m_macroController->registerRoutes(*m_router);
 
     // Commandes du plan 2D (T-25) : création, modification, suppression
@@ -252,6 +256,7 @@ bool ApiModule::start(const QString &configPath)
     m_floorplanCommandController = std::make_unique<FloorplanCommandController>(
         m_floorplanAdapter.get(), m_houseAdapter.get(),
         m_commandController->idempotencyStore(), m_commandManager.get());
+    m_floorplanCommandController->setAuditLog(m_auditLog.get());
     m_floorplanCommandController->registerRoutes(*m_router);
 
     // Assistant en texte (T-26) : passe par l'assistant existant
@@ -259,6 +264,7 @@ bool ApiModule::start(const QString &configPath)
     m_assistantController = std::make_unique<AssistantController>(
         m_eventBus.get(), m_commandManager.get(),
         m_commandController->idempotencyStore());
+    m_assistantController->setAuditLog(m_auditLog.get());
     if (m_assistantBackend)
         m_assistantController->setAssistantBackend(m_assistantBackend);
     m_assistantController->registerRoutes(*m_router);

@@ -6,6 +6,7 @@
 #include <memory>
 
 struct ApiRequestContext;
+class AuditLog;
 class CommandManager;
 class FloorPlanController;
 class FloorplanAdapter;
@@ -31,6 +32,8 @@ public:
     ~FloorplanCommandController();
 
     void registerRoutes(HttpRouter &router);
+    void setAuditLog(AuditLog *auditLog);
+    AuditLog *auditLog() const;
     FloorPlanController *floorPlanController() const;
 
     QHttpServerResponse createFloorplanCommand(const ApiRequestContext &context);
@@ -43,5 +46,6 @@ private:
     HouseAdapter *m_houseAdapter = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
     CommandManager *m_commandManager = nullptr;
+    AuditLog *m_auditLog = nullptr;
     std::unique_ptr<FloorPlanController> m_controller;
 };

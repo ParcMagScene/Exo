@@ -5,6 +5,7 @@
 #include <functional>
 
 struct ApiRequestContext;
+class AuditLog;
 class EventBus;
 class HttpRouter;
 class IdempotencyStore;
@@ -29,6 +30,8 @@ public:
     void registerRoutes(HttpRouter &router);
     MacroStore *store() const;
     MacroExecutor *executor() const;
+    void setAuditLog(AuditLog *auditLog);
+    AuditLog *auditLog() const;
 
     QHttpServerResponse listMacros(const ApiRequestContext &context) const;
     QHttpServerResponse createMacro(const ApiRequestContext &context);
@@ -46,4 +49,5 @@ private:
     MacroExecutor *m_executor = nullptr;
     EventBus *m_eventBus = nullptr;
     IdempotencyStore *m_idempotency = nullptr;
+    AuditLog *m_auditLog = nullptr;
 };
