@@ -13,6 +13,7 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QMetaObject>
+#include <QStringList>
 #include <QTimer>
 #include <QUuid>
 #include <QWebSocket>
@@ -64,6 +65,88 @@ QString generateConversationId()
     return QStringLiteral("conv_") + hex.left(16).toUpper();
 }
 
+QJsonValue intentValueFromResult(const QJsonObject &result)
+{
+    const QJsonValue intent = result.value(QStringLiteral("intent"));
+    if (intent.isObject()
+        || (intent.isString() && !intent.toString().trimmed().isEmpty())) {
+        return intent;
+    }
+    const QJsonObject stages = result.value(QStringLiteral("stages")).toObject();
+    return stages.value(QStringLiteral("intent"));
+}
+
+QString intentNameFromValue(const QJsonValue &value)
+{
+    if (value.isString())
+        return value.toString().trimmed();
+    if (!value.isObject())
+        return QString();
+    const QJsonObject object = value.toObject();
+    const QString intent = nonEmptyString(object, QStringLiteral("intent"));
+    if (!intent.isEmpty())
+        return intent;
+    return firstString(object, { QStringLiteral("intent_type"),
+                                 QStringLiteral("name") });
+}
+
+QString actionLabel(const QString &action)
+{
+    if (action == QLatin1String("on"))
+        return QStringLiteral("allumer");
+    if (action == QLatin1String("off"))
+        return QStringLiteral("éteindre");
+    return action;
+}
+
+QString formatIntentAnswer(const QJsonObject &result)
+{
+    const QJsonValue intentValue = intentValueFromResult(result);
+    const QString intentName = intentNameFromValue(intentValue);
+    const QJsonObject intentObject = intentValue.toObject();
+    const QJsonObject entities =
+        intentObject.value(QStringLiteral("entities")).toObject();
+
+    if (intentName == QLatin1String("greeting"))
+        return QStringLiteral("Bonjour !");
+    if (intentName == QLatin1String("goodbye"))
+        return QStringLiteral("À bientôt !");
+    if (intentName == QLatin1String("home_control")) {
+        const QString action =
+            actionLabel(nonEmptyString(entities, QStringLiteral("action")));
+        const QString device = nonEmptyString(entities, QStringLiteral("device"));
+        const QString room = nonEmptyString(entities, QStringLiteral("room"));
+        QStringList parts;
+        if (!action.isEmpty())
+            parts.append(action);
+        if (!device.isEmpty())
+            parts.append(device);
+        if (parts.isEmpty() && room.isEmpty())
+            return QStringLiteral("Commande maison comprise.");
+        QString text = QStringLiteral("J'ai compris : ") + parts.join(QLatin1Char(' '));
+        if (!room.isEmpty()) {
+            if (!parts.isEmpty())
+                text += QLatin1Char(' ');
+            text += QStringLiteral("(%1)").arg(room);
+        }
+        return text + QLatin1Char('.');
+    }
+    if (!intentName.isEmpty() && intentName != QLatin1String("unknown"))
+        return QStringLiteral("Demande comprise (intention : %1).").arg(intentName);
+
+    const QJsonArray goals = intentObject.value(QStringLiteral("goals")).toArray();
+    for (const QJsonValue &goal : goals) {
+        const QString text =
+            nonEmptyString(goal.toObject(), QStringLiteral("text"));
+        if (!text.isEmpty())
+            return QStringLiteral("Demande comprise : %1.").arg(text);
+    }
+    const QString input = nonEmptyString(result, QStringLiteral("input"));
+    if (!input.isEmpty())
+        return QStringLiteral("Demande reçue : « %1 ».").arg(input);
+    return QStringLiteral("Aucune réponse textuelle de l'orchestrateur.");
+}
+
 QString answerTextFromResult(const QJsonObject &result)
 {
     const QStringList keys{ QStringLiteral("answer"), QStringLiteral("response"),
@@ -84,24 +167,14 @@ QString answerTextFromResult(const QJsonObject &result)
     if (!text.isEmpty())
         return text;
 
-    return QStringLiteral("Demande traitée.");
+    return formatIntentAnswer(result);
 }
 
 QString intentFromResult(const QJsonObject &result)
 {
-    const QJsonValue intentValue = result.value(QStringLiteral("intent"));
-    if (intentValue.isString()) {
-        const QString intent = intentValue.toString().trimmed();
-        if (!intent.isEmpty())
-            return intent;
-    } else if (intentValue.isObject()) {
-        const QString intent = firstString(intentValue.toObject(),
-                                           { QStringLiteral("intent"),
-                                             QStringLiteral("intent_type"),
-                                             QStringLiteral("name") });
-        if (!intent.isEmpty())
-            return intent;
-    }
+    const QString intent = intentNameFromValue(intentValueFromResult(result));
+    if (!intent.isEmpty())
+        return intent;
     return nonEmptyString(result, QStringLiteral("intent_type"));
 }
 

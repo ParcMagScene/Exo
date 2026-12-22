@@ -178,8 +178,10 @@ struct FakeOrchestrator {
     int delayMs = 0;
     bool failResult = false;
     bool closeOnConnect = false;
+    bool realShape = false;
     QString answer = QStringLiteral("Le thermostat du salon indique 20,5 °C.");
     QString intent = QStringLiteral("query_temperature");
+    QJsonObject realEntities;
     QJsonArray actions;
     QList<QJsonObject> requests;
     int agentProcessCount = 0;
@@ -206,6 +208,45 @@ struct FakeOrchestrator {
         QTimer::singleShot(delayMs, &server, [this, ws, text]() {
             if (!ws || ws->state() != QAbstractSocket::ConnectedState)
                 return;
+            if (realShape) {
+                QJsonObject intentObject{
+                    { QStringLiteral("text"), text },
+                    { QStringLiteral("intent"), intent },
+                    { QStringLiteral("intent_type"), QStringLiteral("action_simple") },
+                    { QStringLiteral("confidence"), 0.95 },
+                    { QStringLiteral("entities"), realEntities },
+                    { QStringLiteral("goals"),
+                      QJsonArray{ QJsonObject{
+                          { QStringLiteral("type"), QStringLiteral("inferred") },
+                          { QStringLiteral("text"), text } } } },
+                    { QStringLiteral("constraints"), QJsonArray() },
+                    { QStringLiteral("preferences"), QJsonArray() },
+                    { QStringLiteral("dependencies"), QJsonArray() },
+                    { QStringLiteral("implicit_intents"), QJsonArray() },
+                    { QStringLiteral("use_claude"), false },
+                    { QStringLiteral("engine"), QStringLiteral("regex") },
+                };
+                QJsonObject result;
+                result.insert(QStringLiteral("type"), QStringLiteral("agent_result"));
+                result.insert(QStringLiteral("input"), text);
+                result.insert(QStringLiteral("stages"), QJsonObject{
+                    { QStringLiteral("intent"), intentObject },
+                    { QStringLiteral("context"),
+                      QJsonObject{ { QStringLiteral("agent_state"),
+                                     QStringLiteral("idle") } } },
+                    { QStringLiteral("execution"),
+                      QJsonObject{ { QStringLiteral("simple"), true },
+                                   { QStringLiteral("status"),
+                                     QStringLiteral("completed") } } },
+                });
+                result.insert(QStringLiteral("success"), true);
+                result.insert(QStringLiteral("intent"), intentObject);
+                result.insert(QStringLiteral("task_id"), QStringLiteral("task_001"));
+                result.insert(QStringLiteral("elapsed_s"), 0.012);
+                result.insert(QStringLiteral("final_state"), QStringLiteral("idle"));
+                send(ws, result);
+                return;
+            }
             QJsonObject result;
             result.insert(QStringLiteral("type"), QStringLiteral("agent_result"));
             result.insert(QStringLiteral("input"), text);
@@ -350,6 +391,7 @@ class TestApiAssistant : public QObject
 
 private slots:
     void testCm17ReponseImmediate();
+    void testAgentResultReelSansAnswer();
     void testCm17ReponseDifferee();
     void testErreurDifferee();
     void testRolesValidationEtIndisponible();
@@ -412,6 +454,41 @@ void TestApiAssistant::testCm17ReponseImmediate()
     QVERIFY(conversationId.startsWith(QStringLiteral("conv_")));
     QVERIFY(conversationId.size() > 5);
     QCOMPARE(fake.agentProcessCount, 2);
+}
+
+// La vraie forme de agent_result de l'orchestrateur 8765 n'a pas de champ
+// answer : le texte vient de l'objet intent, des entités et des goals.
+void TestApiAssistant::testAgentResultReelSansAnswer()
+{
+    FakeOrchestrator fake;
+    fake.realShape = true;
+    fake.intent = QStringLiteral("home_control");
+    fake.realEntities = QJsonObject{
+        { QStringLiteral("action"), QStringLiteral("on") },
+        { QStringLiteral("device"), QStringLiteral("lampe") },
+        { QStringLiteral("room"), QStringLiteral("salon") },
+    };
+    QVERIFY(fake.start());
+    AssistantServer server;
+    QVERIFY(server.start(fake.url, 1000));
+
+    const QJsonObject body{
+        { QStringLiteral("text"), QStringLiteral("Allume la lampe du salon") },
+        { QStringLiteral("conversationId"), QStringLiteral("conv_01J9Z6A5") },
+    };
+    const HttpResult result =
+        server.ask(body, server.pilotageHeaders(QStringLiteral("ask-cle-reel")));
+    QCOMPARE(result.status, 200);
+    QCOMPARE(result.json.value(QStringLiteral("conversationId")).toString(),
+             QStringLiteral("conv_01J9Z6A5"));
+    QCOMPARE(result.json.value(QStringLiteral("answer")).toString(),
+             QStringLiteral("J'ai compris : allumer lampe (salon)."));
+    QCOMPARE(result.json.value(QStringLiteral("intent")).toString(),
+             QStringLiteral("home_control"));
+    QVERIFY(result.json.value(QStringLiteral("actions")).isArray());
+    QCOMPARE(fake.agentProcessCount, 1);
+    QCOMPARE(fake.requests.at(0).value(QStringLiteral("type")).toString(),
+             QStringLiteral("agent_process"));
 }
 
 // CM-17 / CM-17-ASYNC : question longue, 202 avec conversationId dans la
