@@ -1,25 +1,11 @@
 import { requestWsTicket, SessionExpiredError } from './auth';
+import { activeModeOf, buildHelloMessage, HELLO_TOPICS } from './hello';
 import { ApiError, type WsTicket } from './http';
 import type { ServerEvent, ServerSnapshot, StateStore } from '../store/state';
 
 const RECONNECT_DELAYS_MS: readonly number[] = [1000, 2000, 4000, 8000, 16000, 30000];
 const MAX_RECONNECT_DELAY_MS = 30000;
 const SERVER_SILENCE_TIMEOUT_MS = 30000;
-
-const TOPICS: readonly string[] = [
-  'house',
-  'status',
-  'commands',
-  'ui.layout',
-  'scenes',
-  'groups',
-  'macros',
-  'actions',
-  'cameras',
-  'network',
-  'presence',
-  'modes',
-];
 
 function reconnectDelayMs(attempt: number): number {
   const index = Math.min(Math.max(0, attempt), RECONNECT_DELAYS_MS.length - 1);
@@ -166,8 +152,11 @@ export class LiveConnection {
   private handleOpen(ws: WebSocket): void {
     const since = this.store.resumeSeq();
     this.helloSince = since;
-    const hello: Record<string, unknown> = { type: 'hello', topics: [...TOPICS] };
-    if (since !== null) hello.since = since;
+    const hello = buildHelloMessage(
+      HELLO_TOPICS,
+      since,
+      activeModeOf(this.store.getState()),
+    );
     this.ackId = `hello-${++this.ackCounter}`;
     try {
       ws.send(JSON.stringify(hello));
