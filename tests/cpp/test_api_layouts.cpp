@@ -484,6 +484,57 @@ void TestApiLayouts::testUI02CreerEcranEtLister()
     QVERIFY(errorDetails(targetResult.json)
                 .contains(QStringLiteral("widgets[0].target.kind")));
 
+    // Cas limites : nom trop long, identifiants en double, widgets trop
+    // nombreux, curseur incohérent.
+    QJsonObject longName = validBody();
+    longName.insert(QStringLiteral("name"), QString(81, QLatin1Char('a')));
+    const HttpResult nameTooLong =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, longName);
+    QCOMPARE(nameTooLong.status, 422);
+    QVERIFY(errorDetails(nameTooLong.json).contains(QStringLiteral("name")));
+
+    QJsonObject duplicateIds = validBody();
+    duplicateIds.insert(
+        QStringLiteral("widgets"),
+        QJsonArray{ QJsonObject{ { QStringLiteral("id"), QStringLiteral("double") },
+                                 { QStringLiteral("type"), QStringLiteral("push_to_talk") } },
+                    QJsonObject{ { QStringLiteral("id"), QStringLiteral("double") },
+                                 { QStringLiteral("type"), QStringLiteral("push_to_talk") } } });
+    const HttpResult duplicateResult =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, duplicateIds);
+    QCOMPARE(duplicateResult.status, 422);
+    QVERIFY(errorDetails(duplicateResult.json).contains(QStringLiteral("widgets[1].id")));
+
+    QJsonArray tooManyWidgets;
+    for (int index = 0; index < 51; ++index) {
+        tooManyWidgets.append(QJsonObject{
+            { QStringLiteral("id"), QStringLiteral("widget-%1").arg(index) },
+            { QStringLiteral("type"), QStringLiteral("push_to_talk") } });
+    }
+    QJsonObject tooMany = validBody();
+    tooMany.insert(QStringLiteral("widgets"), tooManyWidgets);
+    const HttpResult tooManyResult =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, tooMany);
+    QCOMPARE(tooManyResult.status, 422);
+    QVERIFY(errorDetails(tooManyResult.json).contains(QStringLiteral("widgets")));
+
+    QJsonObject badSlider = validBody();
+    badSlider.insert(
+        QStringLiteral("widgets"),
+        QJsonArray{ QJsonObject{ { QStringLiteral("id"), QStringLiteral("curseur") },
+                                 { QStringLiteral("type"), QStringLiteral("slider") },
+                                 { QStringLiteral("deviceId"), QStringLiteral("salon-lampe-01") },
+                                 { QStringLiteral("label"), QStringLiteral("Luminosité") },
+                                 { QStringLiteral("minimum"), 80 },
+                                 { QStringLiteral("maximum"), 20 },
+                                 { QStringLiteral("step"), 0 } } });
+    const HttpResult sliderResult =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, badSlider);
+    QCOMPARE(sliderResult.status, 422);
+    const QJsonObject sliderDetails = errorDetails(sliderResult.json);
+    QVERIFY(sliderDetails.contains(QStringLiteral("widgets[0].minimum")));
+    QVERIFY(sliderDetails.contains(QStringLiteral("widgets[0].step")));
+
     // Les corps refusés n'ont rien écrit.
     QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layouts"), server.lectureToken)
                  .json.value(QStringLiteral("items"))
@@ -580,6 +631,27 @@ void TestApiLayouts::testUI04UI05Revision()
     QCOMPARE(missingRevision.status, 422);
     QCOMPARE(errorCode(missingRevision.json), QStringLiteral("validation_failed"));
     QVERIFY(errorDetails(missingRevision.json).contains(QStringLiteral("revision")));
+
+    // Révisions invalides : 0, fraction, chaîne, valeur énorme.
+    for (const QJsonValue &badRevision : { QJsonValue(0), QJsonValue(1.5),
+                                           QJsonValue(QStringLiteral("3")) }) {
+        QJsonObject bad;
+        bad.insert(QStringLiteral("revision"), badRevision);
+        const HttpResult badResult =
+            server.patch(layoutPath(layoutId), server.adminToken, bad);
+        QCOMPARE(badResult.status, 422);
+        QCOMPARE(errorCode(badResult.json), QStringLiteral("validation_failed"));
+        QVERIFY(errorDetails(badResult.json).contains(QStringLiteral("revision")));
+    }
+    QJsonObject huge;
+    huge.insert(QStringLiteral("revision"), 1e18);
+    const HttpResult hugeResult =
+        server.patch(layoutPath(layoutId), server.adminToken, huge);
+    QCOMPARE(hugeResult.status, 409);
+    QCOMPARE(errorCode(hugeResult.json), QStringLiteral("version_conflict"));
+    const HttpResult afterInvalid = server.get(layoutPath(layoutId), server.lectureToken);
+    QCOMPARE(afterInvalid.status, 200);
+    QCOMPARE(afterInvalid.json.value(QStringLiteral("revision")).toInt(), 3);
 
     // Écran inconnu : 404.
     QJsonObject unknownUpdate;

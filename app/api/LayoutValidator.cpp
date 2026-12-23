@@ -7,10 +7,27 @@
 
 namespace {
 
+constexpr int kMaxDescriptionLength = 1000;
+constexpr int kMaxModeLength = 32;
+
 void addError(QJsonObject *details, const QString &key, const QString &message)
 {
     if (!details->contains(key))
         details->insert(key, message);
+}
+
+const QStringList &deviceValues()
+{
+    static const QStringList values = { QStringLiteral("mobile"), QStringLiteral("desktop"),
+                                         QStringLiteral("panel"), QStringLiteral("any") };
+    return values;
+}
+
+const QStringList &roleValues()
+{
+    static const QStringList values = { QStringLiteral("lecture"), QStringLiteral("pilotage"),
+                                         QStringLiteral("administration") };
+    return values;
 }
 
 bool validateWidget(const QJsonValue &value,
@@ -18,6 +35,65 @@ bool validateWidget(const QJsonValue &value,
                     QSet<QString> *seenIds,
                     QJsonObject *details,
                     QJsonObject *out);
+
+void validateOptionalText(const QJsonObject &body,
+                          const QString &key,
+                          int maxLength,
+                          QJsonObject *normalized,
+                          QJsonObject *details,
+                          bool *valid)
+{
+    if (!body.contains(key))
+        return;
+    const QJsonValue value = body.value(key);
+    if (!value.isString()) {
+        addError(details, key, QStringLiteral("Chaîne attendue"));
+        *valid = false;
+    } else if (value.toString().trimmed().size() > maxLength) {
+        addError(details, key,
+                 QStringLiteral("Texte trop long (%1 caractères maximum)").arg(maxLength));
+        *valid = false;
+    } else {
+        normalized->insert(key, value.toString().trimmed());
+    }
+}
+
+void validateEnumField(const QJsonObject &body,
+                       const QString &key,
+                       const QStringList &allowed,
+                       QJsonObject *normalized,
+                       QJsonObject *details,
+                       bool *valid)
+{
+    if (!body.contains(key))
+        return;
+    const QJsonValue value = body.value(key);
+    if (!value.isString() || !allowed.contains(value.toString().trimmed())) {
+        addError(details, key,
+                 QStringLiteral("Valeur attendue : %1").arg(allowed.join(QStringLiteral(", "))));
+        *valid = false;
+    } else {
+        normalized->insert(key, value.toString().trimmed());
+    }
+}
+
+void validateBoolFields(const QJsonObject &body,
+                        QJsonObject *normalized,
+                        QJsonObject *details,
+                        bool *valid)
+{
+    for (const QString &key : { QStringLiteral("isDefault"), QStringLiteral("locked") }) {
+        if (!body.contains(key))
+            continue;
+        const QJsonValue value = body.value(key);
+        if (!value.isBool()) {
+            addError(details, key, QStringLiteral("Booléen attendu"));
+            *valid = false;
+        } else {
+            normalized->insert(key, value.toBool());
+        }
+    }
+}
 
 } // namespace
 
@@ -43,6 +119,29 @@ bool LayoutValidator::isKnownWidgetType(const QString &type)
     return widgetTypes().contains(type);
 }
 
+bool LayoutValidator::validateName(const QJsonValue &value,
+                                   QString *name,
+                                   QJsonObject *details)
+{
+    if (!value.isString() || value.toString().trimmed().isEmpty()) {
+        if (details)
+            addError(details, QStringLiteral("name"), QStringLiteral("Champ obligatoire"));
+        return false;
+    }
+    const QString trimmed = value.toString().trimmed();
+    if (trimmed.size() > kMaxNameLength) {
+        if (details) {
+            addError(details, QStringLiteral("name"),
+                     QStringLiteral("Texte trop long (%1 caractères maximum)")
+                         .arg(kMaxNameLength));
+        }
+        return false;
+    }
+    if (name)
+        *name = trimmed;
+    return true;
+}
+
 bool LayoutValidator::validateWidgets(const QJsonValue &value,
                                       QJsonArray *normalized,
                                       QJsonObject *details)
@@ -58,7 +157,7 @@ bool LayoutValidator::validateWidgets(const QJsonValue &value,
     const QJsonArray raw = value.toArray();
     if (raw.size() > kMaxWidgets) {
         addError(details, QStringLiteral("widgets"),
-                 QStringLiteral("Texte trop long (%1 widgets maximum)").arg(kMaxWidgets));
+                 QStringLiteral("Tableau de %1 widgets maximum").arg(kMaxWidgets));
         return false;
     }
     bool valid = true;
@@ -71,7 +170,7 @@ bool LayoutValidator::validateWidgets(const QJsonValue &value,
         else
             normalized->append(widget);
     }
-    return valid && details->isEmpty();
+    return valid;
 }
 
 bool LayoutValidator::validateCreate(const QJsonObject &body,
@@ -84,107 +183,38 @@ bool LayoutValidator::validateCreate(const QJsonObject &body,
     *details = QJsonObject();
     bool valid = true;
 
-    // name (obligatoire, 1 à 80 caractères)
-    const QJsonValue nameValue = body.value(QStringLiteral("name"));
-    if (!nameValue.isString() || nameValue.toString().trimmed().isEmpty()) {
-        addError(details, QStringLiteral("name"), QStringLiteral("Champ obligatoire"));
-        valid = false;
-    } else if (nameValue.toString().trimmed().size() > kMaxNameLength) {
-        addError(details, QStringLiteral("name"),
-                 QStringLiteral("Texte trop long (%1 caractères maximum)").arg(kMaxNameLength));
-        valid = false;
-    } else {
-        normalized->insert(QStringLiteral("name"), nameValue.toString().trimmed());
-    }
-
-    // description (facultative)
-    if (body.contains(QStringLiteral("description"))) {
-        const QJsonValue value = body.value(QStringLiteral("description"));
-        if (value.isNull()) {
-            normalized->insert(QStringLiteral("description"), QString());
-        } else if (!value.isString()) {
-            addError(details, QStringLiteral("description"), QStringLiteral("Chaîne attendue"));
-            valid = false;
-        } else if (value.toString().trimmed().size() > 1000) {
-            addError(details, QStringLiteral("description"),
-                     QStringLiteral("Texte trop long (1000 caractères maximum)"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("description"), value.toString().trimmed());
-        }
-    }
-
-    // device (défaut any)
-    if (!body.contains(QStringLiteral("device"))) {
-        normalized->insert(QStringLiteral("device"), QStringLiteral("any"));
-    } else {
-        const QJsonValue value = body.value(QStringLiteral("device"));
-        static const QStringList allowed = { QStringLiteral("mobile"), QStringLiteral("desktop"),
-                                             QStringLiteral("panel"), QStringLiteral("any") };
-        if (!value.isString() || !allowed.contains(value.toString().trimmed())) {
-            addError(details, QStringLiteral("device"),
-                     QStringLiteral("Valeur attendue : mobile, desktop, panel, any"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("device"), value.toString().trimmed());
-        }
-    }
-
-    // role (facultatif)
-    if (body.contains(QStringLiteral("role"))) {
-        const QJsonValue value = body.value(QStringLiteral("role"));
-        static const QStringList allowed = { QStringLiteral("lecture"), QStringLiteral("pilotage"),
-                                             QStringLiteral("administration") };
-        if (!value.isString() || !allowed.contains(value.toString().trimmed())) {
-            addError(details, QStringLiteral("role"),
-                     QStringLiteral("Valeur attendue : lecture, pilotage, administration"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("role"), value.toString().trimmed());
-        }
-    }
-
-    // mode (facultatif)
-    if (body.contains(QStringLiteral("mode"))) {
-        const QJsonValue value = body.value(QStringLiteral("mode"));
-        if (value.isNull()) {
-            normalized->insert(QStringLiteral("mode"), QString());
-        } else if (!value.isString()) {
-            addError(details, QStringLiteral("mode"), QStringLiteral("Chaîne attendue"));
-            valid = false;
-        } else if (value.toString().trimmed().size() > 32) {
-            addError(details, QStringLiteral("mode"),
-                     QStringLiteral("Texte trop long (32 caractères maximum)"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("mode"), value.toString().trimmed());
-        }
-    }
-
-    // widgets (obligatoire)
-    QJsonArray widgets;
-    if (!validateWidgets(body.value(QStringLiteral("widgets")), &widgets, details))
-        valid = false;
+    QString name;
+    if (validateName(body.value(QStringLiteral("name")), &name, details))
+        normalized->insert(QStringLiteral("name"), name);
     else
-        normalized->insert(QStringLiteral("widgets"), widgets);
+        valid = false;
 
-    // isDefault et locked (défaut false)
-    const QStringList boolKeys = { QStringLiteral("isDefault"), QStringLiteral("locked") };
-    for (const QString &key : boolKeys) {
-        if (!body.contains(key)) {
+    validateOptionalText(body, QStringLiteral("description"), kMaxDescriptionLength,
+                         normalized, details, &valid);
+
+    if (body.contains(QStringLiteral("device")))
+        validateEnumField(body, QStringLiteral("device"), deviceValues(),
+                          normalized, details, &valid);
+    else
+        normalized->insert(QStringLiteral("device"), QStringLiteral("any"));
+
+    validateEnumField(body, QStringLiteral("role"), roleValues(), normalized, details, &valid);
+    validateOptionalText(body, QStringLiteral("mode"), kMaxModeLength, normalized, details,
+                         &valid);
+
+    QJsonArray widgets;
+    if (validateWidgets(body.value(QStringLiteral("widgets")), &widgets, details))
+        normalized->insert(QStringLiteral("widgets"), widgets);
+    else
+        valid = false;
+
+    validateBoolFields(body, normalized, details, &valid);
+    for (const QString &key : { QStringLiteral("isDefault"), QStringLiteral("locked") }) {
+        if (!body.contains(key))
             normalized->insert(key, false);
-            continue;
-        }
-        const QJsonValue value = body.value(key);
-        if (!value.isBool()) {
-            addError(details, key, QStringLiteral("Booléen attendu"));
-            valid = false;
-        } else {
-            normalized->insert(key, value.toBool());
-        }
     }
 
-    return valid && details->isEmpty();
+    return valid;
 }
 
 bool LayoutValidator::validateUpdate(const QJsonObject &body,
@@ -198,99 +228,31 @@ bool LayoutValidator::validateUpdate(const QJsonObject &body,
     bool valid = true;
 
     if (body.contains(QStringLiteral("name"))) {
-        const QJsonValue value = body.value(QStringLiteral("name"));
-        if (!value.isString() || value.toString().trimmed().isEmpty()) {
-            addError(details, QStringLiteral("name"), QStringLiteral("Champ obligatoire"));
+        QString name;
+        if (validateName(body.value(QStringLiteral("name")), &name, details))
+            normalized->insert(QStringLiteral("name"), name);
+        else
             valid = false;
-        } else if (value.toString().trimmed().size() > kMaxNameLength) {
-            addError(details, QStringLiteral("name"),
-                     QStringLiteral("Texte trop long (%1 caractères maximum)").arg(kMaxNameLength));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("name"), value.toString().trimmed());
-        }
     }
 
-    if (body.contains(QStringLiteral("description"))) {
-        const QJsonValue value = body.value(QStringLiteral("description"));
-        if (value.isNull()) {
-            normalized->insert(QStringLiteral("description"), QString());
-        } else if (!value.isString()) {
-            addError(details, QStringLiteral("description"), QStringLiteral("Chaîne attendue"));
-            valid = false;
-        } else if (value.toString().trimmed().size() > 1000) {
-            addError(details, QStringLiteral("description"),
-                     QStringLiteral("Texte trop long (1000 caractères maximum)"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("description"), value.toString().trimmed());
-        }
-    }
-
-    if (body.contains(QStringLiteral("device"))) {
-        const QJsonValue value = body.value(QStringLiteral("device"));
-        static const QStringList allowed = { QStringLiteral("mobile"), QStringLiteral("desktop"),
-                                             QStringLiteral("panel"), QStringLiteral("any") };
-        if (!value.isString() || !allowed.contains(value.toString().trimmed())) {
-            addError(details, QStringLiteral("device"),
-                     QStringLiteral("Valeur attendue : mobile, desktop, panel, any"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("device"), value.toString().trimmed());
-        }
-    }
-
-    if (body.contains(QStringLiteral("role"))) {
-        const QJsonValue value = body.value(QStringLiteral("role"));
-        static const QStringList allowed = { QStringLiteral("lecture"), QStringLiteral("pilotage"),
-                                             QStringLiteral("administration") };
-        if (!value.isString() || !allowed.contains(value.toString().trimmed())) {
-            addError(details, QStringLiteral("role"),
-                     QStringLiteral("Valeur attendue : lecture, pilotage, administration"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("role"), value.toString().trimmed());
-        }
-    }
-
-    if (body.contains(QStringLiteral("mode"))) {
-        const QJsonValue value = body.value(QStringLiteral("mode"));
-        if (value.isNull()) {
-            normalized->insert(QStringLiteral("mode"), QString());
-        } else if (!value.isString()) {
-            addError(details, QStringLiteral("mode"), QStringLiteral("Chaîne attendue"));
-            valid = false;
-        } else if (value.toString().trimmed().size() > 32) {
-            addError(details, QStringLiteral("mode"),
-                     QStringLiteral("Texte trop long (32 caractères maximum)"));
-            valid = false;
-        } else {
-            normalized->insert(QStringLiteral("mode"), value.toString().trimmed());
-        }
-    }
+    validateOptionalText(body, QStringLiteral("description"), kMaxDescriptionLength,
+                         normalized, details, &valid);
+    validateEnumField(body, QStringLiteral("device"), deviceValues(), normalized, details,
+                      &valid);
+    validateEnumField(body, QStringLiteral("role"), roleValues(), normalized, details, &valid);
+    validateOptionalText(body, QStringLiteral("mode"), kMaxModeLength, normalized, details,
+                         &valid);
 
     if (body.contains(QStringLiteral("widgets"))) {
         QJsonArray widgets;
-        if (!validateWidgets(body.value(QStringLiteral("widgets")), &widgets, details))
-            valid = false;
-        else
+        if (validateWidgets(body.value(QStringLiteral("widgets")), &widgets, details))
             normalized->insert(QStringLiteral("widgets"), widgets);
-    }
-
-    const QStringList boolKeys = { QStringLiteral("isDefault"), QStringLiteral("locked") };
-    for (const QString &key : boolKeys) {
-        if (!body.contains(key))
-            continue;
-        const QJsonValue value = body.value(key);
-        if (!value.isBool()) {
-            addError(details, key, QStringLiteral("Booléen attendu"));
+        else
             valid = false;
-        } else {
-            normalized->insert(key, value.toBool());
-        }
     }
 
-    return valid && details->isEmpty();
+    validateBoolFields(body, normalized, details, &valid);
+    return valid;
 }
 
 namespace {
@@ -479,6 +441,17 @@ bool validateWidget(const QJsonValue &value,
         optionalNumber(QStringLiteral("minimum"), 0.0);
         optionalNumber(QStringLiteral("maximum"), 100.0);
         optionalNumber(QStringLiteral("step"), 1.0);
+        if (out->contains(QStringLiteral("minimum"))
+            && out->contains(QStringLiteral("maximum"))
+            && out->value(QStringLiteral("minimum")).toDouble()
+                >= out->value(QStringLiteral("maximum")).toDouble()) {
+            fieldError(QStringLiteral("minimum"),
+                       QStringLiteral("minimum doit être inférieur à maximum"));
+        }
+        if (out->contains(QStringLiteral("step"))
+            && out->value(QStringLiteral("step")).toDouble() <= 0.0) {
+            fieldError(QStringLiteral("step"), QStringLiteral("Nombre strictement positif attendu"));
+        }
     } else if (type == QLatin1String("select")) {
         QString deviceId;
         if (requiredString(QStringLiteral("deviceId"), 128, QStringLiteral("Appareil requis"),
@@ -551,14 +524,14 @@ bool validateWidget(const QJsonValue &value,
             } else {
                 const QJsonObject rawFilters = filtersValue.toObject();
                 QJsonObject filters;
-                const QStringList filterKeys = { QStringLiteral("type"), QStringLiteral("roomId"),
-                                                 QStringLiteral("state"), QStringLiteral("q") };
-                for (const QString &key : filterKeys) {
+                for (const QString &key : { QStringLiteral("type"), QStringLiteral("roomId"),
+                                            QStringLiteral("state"), QStringLiteral("q") }) {
                     const QJsonValue item = rawFilters.value(key);
                     if (item.isUndefined() || item.isNull())
                         continue;
                     if (!item.isString()) {
-                        fieldError(QStringLiteral("filters.") + key, QStringLiteral("Chaîne attendue"));
+                        fieldError(QStringLiteral("filters.") + key,
+                                   QStringLiteral("Chaîne attendue"));
                         continue;
                     }
                     if (!item.toString().trimmed().isEmpty())

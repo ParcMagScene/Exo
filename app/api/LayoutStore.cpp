@@ -22,6 +22,19 @@ int indexOfLayout(const QList<QJsonObject> &layouts, const QString &layoutId)
     return -1;
 }
 
+void clearDefaultFlags(QList<QJsonObject> *layouts, int exceptIndex)
+{
+    for (int index = 0; index < layouts->size(); ++index) {
+        if (index == exceptIndex)
+            continue;
+        QJsonObject other = layouts->at(index);
+        if (!other.value(QStringLiteral("isDefault")).toBool())
+            continue;
+        other.insert(QStringLiteral("isDefault"), false);
+        layouts->replace(index, other);
+    }
+}
+
 } // namespace
 
 LayoutStore::LayoutStore(const QString &filePath)
@@ -183,13 +196,8 @@ LayoutStore::Result LayoutStore::create(const QJsonObject &body)
     layout.insert(QStringLiteral("updatedAt"), nowText);
 
     QList<QJsonObject> candidate = m_layouts;
-    if (layout.value(QStringLiteral("isDefault")).toBool()) {
-        for (int index = 0; index < candidate.size(); ++index) {
-            QJsonObject other = candidate.at(index);
-            other.insert(QStringLiteral("isDefault"), false);
-            candidate.replace(index, other);
-        }
-    }
+    if (layout.value(QStringLiteral("isDefault")).toBool())
+        clearDefaultFlags(&candidate, -1);
     candidate.append(layout);
     if (!commit(candidate, &result))
         return result;
@@ -210,15 +218,15 @@ LayoutStore::Result LayoutStore::update(const QString &layoutId, const QJsonObje
 
     // La révision est obligatoire et doit correspondre à la révision actuelle.
     const QJsonValue revisionValue = body.value(QStringLiteral("revision"));
-    if (!revisionValue.isDouble()
-        || std::floor(revisionValue.toDouble()) != revisionValue.toDouble()
-        || revisionValue.toDouble() < 1.0) {
+    const double revision = revisionValue.toDouble();
+    if (!revisionValue.isDouble() || !std::isfinite(revision)
+        || std::floor(revision) != revision || revision < 1.0) {
         result.details.insert(QStringLiteral("revision"),
                               QStringLiteral("Entier supérieur ou égal à 1 attendu"));
         return result;
     }
     const int currentRevision = existing.value(QStringLiteral("revision")).toInt();
-    if (static_cast<int>(revisionValue.toDouble()) != currentRevision) {
+    if (revision != static_cast<double>(currentRevision)) {
         result.versionConflict = true;
         return result;
     }
@@ -238,15 +246,8 @@ LayoutStore::Result LayoutStore::update(const QString &layoutId, const QJsonObje
     layout.insert(QStringLiteral("updatedAt"), timestamp());
 
     QList<QJsonObject> candidate = m_layouts;
-    if (layout.value(QStringLiteral("isDefault")).toBool()) {
-        for (int otherIndex = 0; otherIndex < candidate.size(); ++otherIndex) {
-            if (otherIndex == index)
-                continue;
-            QJsonObject other = candidate.at(otherIndex);
-            other.insert(QStringLiteral("isDefault"), false);
-            candidate.replace(otherIndex, other);
-        }
-    }
+    if (layout.value(QStringLiteral("isDefault")).toBool())
+        clearDefaultFlags(&candidate, index);
     candidate.replace(index, layout);
     if (!commit(candidate, &result))
         return result;
@@ -287,19 +288,10 @@ LayoutStore::Result LayoutStore::duplicate(const QString &layoutId, const QJsonO
         return result;
     }
 
-    const QJsonValue nameValue = body.value(QStringLiteral("name"));
-    if (!nameValue.isString() || nameValue.toString().trimmed().isEmpty()) {
-        result.details.insert(QStringLiteral("name"), QStringLiteral("Champ obligatoire"));
+    QString name;
+    if (!LayoutValidator::validateName(body.value(QStringLiteral("name")), &name,
+                                       &result.details))
         return result;
-    }
-    const QString name = nameValue.toString().trimmed();
-    if (name.size() > LayoutValidator::kMaxNameLength) {
-        result.details.insert(
-            QStringLiteral("name"),
-            QStringLiteral("Texte trop long (%1 caractères maximum)")
-                .arg(LayoutValidator::kMaxNameLength));
-        return result;
-    }
 
     const QJsonObject source = m_layouts.at(index);
     const QString nowText = timestamp();

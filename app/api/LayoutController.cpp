@@ -42,6 +42,13 @@ QString responseStringField(const QHttpServerResponse &response, const QString &
     return document.object().value(key).toString();
 }
 
+QHttpServerResponse storeUnavailable(const ApiRequestContext &context)
+{
+    return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
+                               QStringLiteral("Service des écrans indisponible"),
+                               context.requestId);
+}
+
 } // namespace
 
 LayoutController::LayoutController(LayoutStore *store,
@@ -134,11 +141,8 @@ QHttpServerResponse LayoutController::executeIdempotent(
 
 QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext &context) const
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     const QUrlQuery query = context.request ? context.request->query() : QUrlQuery();
     const QString layoutId = query.queryItemValue(QStringLiteral("layoutId")).trimmed();
     if (!layoutId.isEmpty()) {
@@ -157,11 +161,8 @@ QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext
 
 QHttpServerResponse LayoutController::listLayouts(const ApiRequestContext &context) const
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     QJsonObject body;
     body.insert(QStringLiteral("items"), m_store->layoutsJson());
     return QHttpServerResponse(body);
@@ -169,11 +170,8 @@ QHttpServerResponse LayoutController::listLayouts(const ApiRequestContext &conte
 
 QHttpServerResponse LayoutController::getLayout(const ApiRequestContext &context) const
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     const QString layoutId =
         context.pathParams.value(QStringLiteral("layoutId")).trimmed();
     if (layoutId.isEmpty())
@@ -186,11 +184,8 @@ QHttpServerResponse LayoutController::getLayout(const ApiRequestContext &context
 
 QHttpServerResponse LayoutController::createLayout(const ApiRequestContext &context)
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     QHttpServerResponse response = executeIdempotent(context, [this, &context]() {
         QJsonObject body;
         if (!parseJsonObject(context.body, &body)) {
@@ -224,11 +219,8 @@ QHttpServerResponse LayoutController::createLayout(const ApiRequestContext &cont
 
 QHttpServerResponse LayoutController::updateLayout(const ApiRequestContext &context)
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     const QString layoutId =
         context.pathParams.value(QStringLiteral("layoutId")).trimmed();
     QHttpServerResponse response = [&]() -> QHttpServerResponse {
@@ -271,11 +263,8 @@ QHttpServerResponse LayoutController::updateLayout(const ApiRequestContext &cont
 
 QHttpServerResponse LayoutController::deleteLayout(const ApiRequestContext &context)
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     const QString layoutId =
         context.pathParams.value(QStringLiteral("layoutId")).trimmed();
     QHttpServerResponse response = [&]() -> QHttpServerResponse {
@@ -311,11 +300,8 @@ QHttpServerResponse LayoutController::deleteLayout(const ApiRequestContext &cont
 
 QHttpServerResponse LayoutController::duplicateLayout(const ApiRequestContext &context)
 {
-    if (!m_store) {
-        return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
-                                   QStringLiteral("Service des écrans indisponible"),
-                                   context.requestId);
-    }
+    if (!m_store)
+        return storeUnavailable(context);
     const QString layoutId =
         context.pathParams.value(QStringLiteral("layoutId")).trimmed();
     QHttpServerResponse response = [&]() -> QHttpServerResponse {
@@ -344,8 +330,9 @@ QHttpServerResponse LayoutController::duplicateLayout(const ApiRequestContext &c
     }();
     if (m_auditLog) {
         const QString newId = responseStringField(response, QStringLiteral("layoutId"));
-        const QString target = newId.isEmpty() ? QStringLiteral("layout:")
-                                               : QStringLiteral("layout:") + newId;
+        const QString id = newId.isEmpty() ? layoutId : newId;
+        const QString target = id.isEmpty() ? QStringLiteral("layout")
+                                            : QStringLiteral("layout:") + id;
         m_auditLog->recordAction(context.identity.tokenId, context.identity.deviceName,
                                  context.identity.role, context.requestId,
                                  QStringLiteral("layout.duplicate"), target,

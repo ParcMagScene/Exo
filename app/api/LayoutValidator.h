@@ -20,6 +20,12 @@ public:
     static const QStringList &widgetTypes();
     static bool isKnownWidgetType(const QString &type);
 
+    // Valide un nom d'écran (1 à 80 caractères). Renvoie le nom sans espaces
+    // autour, ou ajoute l'erreur sous la clé name.
+    static bool validateName(const QJsonValue &value,
+                             QString *name,
+                             QJsonObject *details);
+
     // Valide un corps de création : name et widgets obligatoires.
     static bool validateCreate(const QJsonObject &body,
                                QJsonObject *normalized,
