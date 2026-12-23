@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -93,7 +94,12 @@ public:
                             onText(socket, message);
                         });
                 connect(socket, &QWebSocket::binaryMessageReceived, this,
-                        [this](const QByteArray &message) { onBinary(message); });
+                        [this, socket](const QByteArray &message) {
+                            onBinary(socket, message);
+                        });
+                connect(socket, &QWebSocket::disconnected, this, [this, socket]() {
+                    m_pcmBySocket.remove(socket);
+                });
             }
         });
     }
@@ -110,6 +116,7 @@ public:
     int endCount = 0;
     int binaryCount = 0;
     QByteArray receivedPcm;
+    QVector<int> endedPcmSizes;
     QString finalText = QStringLiteral("allume la lumière du salon");
     bool errorOnEnd = false;
     QString errorMessage = QStringLiteral("STT en panne");
@@ -129,9 +136,10 @@ private:
         const QString type = document.object().value(QStringLiteral("type")).toString();
         if (type == QLatin1String("start")) {
             ++startCount;
-            receivedPcm.clear();
+            m_pcmBySocket[socket].clear();
         } else if (type == QLatin1String("end")) {
             ++endCount;
+            endedPcmSizes.append(m_pcmBySocket.value(socket).size());
             if (errorOnEnd) {
                 sendJson(socket, QJsonObject{
                     { QStringLiteral("type"), QStringLiteral("error") },
@@ -147,16 +155,19 @@ private:
         // "config", "cancel" : ignorés par le faux serveur.
     }
 
-    void onBinary(const QByteArray &message)
+    void onBinary(QWebSocket *socket, const QByteArray &message)
     {
         ++binaryCount;
         if (message.size() <= 4)
             return;
         // Les 4 premiers octets sont la séquence LE ajoutée par StreamingSTT.
-        receivedPcm.append(message.constData() + 4, message.size() - 4);
+        const QByteArray pcm(message.constData() + 4, message.size() - 4);
+        receivedPcm.append(pcm);
+        m_pcmBySocket[socket].append(pcm);
     }
 
     QWebSocketServer *m_server = nullptr;
+    QHash<QWebSocket *, QByteArray> m_pcmBySocket;
 };
 
 // Faux serveur TTS : protocole de services/xtts/server_ws.py.
@@ -306,8 +317,6 @@ struct VoiceBackendEnv {
         backend.setLanguage(QStringLiteral("fr"));
         backend.setVoice(QStringLiteral("xtts"));
         backend.start();
-        if (!waitFor([this]() { return stt.connectionCount > 0; }, 5000))
-            return false;
         QTest::qWait(50);
         return true;
     }
@@ -326,6 +335,7 @@ private slots:
     void testSttError();
     void testInvalidOpusError();
     void testVoiceAskDisablesLocalPipelineVoice();
+    void testMultipleSimultaneousCaptures();
 };
 
 void TestApiVoiceBackend::testOpusDecodeAssistantAndTtsWav()
@@ -491,6 +501,85 @@ void TestApiVoiceBackend::testVoiceAskDisablesLocalPipelineVoice()
     QCOMPARE(env.assistant.localVoiceFlags.size(), 2);
     QCOMPARE(env.assistant.localVoiceFlags.at(0), false);
     QCOMPARE(env.assistant.localVoiceFlags.at(1), true);
+}
+
+// Deux platines différentes capturent en même temps : les deux captures sont
+// acceptées, gardent leur propre flux STT et produisent chacune leur réponse.
+void TestApiVoiceBackend::testMultipleSimultaneousCaptures()
+{
+    VoiceBackendEnv env;
+    QVERIFY(env.start());
+
+    QSignalSpy finalSpy(&env.bridge, &SpeechBridge::finalText);
+    QSignalSpy replySpy(&env.bridge, &SpeechBridge::replyReceived);
+    QSignalSpy audioSpy(&env.bridge, &SpeechBridge::audioReady);
+    QSignalSpy errorSpy(&env.bridge, &SpeechBridge::errorOccurred);
+
+    const QVector<QByteArray> packets = realOpusPackets();
+    QCOMPARE(packets.size(), 7);
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-platine-1")));
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-platine-2")));
+    QVERIFY(!env.bridge.startListening(QStringLiteral("vs-platine-1")));
+
+    for (int index = 0; index < packets.size(); ++index) {
+        QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-platine-1"),
+                                     packets.at(index)));
+        if (index < 4) {
+            QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-platine-2"),
+                                         packets.at(index)));
+        }
+    }
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-platine-1")));
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-platine-2")));
+
+    QVERIFY(waitFor([&]() { return finalSpy.count() == 2; }, 8000));
+    QVERIFY(errorSpy.isEmpty());
+    QCOMPARE(env.stt.connectionCount, 2);
+    QCOMPARE(env.stt.endCount, 2);
+
+    QStringList finalSessions;
+    for (int index = 0; index < finalSpy.count(); ++index) {
+        finalSessions.append(finalSpy.at(index).at(0).toString());
+        QCOMPARE(finalSpy.at(index).at(1).toString(), env.stt.finalText);
+    }
+    finalSessions.sort();
+    QCOMPARE(finalSessions, QStringList({ QStringLiteral("vs-platine-1"),
+                                          QStringLiteral("vs-platine-2") }));
+
+    // Chaque capture a envoyé son propre PCM : 4 paquets ~2,3 Ko et
+    // 7 paquets ~4,2 Ko en PCM16 16 kHz.
+    QCOMPARE(env.stt.endedPcmSizes.size(), 2);
+    const int small = qMin(env.stt.endedPcmSizes.at(0), env.stt.endedPcmSizes.at(1));
+    const int large = qMax(env.stt.endedPcmSizes.at(0), env.stt.endedPcmSizes.at(1));
+    QVERIFY2(small >= 1800 && small <= 3000,
+             qPrintable(QStringLiteral("petit flux PCM : %1 octets").arg(small)));
+    QVERIFY2(large >= 3500 && large <= 5000,
+             qPrintable(QStringLiteral("grand flux PCM : %1 octets").arg(large)));
+
+    QVERIFY(env.bridge.askAssistant(QStringLiteral("vs-platine-1"),
+                                    env.stt.finalText));
+    QVERIFY(env.bridge.askAssistant(QStringLiteral("vs-platine-2"),
+                                    env.stt.finalText));
+    QVERIFY(waitFor([&]() { return replySpy.count() == 2; }, 5000));
+    QStringList replySessions;
+    for (int index = 0; index < replySpy.count(); ++index)
+        replySessions.append(replySpy.at(index).at(0).toString());
+    replySessions.sort();
+    QCOMPARE(replySessions, QStringList({ QStringLiteral("vs-platine-1"),
+                                         QStringLiteral("vs-platine-2") }));
+
+    QVERIFY(env.bridge.synthesize(QStringLiteral("vs-platine-1"),
+                                  env.assistant.answer));
+    QVERIFY(env.bridge.synthesize(QStringLiteral("vs-platine-2"),
+                                  env.assistant.answer));
+    QVERIFY(waitFor([&]() { return audioSpy.count() == 2; }, 8000));
+    QStringList audioSessions;
+    for (int index = 0; index < audioSpy.count(); ++index)
+        audioSessions.append(audioSpy.at(index).at(0).toString());
+    audioSessions.sort();
+    QCOMPARE(audioSessions, QStringList({ QStringLiteral("vs-platine-1"),
+                                         QStringLiteral("vs-platine-2") }));
+    QVERIFY(errorSpy.isEmpty());
 }
 
 QTEST_MAIN(TestApiVoiceBackend)

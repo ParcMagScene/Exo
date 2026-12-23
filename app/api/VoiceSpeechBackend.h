@@ -2,8 +2,10 @@
 
 #include <QAudioDecoder>
 #include <QByteArray>
+#include <QHash>
 #include <QObject>
 #include <QQueue>
+#include <QSharedPointer>
 #include <QString>
 #include <QUrl>
 #include <QVector>
@@ -22,8 +24,9 @@ class TTSWorker;
 // - STT : StreamingSTT (whisper.cpp, ws://...:8766), après décodage Opus ;
 // - assistant : AssistantBackend branché sur AssistantManager ;
 // - TTS : TTSWorker (XTTS, ws://...:8767), réponse WAV en mémoire.
-// Une seule capture micro est traitée à la fois (un service STT, un
-// synthétiseur). Les demandes assistant et TTS sont mises en file.
+// Plusieurs captures micro simultanées sont possibles, une par platine :
+// chaque capture a sa propre connexion STT et son propre décodage Opus.
+// Les demandes assistant et TTS restent mises en file.
 class VoiceSpeechBackend : public QObject
 {
     Q_OBJECT
@@ -45,6 +48,8 @@ public:
 private:
     struct Capture {
         QString voiceSessionId;
+        StreamingSTT *stt = nullptr;
+        bool sttConnected = false;
         QVector<QByteArray> packets;
         qsizetype sentBytes = 0;
         int decodedPacketCount = 0;
@@ -53,6 +58,7 @@ private:
         bool decodeInFlight = false;
         QAudioDecoder *decoder = nullptr;
         QBuffer *buffer = nullptr;
+        QByteArray decodeResult;
     };
 
     struct AssistantRequest {
@@ -73,14 +79,19 @@ private:
     bool askAssistant(const QString &voiceSessionId, const QString &text);
     bool synthesize(const QString &voiceSessionId, const QString &text);
 
-    void onSttPartial(const QString &text);
-    void onSttFinal(const QString &text);
-    void onSttError(const QString &message);
+    QSharedPointer<Capture> captureFor(const QString &voiceSessionId) const;
+    void onCaptureSttConnected(const QString &voiceSessionId);
+    void onCaptureSttPartial(const QString &voiceSessionId, const QString &text);
+    void onCaptureSttFinal(const QString &voiceSessionId, const QString &text);
+    void onCaptureSttError(const QString &voiceSessionId, const QString &message);
+    void onCaptureSttDisconnected(const QString &voiceSessionId);
     void onPartialTick();
-    void beginDecode();
-    void finishDecode(bool ok, const QByteArray &pcm);
-    void sendDecodedToStt(const QByteArray &pcm);
-    void resetCapture();
+    void beginDecode(const QString &voiceSessionId);
+    void finishDecode(const QString &voiceSessionId, bool ok);
+    void sendDecodedToStt(const QString &voiceSessionId, const QByteArray &pcm);
+    void resetCapture(const QString &voiceSessionId, bool cancelStt = true);
+    void failCapture(const QString &voiceSessionId, const QString &code,
+                     const QString &message);
 
     void onAssistantResponse(const QString &requestId, const QString &answer);
     void onAssistantError(const QString &requestId, const QString &code,
@@ -105,10 +116,8 @@ private:
     QString m_voice = QStringLiteral("xtts");
     bool m_started = false;
 
-    StreamingSTT *m_stt = nullptr;
     QTimer *m_partialTimer = nullptr;
-    Capture m_capture;
-    QByteArray m_decodeResult;
+    QHash<QString, QSharedPointer<Capture>> m_captures;
 
     QQueue<AssistantRequest> m_assistantQueue;
     AssistantRequest m_activeAssistant;
