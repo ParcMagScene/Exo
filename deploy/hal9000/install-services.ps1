@@ -10,7 +10,9 @@
         API 1984, RTSP local 8554, WebRTC 8555) ;
       - l'entree hosts exo.hal9000.local -> 127.0.0.1 ;
       - les regles de pare-feu entrantes TCP 443, TCP 8555 et UDP 8555 ;
-      - l'approbation du certificat racine local Caddy (caddy trust).
+      - l'approbation du certificat racine local Caddy (caddy trust) ;
+      - Tailscale (T-48) : installation du client VPN et verification du
+        service Windows, sans ouvrir de port sur la box.
 
     A lancer dans PowerShell en administrateur :
       powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:\EXO\deploy\hal9000\install-services.ps1
@@ -41,9 +43,12 @@ param(
     [string]$TaskNameCaddy = 'Caddy',
     [string]$TaskNameGo2rtc = 'go2rtc',
     [string]$HostsIp = '127.0.0.1',
+    [string]$TailscaleInstallUrl = 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi',
+    [string]$TailscaleMsiSource = '',
     [switch]$SkipFirewall,
     [switch]$FirewallOnly,
     [switch]$SkipHosts,
+    [switch]$SkipTailscale,
     [switch]$SkipTrust,
     [switch]$SkipStart,
     [int]$WaitReadySeconds = 60
@@ -54,6 +59,87 @@ $ErrorActionPreference = 'Stop'
 function Write-Step {
     param([string]$Message)
     Write-Host "[install] $Message"
+}
+
+function Ensure-Tailscale {
+    $exe = 'C:\Program Files\Tailscale\tailscale.exe'
+    if (-not (Test-Path -LiteralPath $exe)) {
+        $msi = ''
+        if ($TailscaleMsiSource) {
+            if (-not (Test-Path -LiteralPath $TailscaleMsiSource)) {
+                throw "Paquet Tailscale introuvable : $TailscaleMsiSource"
+            }
+            $msi = $TailscaleMsiSource
+        } else {
+            $dir = Join-Path $env:TEMP 'exo-tailscale'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $msi = Join-Path $dir 'tailscale-setup.msi'
+            Write-Step "Tailscale : telechargement du paquet officiel ($TailscaleInstallUrl)."
+            Invoke-WebRequest -Uri $TailscaleInstallUrl -OutFile $msi -UseBasicParsing
+        }
+        $sig = Get-AuthenticodeSignature -LiteralPath $msi
+        if ($sig.Status -ne 'Valid') {
+            throw "Signature du paquet Tailscale invalide ($($sig.Status))."
+        }
+        Write-Step 'Tailscale : installation silencieuse (msiexec).'
+        $log = Join-Path $env:TEMP 'exo-tailscale-install.log'
+        $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/L*v', "`"$log`"") -Wait -PassThru
+        if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+            throw "Installation Tailscale impossible (code $($proc.ExitCode)). Journal : $log"
+        }
+        for ($i = 0; $i -lt 30 -and -not (Test-Path -LiteralPath $exe); $i++) {
+            Start-Sleep -Seconds 1
+        }
+        if (-not (Test-Path -LiteralPath $exe)) {
+            throw "tailscale.exe introuvable apres installation : $exe"
+        }
+        if (-not $TailscaleMsiSource) {
+            Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Step "Tailscale : binaire deja present ($exe)."
+    }
+
+    $svc = Get-Service -Name 'Tailscale' -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        throw 'Service Windows Tailscale introuvable.'
+    }
+    if ($svc.StartType -ne 'Automatic') {
+        Set-Service -Name 'Tailscale' -StartupType Automatic
+    }
+    if ($svc.Status -ne 'Running') {
+        Start-Service -Name 'Tailscale'
+    }
+    Write-Step 'Tailscale : service Windows actif (demarrage automatique).'
+
+    # Mode unattended : Tailscale reste connecte sans session utilisateur.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $exe set --unattended 2>&1 | Out-Null
+        $json = (& $exe status --json 2>$null | Out-String)
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    $state = $null
+    try { $state = $json | ConvertFrom-Json } catch { $state = $null }
+    if (-not $state) {
+        Write-Warning 'Tailscale : etat illisible (tailscale status --json).'
+        return ''
+    }
+    $dnsName = ($state.Self.DNSName -as [string]).TrimEnd('.')
+    if ($state.BackendState -eq 'Running') {
+        $ips = @($state.Self.TailscaleIPs) -join ', '
+        Write-Step "Tailscale : connecte (IP $ips)."
+        if ($dnsName) {
+            Write-Step "Tailscale : nom MagicDNS = $dnsName"
+        } else {
+            Write-Warning 'Tailscale : nom MagicDNS absent (MagicDNS desactive ?).'
+        }
+    } else {
+        Write-Warning "Tailscale : etat '$($state.BackendState)'. Connexion requise : ouvrir le lien affiche par 'tailscale up' ou l'icone Tailscale."
+    }
+    return $dnsName
 }
 
 function Assert-Admin {
@@ -258,6 +344,14 @@ foreach ($dir in @(
     }
 }
 
+# 0. Tailscale (T-48) : installation, service Windows, nom MagicDNS.
+$tailscaleDnsName = ''
+if (-not $SkipTailscale) {
+    $tailscaleDnsName = Ensure-Tailscale
+} else {
+    Write-Step 'Tailscale : ignore (-SkipTailscale).'
+}
+
 # 1. Resolution locale de exo.hal9000.local.
 if (-not $SkipHosts) {
     $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
@@ -325,6 +419,13 @@ if ($validateCode -ne 0) {
     throw "Caddyfile invalide : $CaddyConfig"
 }
 Write-Step 'Caddyfile valide.'
+if ($tailscaleDnsName) {
+    if ((Get-Content -LiteralPath $CaddyConfig -Raw) -notmatch [regex]::Escape($tailscaleDnsName)) {
+        Write-Warning "Caddyfile sans le nom MagicDNS Tailscale '$tailscaleDnsName' : HTTPS distant invalide."
+    } else {
+        Write-Step "Caddyfile : nom Tailscale present ($tailscaleDnsName)."
+    }
+}
 
 # 4. Installation de go2rtc.
 $go2rtcExe = Join-Path $Go2rtcDir 'go2rtc.exe'
@@ -506,6 +607,20 @@ if (-not $SkipStart -and $WaitReadySeconds -gt 0) {
         Write-Warning "GET $go2rtcUrl pas encore pret ($go2rtcLastMessage)."
     }
 
+    if ($tailscaleDnsName) {
+        $tailscaleUrl = "https://$tailscaleDnsName/health/ready"
+        try {
+            $tailscaleResponse = Invoke-WebRequest -Uri $tailscaleUrl -UseBasicParsing -TimeoutSec 5
+            if ($tailscaleResponse.StatusCode -eq 200) {
+                Write-Step "GET $tailscaleUrl -> HTTP 200 (certificat local Caddy)."
+            } else {
+                Write-Warning "GET $tailscaleUrl -> HTTP $($tailscaleResponse.StatusCode)."
+            }
+        } catch {
+            Write-Warning "GET $tailscaleUrl pas encore pret ($($_.Exception.Message))."
+        }
+    }
+
     $udp = Get-NetUDPEndpoint -LocalPort 8555 -ErrorAction SilentlyContinue
     if ($udp) {
         Write-Step "go2rtc : port UDP 8555 en ecoute."
@@ -517,3 +632,4 @@ if (-not $SkipStart -and $WaitReadySeconds -gt 0) {
 Write-Step 'Installation terminee.'
 Write-Step "Verifier : Invoke-WebRequest $url"
 Write-Step 'Verifier go2rtc : Invoke-WebRequest http://127.0.0.1:1984/api'
+Write-Step 'Verifier Tailscale : tailscale status ; https://<nom MagicDNS>/health/ready'
