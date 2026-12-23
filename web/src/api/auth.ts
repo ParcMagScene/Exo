@@ -5,6 +5,7 @@ import {
   createWsTicket,
   deleteCameraStreamRequest,
   getInfo,
+  getLayoutRequest,
   listCamerasRequest,
   pairDeviceRequest,
   runGroupRequest,
@@ -16,6 +17,7 @@ import {
   type DeviceCommandBody,
   type DeviceType,
   type InfoResponse,
+  type LayoutResponse,
   type StreamSession,
   type TargetRunOptions,
   type WsTicket,
@@ -137,6 +139,10 @@ export function requestWsTicket(): Promise<WsTicket> {
 
 export function listCameras(): Promise<Camera[]> {
   return withCredential((token) => listCamerasRequest(token));
+}
+
+export function fetchLayout(layoutId: string): Promise<LayoutResponse> {
+  return withCredential((token) => getLayoutRequest(token, layoutId));
 }
 
 export function openCameraStream(cameraId: string): Promise<StreamSession> {

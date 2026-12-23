@@ -24,3 +24,7 @@ test('hello garde since et nettoie le mode', () => {
   assert.equal(hello.since, 1400);
   assert.equal(hello.mode, 'nuit');
 });
+
+test('hello écoute le plan de l’étage par défaut', () => {
+  assert.ok(HELLO_TOPICS.includes('floorplan:0'));
+});

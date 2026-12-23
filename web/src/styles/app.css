@@ -981,3 +981,315 @@ h1 {
     grid-template-columns: repeat(var(--tile-columns-mobile, 2), minmax(0, 1fr));
   }
 }
+
+
+.widget-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+}
+
+.widget-panel-header .btn[hidden] {
+  display: none;
+}
+
+.widget-plan {
+  gap: 10px;
+}
+
+.plan-stage-host {
+  min-width: 0;
+}
+
+.plan-stage {
+  position: relative;
+  width: 100%;
+  min-height: 220px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background:
+    linear-gradient(rgba(61, 214, 198, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(61, 214, 198, 0.06) 1px, transparent 1px),
+    rgba(7, 12, 18, 0.6);
+  background-size: 24px 24px;
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.plan-room {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-height: 32px;
+  padding: 6px;
+  border: 1px solid rgba(150, 180, 200, 0.32);
+  border-radius: 8px;
+  background: rgba(20, 34, 48, 0.55);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.plan-room:hover,
+.plan-room:focus-visible {
+  border-color: var(--accent);
+  background: rgba(61, 214, 198, 0.12);
+  color: var(--text);
+  outline: none;
+}
+
+.plan-item {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  line-height: 1.1;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: center;
+}
+
+.plan-item-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-item-furniture,
+.plan-item-door,
+.plan-item-window {
+  border: 1px dashed rgba(150, 180, 200, 0.3);
+  background: rgba(150, 180, 200, 0.08);
+  color: var(--text-faint);
+}
+
+.plan-item-device {
+  min-width: 88px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 1px solid rgba(61, 214, 198, 0.65);
+  background: linear-gradient(180deg, rgba(61, 214, 198, 0.22), rgba(15, 24, 34, 0.92));
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.plan-item-device:hover,
+.plan-item-device:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(61, 214, 198, 0.22);
+  outline: none;
+  z-index: 2;
+}
+
+.plan-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.plan-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: rgba(7, 12, 18, 0.72);
+}
+
+.plan-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-view-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.plan-view-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-view-subtitle,
+.plan-view-state,
+.plan-view-description,
+.plan-view-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.plan-view-state {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plan-view-commands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.plan-view-commands .widget {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.plan-view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plan-view-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.plan-view-row:hover,
+.plan-view-row:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.list-filter-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.list-filter-count {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.list-filter-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.list-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.list-filter-field-label {
+  font-weight: 600;
+}
+
+.list-filter-controls .input,
+.list-filter-controls .select {
+  min-height: var(--touch);
+  padding: 8px 10px;
+  font-size: 0.92rem;
+}
+
+.list-filter-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-filter-item-row {
+  min-width: 0;
+}
+
+.list-filter-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: rgba(7, 12, 18, 0.5);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.list-filter-item:hover,
+.list-filter-item:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.list-filter-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.list-filter-item-meta {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.list-filter-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+@media (min-width: 520px) {
+  .list-filter-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .list-filter-field-search {
+    grid-column: 1 / -1;
+  }
+}

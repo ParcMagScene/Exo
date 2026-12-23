@@ -7,6 +7,8 @@ import {
   type WidgetHandle,
   type WidgetRecord,
 } from './common';
+import { renderListFilter } from './list-filter';
+import { renderPlanWidget } from './plan';
 import { renderSceneButton } from './scene-button';
 import { renderSelect } from './select';
 import { renderSlider } from './slider';
@@ -24,6 +26,8 @@ const RENDERERS = new Map<string, WidgetRenderer>([
   ['select', renderSelect],
   ['scene_button', renderSceneButton],
   ['tile_group', renderTileGroup],
+  ['plan', renderPlanWidget],
+  ['list_filter', renderListFilter],
 ]);
 
 export const SUPPORTED_WIDGET_TYPES = [...RENDERERS.keys()];

@@ -22,12 +22,15 @@ export type WidgetCommand =
   | { kind: 'group'; groupId: string; params?: WidgetRecord; confirm?: boolean }
   | { kind: 'macro'; macroId: string; params?: WidgetRecord; confirm?: boolean };
 
+export type WidgetNavigation = { kind: 'layout'; layoutId: string };
+
 export interface WidgetContext {
   role: Role;
   getState(): Readonly<StoreState>;
   subscribe(listener: () => void): () => void;
   execute(command: WidgetCommand): Promise<CommandAck>;
   waitForCommand(commandId: string): Promise<CommandOutcome>;
+  navigate?(target: WidgetNavigation): Promise<void>;
 }
 
 export interface WidgetHandle {

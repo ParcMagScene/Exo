@@ -1,6 +1,7 @@
 import './styles/theme.css';
 import './styles/app.css';
 import {
+  fetchLayout,
   forgetDevice,
   listCameras,
   refreshSession,
@@ -16,7 +17,7 @@ import { ApiError, type Role } from './api/http';
 import { VaultError } from './api/vault';
 import { LiveConnection } from './api/ws';
 import { setupServiceWorker } from './pwa/register-sw';
-import { createStateStore, type StoreState } from './store/state';
+import { createStateStore, type Layout, type StoreState } from './store/state';
 import { el } from './ui/dom';
 import { createConnectionBanner } from './views/connection-banner';
 import {
@@ -82,9 +83,13 @@ const cameraPanel = el('section', { class: 'camera-panel', 'aria-label': 'Camér
 const cameraHost = el('div', { class: 'camera-panel-host' }, [cameraPanel]);
 cameraHost.hidden = true;
 const widgetTitle = el('h2', { class: 'widget-panel-title' });
+const widgetBack = el('button', { type: 'button', class: 'btn btn-ghost btn-small widget-back' }, [
+  'Retour',
+]);
+widgetBack.hidden = true;
 const widgetBody = el('div', { class: 'widget-panel-body' });
 const widgetPanel = el('section', { class: 'widget-panel', 'aria-label': 'Écran actif' }, [
-  widgetTitle,
+  el('div', { class: 'widget-panel-header' }, [widgetTitle, widgetBack]),
   widgetBody,
 ]);
 widgetPanel.hidden = true;
@@ -99,6 +104,7 @@ appRoot.replaceChildren(
 setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
+let layoutOverride: { layout: Layout; tokenId: string } | null = null;
 let refreshInFlight = false;
 let cameraTiles: CameraTileHandle[] = [];
 let camerasTokenId: string | null = null;
@@ -229,6 +235,24 @@ function executeWidgetCommand(command: WidgetCommand) {
   }
 }
 
+async function navigateToLayout(layoutId: string): Promise<void> {
+  if (state.kind !== 'session') throw new Error('Session expirée.');
+  const tokenId = state.session.profile.tokenId;
+  try {
+    const layout = await fetchLayout(layoutId);
+    if (state.kind !== 'session' || state.session.profile.tokenId !== tokenId) {
+      throw new Error('Session expirée.');
+    }
+    layoutOverride = { layout, tokenId };
+    updateWidgetPanel(store.getState(), true);
+  } catch (error) {
+    if (error instanceof SessionExpiredError) {
+      render({ kind: 'pairing', notice: error.message });
+    }
+    throw error;
+  }
+}
+
 function createWidgetContext(role: Role): WidgetContext {
   return {
     role,
@@ -245,6 +269,7 @@ function createWidgetContext(role: Role): WidgetContext {
       }
     },
     waitForCommand: (commandId) => waitForCommand(commandId),
+    navigate: (target) => navigateToLayout(target.layoutId),
   };
 }
 
@@ -261,25 +286,47 @@ function destroyWidgets(): void {
   widgetKey = null;
 }
 
-function updateWidgetPanel(current: Readonly<StoreState>): void {
+function updateWidgetPanel(current: Readonly<StoreState>, force = false): void {
   if (state.kind !== 'session') return;
-  const layout = current.data.layout;
+  const override =
+    layoutOverride && layoutOverride.tokenId === state.session.profile.tokenId
+      ? layoutOverride.layout
+      : null;
+  const layout = override ?? current.data.layout;
   const widgets = layout && Array.isArray(layout.widgets) ? layout.widgets : [];
   if (!layout || widgets.length === 0) {
     destroyWidgets();
+    if (override && layout) {
+      const role = state.session.profile.role;
+      widgetKey = `${layout.layoutId}:${layout.revision ?? 1}:${role}:override`;
+      widgetTitle.textContent = layout.name || 'Écran cible';
+      widgetBack.hidden = false;
+      widgetBody.replaceChildren(
+        el('p', { class: 'widget-status' }, ['Cet écran ne contient aucun widget.']),
+      );
+      widgetPanel.hidden = false;
+      return;
+    }
+    widgetBack.hidden = true;
     widgetPanel.hidden = true;
     return;
   }
   const role = state.session.profile.role;
-  const key = `${layout.layoutId}:${layout.revision ?? 1}:${role}`;
-  if (key === widgetKey) return;
+  const key = `${layout.layoutId}:${layout.revision ?? 1}:${role}:${override ? 'override' : 'auto'}`;
+  if (!force && key === widgetKey) return;
   destroyWidgets();
   widgetKey = key;
-  widgetTitle.textContent = layout.name || 'Écran';
+  widgetTitle.textContent = layout.name || (override ? 'Écran cible' : 'Écran');
+  widgetBack.hidden = !override;
   widgetHandle = renderLayoutWidgets(layout, createWidgetContext(role));
   widgetBody.replaceChildren(widgetHandle.element);
   widgetPanel.hidden = false;
 }
+
+widgetBack.addEventListener('click', () => {
+  layoutOverride = null;
+  if (state.kind === 'session') updateWidgetPanel(store.getState(), true);
+});
 
 function updateLivePanel(current: Readonly<StoreState>): void {
   const { status, message } = current.connection;
@@ -331,6 +378,8 @@ updateLivePanel(store.getState());
 function render(next: ViewState): void {
   state = next;
   if (next.kind !== 'session') {
+    layoutOverride = null;
+    widgetBack.hidden = true;
     if (live) {
       live.stop();
       live = null;
@@ -367,6 +416,9 @@ function render(next: ViewState): void {
   }
   if (next.kind === 'session') {
     const session = next.session;
+    if (layoutOverride && layoutOverride.tokenId !== session.profile.tokenId) {
+      layoutOverride = null;
+    }
     if (!live) {
       live = new LiveConnection({
         store,

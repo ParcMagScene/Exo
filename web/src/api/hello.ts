@@ -11,6 +11,7 @@ export const HELLO_TOPICS: readonly string[] = [
   'network',
   'presence',
   'modes',
+  'floorplan:0',
 ];
 
 const MAX_MODE_LENGTH = 32;

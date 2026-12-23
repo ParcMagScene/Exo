@@ -106,13 +106,17 @@ function byClass(root, name) {
 
 function makeState({
   devices = {},
+  rooms = {},
   scenes = {},
   groups = {},
   macros = {},
+  actions = {},
+  cameras = {},
+  floorplans = {},
   controlsEnabled = true,
 } = {}) {
   return {
-    data: { devices, scenes, groups, macros, commands: {} },
+    data: { devices, rooms, scenes, groups, macros, actions, cameras, floorplans, commands: {} },
     connection: { controlsEnabled },
   };
 }
@@ -121,6 +125,7 @@ function makeContext(options = {}) {
   const state = options.state ?? makeState();
   const calls = [];
   const waits = [];
+  const navigations = [];
   const listeners = new Set();
   let counter = 0;
   const ctx = {
@@ -129,6 +134,10 @@ function makeContext(options = {}) {
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    navigate: async (target) => {
+      navigations.push(target);
+      if (options.navigate) return options.navigate(target);
     },
     execute: async (command) => {
       calls.push(command);
@@ -147,6 +156,7 @@ function makeContext(options = {}) {
     state,
     calls,
     waits,
+    navigations,
     emit: () => {
       for (const listener of listeners) listener();
     },
@@ -161,6 +171,7 @@ async function settle() {
 let vite;
 let renderer;
 let common;
+let filters;
 
 before(async () => {
   globalThis.document = new FakeDocument();
@@ -173,6 +184,7 @@ before(async () => {
   });
   renderer = await vite.ssrLoadModule('/src/widgets/renderer.ts');
   common = await vite.ssrLoadModule('/src/widgets/common.ts');
+  filters = await vite.ssrLoadModule('/src/store/filters.ts');
 });
 
 after(async () => {
@@ -241,7 +253,16 @@ test('le renderer affiche les widgets connus et ignore un widget inconnu avec un
   assert.match(unknown[0].textContent, /ignoré/);
   assert.deepEqual(
     [...renderer.SUPPORTED_WIDGET_TYPES].sort(),
-    ['button_action', 'scene_button', 'select', 'slider', 'switch', 'tile_group'],
+    [
+      'button_action',
+      'list_filter',
+      'plan',
+      'scene_button',
+      'select',
+      'slider',
+      'switch',
+      'tile_group',
+    ],
   );
 });
 
@@ -849,4 +870,598 @@ test('destruction : les abonnements des widgets sont retirés', () => {
   assert.equal(listenerCount(), 1);
   sw.destroy();
   assert.equal(listenerCount(), 0);
+});
+
+function makeNavigationState() {
+  return makeState({
+    rooms: {
+      salon: { roomId: 'salon', name: 'Salon' },
+      cuisine: { roomId: 'cuisine', name: 'Cuisine' },
+      chambre: { roomId: 'chambre', name: 'Chambre' },
+    },
+    devices: {
+      'salon-lampe-01': {
+        deviceId: 'salon-lampe-01',
+        name: 'Lampe salon',
+        type: 'light',
+        roomId: 'salon',
+        capabilities: ['on', 'off', 'toggle'],
+        state: { on: true },
+        online: true,
+      },
+      'salon-prise-01': {
+        deviceId: 'salon-prise-01',
+        name: 'Prise salon',
+        type: 'plug',
+        roomId: 'salon',
+        capabilities: ['on', 'off'],
+        state: { on: false },
+        online: true,
+      },
+      'cuisine-lampe-01': {
+        deviceId: 'cuisine-lampe-01',
+        name: 'Lampe cuisine',
+        type: 'light',
+        roomId: 'cuisine',
+        capabilities: ['toggle'],
+        state: { on: true },
+        online: true,
+      },
+      'chambre-volet-01': {
+        deviceId: 'chambre-volet-01',
+        name: 'Volet chambre',
+        type: 'shutter',
+        roomId: 'chambre',
+        capabilities: ['open', 'close', 'stop'],
+        state: { on: false },
+        online: true,
+      },
+    },
+    scenes: {
+      'scene-soir': { sceneId: 'scene-soir', name: 'Soirée', requiresConfirmation: false },
+      'scene-risque': { sceneId: 'scene-risque', name: 'Risque', riskLevel: 'high' },
+    },
+    groups: {
+      'grp-salon': { groupId: 'grp-salon', name: 'Groupe salon', requiresConfirmation: false },
+    },
+    macros: {
+      'macro-nuit': { macroId: 'macro-nuit', name: 'Nuit', requiresConfirmation: false },
+    },
+    actions: {
+      'device.toggle': {
+        actionId: 'device.toggle',
+        label: 'Basculer un appareil',
+        targetType: 'device',
+        description: 'Change l’état on/off.',
+        riskLevel: 'low',
+        roles: ['pilotage'],
+      },
+    },
+    cameras: {
+      'cam-salon': { cameraId: 'cam-salon', name: 'Caméra salon', roomId: 'salon', online: true, private: false },
+    },
+    floorplans: {
+      '0': {
+        floorId: '0',
+        name: 'Rez-de-chaussée',
+        version: 1,
+        width: 10,
+        height: 8,
+        rooms: [
+          { roomId: 'salon', name: 'Salon', x: 0, y: 0, width: 6, height: 8 },
+          { roomId: 'cuisine', name: 'Cuisine', x: 6, y: 0, width: 4, height: 4 },
+        ],
+        items: [
+          { id: 'i1', type: 'furniture', name: 'Canapé', x: 1, y: 1, width: 2, height: 1 },
+          {
+            id: 'i2',
+            type: 'device',
+            name: 'Lampe salon',
+            deviceId: 'salon-lampe-01',
+            roomId: 'salon',
+            x: 3,
+            y: 2,
+            width: 1,
+            height: 1,
+          },
+          {
+            id: 'i3',
+            type: 'device',
+            name: 'Prise salon',
+            deviceId: 'salon-prise-01',
+            roomId: 'salon',
+            x: 4,
+            y: 3,
+            width: 1,
+            height: 1,
+          },
+        ],
+      },
+    },
+  });
+}
+
+function byAria(root, tagName, label) {
+  return all(
+    root,
+    (node) => node.tagName === tagName && node.getAttribute('aria-label') === label,
+  )[0];
+}
+
+test('preset de boutons : chaque bouton lance la bonne action (UI-12)', async () => {
+  const state = makeNavigationState();
+  const { ctx, calls, waits } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    {
+      id: 'preset',
+      type: 'tile_group',
+      title: 'Presets',
+      items: [
+        {
+          id: 'p1',
+          type: 'button_action',
+          label: 'Lampe',
+          target: { kind: 'device', id: 'salon-lampe-01', action: 'on' },
+        },
+        { id: 'p2', type: 'button_action', label: 'Soirée', target: { kind: 'scene', id: 'scene-soir' } },
+        { id: 'p3', type: 'button_action', label: 'Groupe salon', target: { kind: 'group', id: 'grp-salon' } },
+        { id: 'p4', type: 'button_action', label: 'Nuit', target: { kind: 'macro', id: 'macro-nuit' } },
+      ],
+    },
+    ctx,
+  );
+  const buttons = byClass(handle.element, 'widget-button');
+  assert.deepEqual(
+    buttons.map((button) => button.textContent),
+    ['Lampe', 'Soirée', 'Groupe salon', 'Nuit'],
+  );
+  for (const button of buttons) button.dispatch('click');
+  await settle();
+  assert.deepEqual(
+    calls.map((call) => [call.kind, call.deviceId ?? call.sceneId ?? call.groupId ?? call.macroId, call.action]),
+    [
+      ['device', 'salon-lampe-01', 'on'],
+      ['scene', 'scene-soir', undefined],
+      ['group', 'grp-salon', undefined],
+      ['macro', 'macro-nuit', undefined],
+    ],
+  );
+  assert.deepEqual(waits, ['cmd_1', 'cmd_2', 'cmd_3', 'cmd_4']);
+  handle.destroy?.();
+});
+
+test('plan : clic sur un appareil ouvre sa commande (UI-13)', async () => {
+  const state = makeNavigationState();
+  const { ctx, calls, waits, listenerCount } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    { id: 'plan-1', type: 'plan', floor: '0', title: 'Rez-de-chaussée' },
+    ctx,
+  );
+  const root = handle.element;
+  assert.equal(byClass(root, 'plan-room').length, 2);
+  assert.equal(byClass(root, 'plan-item-device').length, 2);
+  assert.match(root.textContent, /Rez-de-chaussée/);
+
+  const lamp = byClass(root, 'plan-item-device').find(
+    (button) => button.getAttribute('data-device-id') === 'salon-lampe-01',
+  );
+  assert.ok(lamp);
+  lamp.dispatch('click');
+  const panel = byClass(root, 'plan-view-device')[0];
+  assert.ok(panel, 'panneau appareil absent');
+  assert.match(panel.textContent, /Lampe salon/);
+  assert.match(panel.textContent, /Salon/);
+  assert.match(panel.textContent, /Allumé/);
+  const commandButtons = byClass(panel, 'widget-button');
+  assert.deepEqual(
+    commandButtons.map((button) => button.textContent),
+    ['Allumer', 'Éteindre', 'Basculer'],
+  );
+
+  const onButton = commandButtons.find((button) => button.textContent === 'Allumer');
+  onButton.dispatch('click');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].kind, 'device');
+  assert.equal(calls[0].deviceId, 'salon-lampe-01');
+  assert.equal(calls[0].action, 'on');
+  assert.deepEqual(waits, ['cmd_1']);
+  assert.match(panel.textContent, /Commande terminée/);
+
+  const close = all(panel, (node) => node.tagName === 'BUTTON' && node.textContent === 'Fermer')[0];
+  assert.ok(close);
+  close.dispatch('click');
+  assert.equal(byClass(root, 'plan-view').length, 0);
+  handle.destroy?.();
+  assert.equal(listenerCount(), 0);
+});
+
+test('plan : clic sur une pièce liste ses appareils puis ouvre leur commande (UI-13)', () => {
+  const state = makeNavigationState();
+  const { ctx } = makeContext({ state });
+  const handle = renderer.renderWidget({ id: 'plan-room', type: 'plan', floor: '0' }, ctx);
+  const root = handle.element;
+  const roomButton = byClass(root, 'plan-room').find(
+    (button) => button.getAttribute('data-room-id') === 'salon',
+  );
+  roomButton.dispatch('click');
+  const roomPanel = byClass(root, 'plan-view-room')[0];
+  assert.ok(roomPanel);
+  assert.match(roomPanel.textContent, /Salon/);
+  assert.match(roomPanel.textContent, /2 appareils/);
+  const rows = byClass(roomPanel, 'plan-view-row');
+  assert.equal(rows.length, 2);
+  const lampRow = rows.find((row) => row.getAttribute('data-device-id') === 'salon-lampe-01');
+  lampRow.dispatch('click');
+  assert.equal(byClass(root, 'plan-view-room').length, 0);
+  assert.match(byClass(root, 'plan-view-device')[0].textContent, /Lampe salon/);
+  handle.destroy?.();
+});
+
+test('plan : clic appareil ouvre l’écran cible en mode layout (UI-13)', async () => {
+  const state = makeNavigationState();
+  const { ctx, navigations } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    {
+      id: 'plan-layout',
+      type: 'plan',
+      floor: '0',
+      onDeviceClick: 'layout',
+      targetLayoutId: 'salon-detail',
+    },
+    ctx,
+  );
+  byClass(handle.element, 'plan-item-device')[0].dispatch('click');
+  await settle();
+  assert.deepEqual(navigations, [{ kind: 'layout', layoutId: 'salon-detail' }]);
+  assert.equal(byClass(handle.element, 'plan-view').length, 0);
+
+  const missing = renderer.renderWidget(
+    { id: 'plan-sans-cible', type: 'plan', floor: '0', onDeviceClick: 'layout' },
+    ctx,
+  );
+  byClass(missing.element, 'plan-item-device')[0].dispatch('click');
+  await settle();
+  assert.equal(navigations.length, 1);
+  assert.match(byClass(missing.element, 'widget-status')[0].textContent, /Écran cible manquant/);
+
+  const failing = makeContext({
+    state,
+    navigate: async () => {
+      throw new Error('Écran introuvable');
+    },
+  });
+  const rejected = renderer.renderWidget(
+    {
+      id: 'plan-cible-ko',
+      type: 'plan',
+      floor: '0',
+      onDeviceClick: 'layout',
+      targetLayoutId: 'absent',
+    },
+    failing.ctx,
+  );
+  byClass(rejected.element, 'plan-item-device')[0].dispatch('click');
+  await settle();
+  assert.match(
+    byClass(rejected.element, 'widget-status')[0].textContent,
+    /Écran cible indisponible : Écran introuvable/,
+  );
+  handle.destroy?.();
+  missing.destroy?.();
+  rejected.destroy?.();
+});
+
+test('plan : données absentes, mise à jour dynamique et destruction', () => {
+  const state = makeState({ floorplans: {} });
+  const { ctx, emit, listenerCount } = makeContext({ state });
+  const handle = renderer.renderWidget({ id: 'plan-vide', type: 'plan', floor: '0' }, ctx);
+  assert.match(byClass(handle.element, 'plan-empty')[0].textContent, /indisponible/);
+  state.data.floorplans['0'] = {
+    floorId: '0',
+    name: 'Plan test',
+    version: 1,
+    width: 10,
+    height: 5,
+    rooms: [{ roomId: 'salon', name: 'Salon', x: 0, y: 0, width: 5, height: 5 }],
+    items: [],
+  };
+  emit();
+  assert.equal(byClass(handle.element, 'plan-room').length, 1);
+  assert.equal(byClass(handle.element, 'plan-room')[0].style.getPropertyValue('width'), '50.00%');
+  handle.destroy?.();
+  assert.equal(listenerCount(), 0);
+
+  const invalid = renderer.renderWidget({ id: 'plan-invalide', type: 'plan' }, ctx);
+  assert.match(invalid.element.textContent, /étage invalide/);
+});
+
+test('liste : filtres pièce, type, état et recherche combinés (UI-14)', () => {
+  const state = makeNavigationState();
+  const { ctx } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    { id: 'liste-1', type: 'list_filter', source: 'devices' },
+    ctx,
+  );
+  const root = handle.element;
+  const names = () => byClass(root, 'list-filter-item-name').map((node) => node.textContent);
+  assert.deepEqual(names(), ['Lampe cuisine', 'Lampe salon', 'Prise salon', 'Volet chambre']);
+
+  const room = byAria(root, 'SELECT', 'Pièce');
+  const type = byAria(root, 'SELECT', 'Type');
+  const stateSelect = byAria(root, 'SELECT', 'État');
+  const search = byClass(root, 'list-filter-search')[0];
+  assert.ok(room && type && stateSelect && search);
+
+  room.value = 'salon';
+  room.dispatch('change');
+  assert.deepEqual(names(), ['Lampe salon', 'Prise salon']);
+
+  type.value = 'light';
+  type.dispatch('change');
+  assert.deepEqual(names(), ['Lampe salon']);
+
+  stateSelect.value = 'on';
+  stateSelect.dispatch('change');
+  assert.deepEqual(names(), ['Lampe salon']);
+
+  stateSelect.value = 'off';
+  stateSelect.dispatch('change');
+  assert.deepEqual(names(), []);
+  assert.match(root.textContent, /Aucun résultat/);
+
+  stateSelect.value = '';
+  stateSelect.dispatch('change');
+  type.value = '';
+  type.dispatch('change');
+  room.value = '';
+  room.dispatch('change');
+  search.value = 'lampe';
+  search.dispatch('input');
+  assert.deepEqual(names(), ['Lampe cuisine', 'Lampe salon']);
+
+  room.value = 'salon';
+  room.dispatch('change');
+  assert.deepEqual(names(), ['Lampe salon']);
+  assert.equal(byClass(root, 'list-filter-count')[0].textContent, '1 résultat');
+
+  stateSelect.value = 'online';
+  stateSelect.dispatch('change');
+  assert.deepEqual(names(), ['Lampe salon']);
+  stateSelect.value = 'offline';
+  stateSelect.dispatch('change');
+  assert.deepEqual(names(), []);
+
+  const byRoom = renderer.renderWidget(
+    { id: 'liste-tri', type: 'list_filter', source: 'devices', sort: 'room' },
+    makeContext({ state }).ctx,
+  );
+  assert.deepEqual(
+    byClass(byRoom.element, 'list-filter-item-name').map((node) => node.textContent),
+    ['Volet chambre', 'Lampe cuisine', 'Lampe salon', 'Prise salon'],
+  );
+  handle.destroy?.();
+  byRoom.destroy?.();
+});
+
+test('liste : filtres fixes et source invalide', () => {
+  const state = makeNavigationState();
+  const { ctx } = makeContext({ state });
+  const fixed = renderer.renderWidget(
+    {
+      id: 'liste-fixe',
+      type: 'list_filter',
+      source: 'devices',
+      filters: { roomId: 'salon', state: 'on' },
+      allowFilterChange: false,
+    },
+    ctx,
+  );
+  assert.equal(byClass(fixed.element, 'list-filter-controls').length, 0);
+  assert.deepEqual(
+    byClass(fixed.element, 'list-filter-item-name').map((node) => node.textContent),
+    ['Lampe salon'],
+  );
+  const invalid = renderer.renderWidget(
+    { id: 'liste-invalide', type: 'list_filter', source: 'inconnue' },
+    ctx,
+  );
+  assert.match(invalid.element.textContent, /Source de liste invalide/);
+  fixed.destroy?.();
+});
+
+test('liste : clic appareil, scène avec confirmation, action et caméra', async () => {
+  const state = makeNavigationState();
+  const { ctx, calls, waits } = makeContext({ state });
+  const devices = renderer.renderWidget(
+    { id: 'liste-devices', type: 'list_filter', source: 'devices' },
+    ctx,
+  );
+  const lamp = byClass(devices.element, 'list-filter-item').find(
+    (button) => button.getAttribute('data-item-id') === 'salon-lampe-01',
+  );
+  lamp.dispatch('click');
+  assert.ok(byClass(devices.element, 'plan-view-device')[0]);
+  assert.match(byClass(devices.element, 'plan-view-device')[0].textContent, /Lampe salon/);
+
+  const scenes = renderer.renderWidget(
+    { id: 'liste-scenes', type: 'list_filter', source: 'scenes' },
+    ctx,
+  );
+  const sceneItems = byClass(scenes.element, 'list-filter-item');
+  assert.deepEqual(
+    sceneItems.map((button) => button.getAttribute('data-item-id')),
+    ['scene-risque', 'scene-soir'],
+  );
+  const soir = sceneItems.find((button) => button.getAttribute('data-item-id') === 'scene-soir');
+  soir.dispatch('click');
+  let panel = byClass(scenes.element, 'plan-view-scene')[0];
+  assert.ok(panel);
+  const launch = all(panel, (node) => node.tagName === 'BUTTON' && node.textContent === 'Lancer la scène')[0];
+  assert.ok(launch);
+  launch.dispatch('click');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].kind, 'scene');
+  assert.equal(calls[0].sceneId, 'scene-soir');
+  assert.deepEqual(waits, ['cmd_1']);
+  assert.match(panel.textContent, /Commande terminée/);
+
+  const risque = byClass(scenes.element, 'list-filter-item').find(
+    (button) => button.getAttribute('data-item-id') === 'scene-risque',
+  );
+  risque.dispatch('click');
+  panel = byClass(scenes.element, 'plan-view-scene')[0];
+  const riskyLaunch = all(panel, (node) => node.tagName === 'BUTTON' && node.textContent === 'Lancer la scène')[0];
+  riskyLaunch.dispatch('click');
+  const confirmBox = byClass(panel, 'widget-confirm')[0];
+  assert.ok(confirmBox);
+  assert.equal(confirmBox.hidden, false);
+  assert.equal(calls.length, 1);
+  const confirmButton = all(confirmBox, (node) => node.tagName === 'BUTTON' && node.textContent === 'Confirmer')[0];
+  confirmButton.dispatch('click');
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].confirm, true);
+
+  const actions = renderer.renderWidget(
+    { id: 'liste-actions', type: 'list_filter', source: 'actions' },
+    ctx,
+  );
+  const actionItem = byClass(actions.element, 'list-filter-item')[0];
+  assert.match(actionItem.textContent, /Basculer un appareil/);
+  actionItem.dispatch('click');
+  const actionPanel = byClass(actions.element, 'plan-view-action')[0];
+  assert.ok(actionPanel);
+  assert.match(actionPanel.textContent, /Risque : low/);
+  assert.equal(byClass(actionPanel, 'widget-button').length, 0);
+
+  const cameras = renderer.renderWidget(
+    { id: 'liste-cameras', type: 'list_filter', source: 'cameras' },
+    ctx,
+  );
+  const cameraItem = byClass(cameras.element, 'list-filter-item')[0];
+  assert.match(cameraItem.textContent, /Caméra salon/);
+  cameraItem.dispatch('click');
+  assert.match(byClass(cameras.element, 'plan-view-camera')[0].textContent, /En ligne/);
+
+  devices.destroy?.();
+  scenes.destroy?.();
+  actions.destroy?.();
+  cameras.destroy?.();
+});
+
+test('nouvel appareil simulé et nouvelle action apparaissent sans modifier le code (UI-23)', () => {
+  const state = makeNavigationState();
+  const { ctx, emit, listenerCount } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    { id: 'liste-dynamique', type: 'list_filter', source: 'devices' },
+    ctx,
+  );
+  const names = () => byClass(handle.element, 'list-filter-item-name').map((node) => node.textContent);
+  assert.deepEqual(names(), ['Lampe cuisine', 'Lampe salon', 'Prise salon', 'Volet chambre']);
+
+  state.data.devices['garage-capteur-01'] = {
+    deviceId: 'garage-capteur-01',
+    name: 'Capteur garage',
+    type: 'sensor',
+    roomId: 'garage',
+    capabilities: [],
+    state: { on: false },
+    online: true,
+  };
+  state.data.rooms['garage'] = { roomId: 'garage', name: 'Garage' };
+  emit();
+  assert.deepEqual(names(), ['Capteur garage', 'Lampe cuisine', 'Lampe salon', 'Prise salon', 'Volet chambre']);
+  const typeSelect = byAria(handle.element, 'SELECT', 'Type');
+  const roomSelect = byAria(handle.element, 'SELECT', 'Pièce');
+  assert.ok(
+    typeSelect.children.some((child) => child.getAttribute('value') === 'sensor'),
+    'nouveau type absent du filtre',
+  );
+  assert.ok(
+    roomSelect.children.some((child) => child.getAttribute('value') === 'garage'),
+    'nouvelle pièce absente du filtre',
+  );
+
+  const actions = renderer.renderWidget(
+    { id: 'liste-catalogue', type: 'list_filter', source: 'actions' },
+    ctx,
+  );
+  assert.deepEqual(
+    byClass(actions.element, 'list-filter-item-name').map((node) => node.textContent),
+    ['Basculer un appareil'],
+  );
+  state.data.actions['scene.run'] = {
+    actionId: 'scene.run',
+    label: 'Lancer une scène',
+    targetType: 'scene',
+    description: 'Exécute une scène.',
+    riskLevel: 'medium',
+  };
+  emit();
+  assert.deepEqual(
+    byClass(actions.element, 'list-filter-item-name').map((node) => node.textContent),
+    ['Basculer un appareil', 'Lancer une scène'],
+  );
+  handle.destroy?.();
+  actions.destroy?.();
+  assert.equal(listenerCount(), 0);
+});
+
+test('filtres : magasin local, sources et états', () => {
+  const data = makeNavigationState().data;
+  const store = new filters.ListFilterStore({ roomId: 'salon', q: '   ' });
+  let changes = 0;
+  const unsubscribe = store.subscribe(() => {
+    changes += 1;
+  });
+  assert.deepEqual(store.get(), { roomId: 'salon', type: '', state: '', q: '' });
+  store.set({ type: 'light' });
+  assert.deepEqual(store.get(), { roomId: 'salon', type: 'light', state: '', q: '' });
+  assert.equal(changes, 1);
+  store.set({ type: 'light' });
+  assert.equal(changes, 1);
+  store.set({ q: ' lampe ' });
+  assert.equal(store.get().q, 'lampe');
+  assert.equal(changes, 2);
+  unsubscribe();
+  store.set({ q: 'x' });
+  assert.equal(changes, 2);
+
+  const onItems = filters.filterSourceItems(
+    data,
+    'devices',
+    { roomId: '', type: '', state: 'on', q: '' },
+    'name',
+  );
+  assert.deepEqual(
+    onItems.map((item) => item.id),
+    ['cuisine-lampe-01', 'salon-lampe-01'],
+  );
+  const options = filters.filterOptions(data, 'devices');
+  assert.ok(options.rooms.some((option) => option.value === 'chambre'));
+  assert.ok(options.types.some((option) => option.value === 'shutter'));
+  assert.ok(options.states.some((option) => option.value === 'off'));
+
+  const cameras = filters.filterSourceItems(
+    data,
+    'cameras',
+    { roomId: 'salon', type: '', state: 'online', q: 'salon' },
+    'name',
+  );
+  assert.deepEqual(
+    cameras.map((item) => item.id),
+    ['cam-salon'],
+  );
+  const groups = filters.filterSourceItems(
+    data,
+    'groups',
+    { roomId: '', type: '', state: 'ready', q: 'salon' },
+    'name',
+  );
+  assert.deepEqual(
+    groups.map((item) => item.id),
+    ['grp-salon'],
+  );
 });

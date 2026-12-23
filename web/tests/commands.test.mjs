@@ -113,3 +113,46 @@ test('ACK invalide ou réponse d’erreur : rejet contrôlé', async () => {
     else globalThis.window = originalWindow;
   }
 });
+
+test('écran cible : requête GET /ui/layout?layoutId et validation', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const requests = [];
+  globalThis.window = { setTimeout, clearTimeout };
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, init });
+    if (requests.length === 1) {
+      return new Response(
+        JSON.stringify({
+          layoutId: 'salon-detail',
+          name: 'Détail salon',
+          revision: 2,
+          widgets: [{ id: 'w1', type: 'button_action', label: 'Lampe' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ widgets: 'invalide' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const layout = await http.getLayoutRequest('tok', 'salon/detail');
+    assert.equal(requests[0].url, '/api/v1/ui/layout?layoutId=salon%2Fdetail');
+    assert.equal(requests[0].init.method, 'GET');
+    assert.equal(requests[0].init.headers.Authorization, 'Bearer tok');
+    assert.equal(layout.layoutId, 'salon-detail');
+    assert.equal(layout.name, 'Détail salon');
+    assert.equal(layout.widgets.length, 1);
+
+    await assert.rejects(
+      () => http.getLayoutRequest('tok', 'x'),
+      (error) => error.code === 'invalid_response',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});

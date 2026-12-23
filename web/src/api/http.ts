@@ -240,6 +240,35 @@ export function getInfo(token: string): Promise<InfoResponse> {
   return apiRequest<InfoResponse>('/info', { token });
 }
 
+export interface LayoutResponse {
+  layoutId: string;
+  name?: string;
+  revision?: number;
+  widgets?: unknown[];
+  [key: string]: unknown;
+}
+
+export function getLayoutRequest(token: string, layoutId: string): Promise<LayoutResponse> {
+  const query = `layoutId=${encodeURIComponent(layoutId)}`;
+  return apiRequest<unknown>(`/ui/layout?${query}`, { token }).then((raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw invalidResponseError();
+    }
+    const record = raw as Record<string, unknown>;
+    const nested =
+      record.layout && typeof record.layout === 'object' && !Array.isArray(record.layout)
+        ? (record.layout as Record<string, unknown>)
+        : record;
+    const id = typeof nested.layoutId === 'string' ? nested.layoutId.trim() : '';
+    if (!id) throw invalidResponseError();
+    if (nested.widgets !== undefined && !Array.isArray(nested.widgets)) {
+      throw invalidResponseError();
+    }
+    const widgets = Array.isArray(nested.widgets) ? nested.widgets : [];
+    return { ...nested, layoutId: id, widgets } as LayoutResponse;
+  });
+}
+
 export function pairDeviceRequest(payload: PairRequest): Promise<PairResponse> {
   return apiRequest<PairResponse>('/pair', { method: 'POST', body: payload });
 }
