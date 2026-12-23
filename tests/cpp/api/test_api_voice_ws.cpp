@@ -37,8 +37,9 @@
 //  VX-09, VX-11, VX-12, voice.cancel, la réponse audio
 //  (GET /api/v1/voice/audio/{audioId}, propriétaire et
 //  expiration 60 s), le backend de parole absent, et un
-//  flux STT/TTS simulé de bout en bout avec reconnexion
-//  et expiration de la session voix.
+//  flux STT/TTS simulé de bout en bout avec reconnexion,
+//  expiration de la session voix et reconnexion avec une
+//  nouvelle session et un nouveau ticket.
 // ═══════════════════════════════════════════════════════
 
 namespace {
@@ -583,6 +584,7 @@ private slots:
     void testVX12TokenRevokedDuringVoice();
     void testBackendUnavailable();
     void testEndToEndSpeechReconnectAndExpiry();
+    void testReconnectWithNewSessionAfterExpiry();
 };
 
 void TestApiVoiceWs::testVX02BinaryWithoutStartAndPing()
@@ -1188,6 +1190,83 @@ void TestApiVoiceWs::testEndToEndSpeechReconnectAndExpiry()
     QVERIFY(env.openSession(&session3, env.server.panelToken));
     WsClient client3;
     QVERIFY(env.openVoice(session3, client3));
+}
+
+void TestApiVoiceWs::testReconnectWithNewSessionAfterExpiry()
+{
+    VoiceEnv env;
+    QVERIFY(env.start(false));
+    SimulatedSpeech sim(env.server.module.speechBridge());
+    env.server.module.speechBridge()->setBackend(sim.backend());
+
+    SessionInfo session;
+    QVERIFY(env.openSession(&session, env.server.panelToken));
+    WsClient first;
+    QVERIFY(env.openVoice(session, first));
+    QVERIFY(runSimulatedTurn(first));
+    QCOMPARE(first.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("released"));
+
+    // Expiration : la session n'existe plus et le WebSocket ouvert ne peut
+    // plus demarrer de capture.
+    env.clock = env.clock.addSecs(61);
+    QCOMPARE(env.server.get(env.sessionPath(session.voiceSessionId),
+                            env.server.panelToken).status,
+             404);
+    startVoice(first);
+    QVERIFY(waitFor([&first]() {
+        return first.countOfType(QStringLiteral("voice.error")) == 1;
+    }));
+    QCOMPARE(first.messageOfType(QStringLiteral("voice.error"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("validation_failed"));
+    QCOMPARE(first.countOfType(QStringLiteral("voice.started")), 1);
+    first.socket.close();
+    QVERIFY(first.waitDisconnected());
+
+    // Ancien ticket sur la session expirée : reconnexion refusée 4401.
+    WsClient oldReconnect;
+    oldReconnect.open(env.server.port, QStringLiteral("/api/v1/voice/ws"),
+                      session.ticket);
+    QVERIFY2(oldReconnect.waitDisconnected(), qPrintable(oldReconnect.lastError));
+    QCOMPARE(oldReconnect.closeCode, 4401);
+    QVERIFY(oldReconnect.messages.isEmpty());
+
+    // Nouvelle session, nouveau ticket, nouvelle connexion WebSocket.
+    SessionInfo next;
+    QVERIFY(env.openSession(&next, env.server.panelToken));
+    QVERIFY(next.voiceSessionId != session.voiceSessionId);
+    QVERIFY(next.ticket != session.ticket);
+    WsClient reconnected;
+    QVERIFY(env.openVoice(next, reconnected));
+    const HttpResult state = env.server.get(env.sessionPath(next.voiceSessionId),
+                                            env.server.panelToken);
+    QCOMPARE(state.status, 200);
+    QCOMPARE(state.json.value(QStringLiteral("state")).toString(),
+             QStringLiteral("idle"));
+
+    // La nouvelle connexion refait un tour complet.
+    QVERIFY(runSimulatedTurn(reconnected));
+    QCOMPARE(reconnected.countOfType(QStringLiteral("voice.final")), 1);
+    QCOMPARE(reconnected.countOfType(QStringLiteral("voice.reply")), 1);
+    QCOMPARE(reconnected.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("released"));
+    QCOMPARE(sim.startCalls, 2);
+    QCOMPARE(sim.askCalls, 2);
+    QCOMPARE(sim.synthCalls, 2);
+
+    // L'ancien ticket reste refusé après la reconnexion.
+    WsClient oldAgain;
+    oldAgain.open(env.server.port, QStringLiteral("/api/v1/voice/ws"),
+                  session.ticket);
+    QVERIFY2(oldAgain.waitDisconnected(), qPrintable(oldAgain.lastError));
+    QCOMPARE(oldAgain.closeCode, 4401);
+    QVERIFY(oldAgain.messages.isEmpty());
 }
 
 QTEST_MAIN(TestApiVoiceWs)
