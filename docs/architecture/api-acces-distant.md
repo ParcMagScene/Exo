@@ -168,8 +168,10 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
   interface Tailscale).
 - Les réponses portent `X-Content-Type-Options: nosniff` et
   `Referrer-Policy: no-referrer`.
-- Après un changement du code de la PWA, lancer `npm run build` dans
-  `D:/EXO/web` pour mettre à jour `D:/EXO/web/dist`.
+- Le script `install-services.ps1` reconstruit et vérifie `D:/EXO/web/dist`
+  (`npm ci` si besoin, puis `npm run build`) avant de valider Caddy. Après un
+  changement manuel du code de la PWA, lancer aussi `npm run build` dans
+  `D:/EXO/web`.
 - Si le nom de machine Tailscale ou le tailnet change, remplacer
   `hal9000.tail8691de.ts.net` dans les trois blocs (deux blocs HTTP et le
   bloc HTTPS), puis recharger Caddy. Le script d'installation avertit si le
@@ -383,7 +385,8 @@ Tailscale, la même adresse échoue. Depuis Internet, aucun port de HAL9000
 | Connexion Tailscale coupée après plusieurs mois | Clé expirée | Console Tailscale → Machines → HAL9000 → Disable key expiry, puis reconnexion |
 | Plus rien ne répond | Wi-Fi de HAL9000 coupé (seule liaison active) | Rétablir le Wi-Fi ; envisager l'Ethernet I225-V |
 
-Journaux : `D:/EXO/logs/caddy/access.log` et `caddy.log` ; event log Windows
+Journaux : `D:/EXO/logs/caddy/access.log` et `caddy.log` ; le paramètre
+`ticket` des WebSockets est supprimé des journaux d'accès et d'erreur Caddy ; event log Windows
 du service `Tailscale` ; `tailscale status --json` pour l'état détaillé.
 
 ## 9. Validation T-48 sur HAL9000

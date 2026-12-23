@@ -4,6 +4,8 @@
 
     Installe :
       - la tache planifiee "EXO" (coeur + API dans RaspberryAssistant.exe) ;
+      - la PWA web/dist (npm ci si besoin, npm run build, verification
+        des fichiers) servie par Caddy ;
       - le proxy TLS local Caddy (tache planifiee "Caddy", port 443) ;
       - la passerelle video locale go2rtc (tache planifiee "go2rtc",
         modele deploy/hal9000/go2rtc.yaml copie vers cache/go2rtc/go2rtc.yaml,
@@ -20,6 +22,9 @@
     Le script ne modifie pas config/api/api.json, deploy/hal9000/go2rtc.yaml
     ni les services Python (dont le service camera). La configuration vivante
     de go2rtc reste dans cache/go2rtc/go2rtc.yaml, hors Git.
+
+    Prerequis PWA : Node.js et npm dans le PATH. Si web/node_modules
+    manque ou si package-lock.json a change, npm ci est lance (reseau requis).
 
     Option -FirewallOnly : cree les regles de pare-feu manquantes et restreint
     les regles EXO existantes au reseau local et a Tailscale.
@@ -65,14 +70,21 @@ function Write-Step {
 function Invoke-Capture {
     param(
         [string]$FilePath,
-        [string[]]$Arguments
+        [string[]]$Arguments,
+        [string]$WorkingDirectory = ''
     )
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    $pushed = $false
     try {
+        if ($WorkingDirectory) {
+            Push-Location -LiteralPath $WorkingDirectory
+            $pushed = $true
+        }
         $output = (& $FilePath @Arguments 2>&1 | Out-String).Trim()
         $code = $LASTEXITCODE
     } finally {
+        if ($pushed) { Pop-Location }
         $ErrorActionPreference = $previousPreference
     }
     return @{ Output = $output; Code = $code }
@@ -100,6 +112,61 @@ function Wait-HttpOk {
         Start-Sleep -Seconds $IntervalSeconds
     }
     return @{ Ok = $false; Content = ''; LastMessage = $lastMessage }
+}
+
+function Ensure-WebBuild {
+    param([string]$RepositoryRoot)
+    $webDir = Join-Path $RepositoryRoot 'web'
+    $packageJson = Join-Path $webDir 'package.json'
+    $packageLock = Join-Path $webDir 'package-lock.json'
+    $distDir = Join-Path $webDir 'dist'
+    $distIndex = Join-Path $distDir 'index.html'
+    $distServiceWorker = Join-Path $distDir 'service-worker.js'
+    $distManifest = Join-Path $distDir 'manifest.webmanifest'
+    foreach ($required in @($packageJson, $packageLock)) {
+        if (-not (Test-Path -LiteralPath $required)) {
+            throw "Projet PWA incomplet : $required introuvable."
+        }
+    }
+    $npmCommand = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue
+    if (-not $npmCommand) {
+        $npmCommand = Get-Command 'npm' -ErrorAction SilentlyContinue
+    }
+    if (-not $npmCommand) {
+        throw 'npm introuvable : installer Node.js pour construire la PWA web/dist.'
+    }
+    $npmPath = $npmCommand.Source
+    $nodeModules = Join-Path $webDir 'node_modules'
+    $npmMarker = Join-Path $nodeModules '.package-lock.json'
+    $needsInstall = $true
+    if ((Test-Path -LiteralPath $nodeModules) -and (Test-Path -LiteralPath $npmMarker)) {
+        $needsInstall = (Get-Item -LiteralPath $packageLock).LastWriteTimeUtc -gt (Get-Item -LiteralPath $npmMarker).LastWriteTimeUtc
+    }
+    if ($needsInstall) {
+        Write-Step 'PWA : installation des dependances (npm ci).'
+        $ciResult = Invoke-Capture -FilePath $npmPath -Arguments @('ci', '--no-audit', '--no-fund') -WorkingDirectory $webDir
+        if ($ciResult.Code -ne 0) {
+            throw "Installation des dependances PWA impossible (npm ci, code $($ciResult.Code)) : $($ciResult.Output)"
+        }
+    }
+    Write-Step 'PWA : construction de web/dist (npm run build).'
+    $buildResult = Invoke-Capture -FilePath $npmPath -Arguments @('run', 'build') -WorkingDirectory $webDir
+    if ($buildResult.Code -ne 0) {
+        throw "Build de la PWA impossible (npm run build, code $($buildResult.Code)) : $($buildResult.Output)"
+    }
+    foreach ($required in @($distIndex, $distServiceWorker, $distManifest)) {
+        if (-not (Test-Path -LiteralPath $required)) {
+            throw "Build PWA incomplet : $required introuvable."
+        }
+    }
+    $html = Get-Content -LiteralPath $distIndex -Raw
+    foreach ($match in [regex]::Matches($html, '(?:src|href)="/([^"]+)"')) {
+        $assetPath = Join-Path $distDir ($match.Groups[1].Value.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $assetPath)) {
+            throw "Build PWA incomplet : ressource $assetPath introuvable."
+        }
+    }
+    Write-Step 'PWA : web/dist construit et verifie.'
 }
 
 function Ensure-Tailscale {
@@ -391,6 +458,9 @@ foreach ($dir in @(
     }
 }
 
+# PWA (T-38/T-39) : construction et controle avant Caddy.
+Ensure-WebBuild -RepositoryRoot $RepoRoot
+
 # 0. Tailscale (T-48) : installation, service Windows, nom MagicDNS.
 $tailscaleDnsName = ''
 if (-not $SkipTailscale) {
@@ -603,6 +673,14 @@ if (-not $SkipStart -and $WaitReadySeconds -gt 0) {
         Write-Step "GET $url -> HTTP 200 $($apiResult.Content)"
     } else {
         Write-Warning "GET $url pas encore pret ($($apiResult.LastMessage)). Voir D:\EXO\logs."
+    }
+
+    $pwaUrl = 'https://exo.hal9000.local/'
+    $pwaResult = Wait-HttpOk -Url $pwaUrl -TimeoutSeconds $WaitReadySeconds -RequestTimeoutSeconds 4 -IntervalSeconds 2
+    if ($pwaResult.Ok -and $pwaResult.Content -match 'manifest\.webmanifest') {
+        Write-Step "GET $pwaUrl -> HTTP 200 (PWA servie par Caddy)."
+    } else {
+        Write-Warning "GET $pwaUrl : PWA non verifiee ($($pwaResult.LastMessage))."
     }
 
     $go2rtcUrl = 'http://127.0.0.1:1984/api'
