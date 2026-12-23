@@ -1,10 +1,12 @@
 #include "ApiModule.h"
+#include "AssistantController.h"
 #include "JsonFileStore.h"
 #include "ServiceRegistry.h"
 #include "SpeechBridge.h"
 #include "TokenStore.h"
 #include "VoiceAudioStore.h"
 #include "VoiceSessionManager.h"
+#include "VoiceSpeechBackend.h"
 #include "VoiceWsHandler.h"
 #include "WsHub.h"
 #include "WsTicketStore.h"
@@ -27,6 +29,8 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QWebSocket>
+#include <QWebSocketProtocol>
+#include <QWebSocketServer>
 #include <QtTest/QtTest>
 
 #include <functional>
@@ -408,6 +412,53 @@ struct SimulatedSpeech {
     }
 };
 
+// Faux serveur STT minimal : accepte la socket, attend le message "start"
+// puis ferme réellement la connexion pendant la capture.
+class FailingSttServer : public QObject
+{
+public:
+    explicit FailingSttServer(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+        m_server = new QWebSocketServer(QStringLiteral("failing-stt"),
+                                        QWebSocketServer::NonSecureMode, this);
+        connect(m_server, &QWebSocketServer::newConnection, this, [this]() {
+            while (QWebSocket *socket = m_server->nextPendingConnection()) {
+                connect(socket, &QWebSocket::textMessageReceived, this,
+                        [this, socket](const QString &message) {
+                            const QJsonDocument document =
+                                QJsonDocument::fromJson(message.toUtf8());
+                            if (!document.isObject()
+                                || document.object().value(QStringLiteral("type"))
+                                       .toString() != QLatin1String("start")) {
+                                return;
+                            }
+                            ++startCount;
+                            QTimer::singleShot(10, socket, [socket]() {
+                                socket->close(QWebSocketProtocol::CloseCodeGoingAway,
+                                              QStringLiteral("panne test"));
+                            });
+                        });
+            }
+        });
+    }
+
+    bool listen()
+    {
+        return m_server->listen(QHostAddress::LocalHost, 0);
+    }
+
+    QUrl url() const
+    {
+        return QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(m_server->serverPort()));
+    }
+
+    int startCount = 0;
+
+private:
+    QWebSocketServer *m_server = nullptr;
+};
+
 struct VoiceServer {
     QTemporaryDir temp;
     ServiceRegistry registry;
@@ -613,6 +664,7 @@ private slots:
     void testVX11ExpiredTicket();
     void testVX12TokenRevokedDuringVoice();
     void testBackendUnavailable();
+    void testRealVoiceBackendSttCutEndsSession();
     void testSttFailureEndsSessionCleanly();
     void testEndToEndSpeechReconnectAndExpiry();
     void testReconnectWithNewSessionAfterExpiry();
@@ -1113,6 +1165,62 @@ void TestApiVoiceWs::testBackendUnavailable()
                  .value(QStringLiteral("reason")).toString(),
              QStringLiteral("error"));
     QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 0);
+}
+
+// Le vrai VoiceSpeechBackend est branché sur le WebSocket voix ; le faux
+// serveur STT ferme la socket après "start" et la session revient en idle.
+void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
+{
+    VoiceEnv env;
+    QVERIFY(env.start(false));
+    FailingSttServer stt;
+    QVERIFY(stt.listen());
+    AssistantBackend assistant;
+    VoiceSpeechBackend voiceBackend(&assistant, env.server.module.speechBridge());
+    voiceBackend.setSttUrl(stt.url());
+    voiceBackend.setTtsUrl(QUrl(QStringLiteral("ws://127.0.0.1:1")));
+    voiceBackend.start();
+
+    SessionInfo session;
+    QVERIFY(env.openSession(&session, env.server.panelToken));
+    WsClient client;
+    QVERIFY(env.openVoice(session, client));
+    startVoice(client);
+    QVERIFY(waitFor([&stt]() { return stt.startCount == 1; }));
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.error")) == 1
+            && client.countOfType(QStringLiteral("voice.ended")) == 1;
+    }));
+
+    QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 1);
+    QCOMPARE(client.countOfType(QStringLiteral("voice.partial")), 0);
+    QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 0);
+    QCOMPARE(client.countOfType(QStringLiteral("voice.reply")), 0);
+    QCOMPARE(client.countOfType(QStringLiteral("voice.audio")), 0);
+    const QJsonObject errorData = client.messageOfType(QStringLiteral("voice.error"))
+                                      .value(QStringLiteral("data")).toObject();
+    QCOMPARE(errorData.value(QStringLiteral("code")).toString(),
+             QStringLiteral("subsystem_unavailable"));
+    QCOMPARE(errorData.value(QStringLiteral("message")).toString(),
+             QStringLiteral("Service de reconnaissance vocale indisponible"));
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("error"));
+    QVERIFY(client.indexOfType(QStringLiteral("voice.started"))
+            < client.indexOfType(QStringLiteral("voice.error")));
+
+    // Le backend a supprimé la capture et la session est revenue en idle.
+    QVERIFY(!env.server.module.speechBridge()->pushAudio(
+        session.voiceSessionId, QByteArrayLiteral("opus-apres-coupure")));
+    QVERIFY(!env.server.module.speechBridge()->stopListening(session.voiceSessionId));
+    const HttpResult state =
+        env.server.get(env.sessionPath(session.voiceSessionId), env.server.panelToken);
+    QCOMPARE(state.status, 200);
+    QCOMPARE(state.json.value(QStringLiteral("state")).toString(),
+             QStringLiteral("idle"));
+    QVERIFY(!client.disconnected);
+    voiceBackend.stop();
 }
 
 // STT indisponible au démarrage puis coupé pendant une capture : la session
