@@ -22,12 +22,6 @@
 //  et les erreurs sans les vrais services.
 // ═══════════════════════════════════════════════════════
 
-// Le constructeur réel vit dans AssistantController.cpp, non compilé ici.
-AssistantBackend::AssistantBackend(QObject *parent)
-    : QObject(parent)
-{
-}
-
 namespace {
 
 template <typename Predicate>

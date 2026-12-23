@@ -117,9 +117,9 @@ void VoiceSpeechBackend::start()
     m_stt->initialize(m_sttUrl.toString());
 
     if (m_assistant) {
-        connect(m_assistant, &AssistantBackend::responseReceived,
+        connect(m_assistant, &AssistantBackend::requestAnswered,
                 this, &VoiceSpeechBackend::onAssistantResponse);
-        connect(m_assistant, &AssistantBackend::errorOccurred,
+        connect(m_assistant, &AssistantBackend::requestFailed,
                 this, &VoiceSpeechBackend::onAssistantError);
     }
 
@@ -156,6 +156,12 @@ void VoiceSpeechBackend::stop()
     m_started = false;
 
     resetCapture();
+    if (m_assistant) {
+        for (qsizetype index = 0; index < m_assistantQueue.size(); ++index)
+            m_assistant->cancel(m_assistantQueue.at(index).conversationId);
+        if (m_assistantBusy)
+            m_assistant->cancel(m_activeAssistant.conversationId);
+    }
     m_assistantQueue.clear();
     m_activeAssistant = {};
     m_assistantBusy = false;
@@ -452,7 +458,8 @@ void VoiceSpeechBackend::dispatchNextAssistant()
     }
     m_activeAssistant = m_assistantQueue.dequeue();
     m_assistantBusy = true;
-    if (!m_assistant->send(m_activeAssistant.text)) {
+    if (!m_assistant->request(m_activeAssistant.conversationId,
+                              m_activeAssistant.text)) {
         const AssistantRequest failed = m_activeAssistant;
         m_activeAssistant = {};
         m_assistantBusy = false;
@@ -462,10 +469,13 @@ void VoiceSpeechBackend::dispatchNextAssistant()
     }
 }
 
-void VoiceSpeechBackend::onAssistantResponse(const QString &answer)
+void VoiceSpeechBackend::onAssistantResponse(const QString &requestId,
+                                             const QString &answer)
 {
-    if (!m_assistantBusy)
+    if (!m_assistantBusy
+        || requestId != m_activeAssistant.conversationId) {
         return;
+    }
     const AssistantRequest done = m_activeAssistant;
     m_activeAssistant = {};
     m_assistantBusy = false;
@@ -476,14 +486,22 @@ void VoiceSpeechBackend::onAssistantResponse(const QString &answer)
     dispatchNextAssistant();
 }
 
-void VoiceSpeechBackend::onAssistantError(const QString &message)
+void VoiceSpeechBackend::onAssistantError(const QString &requestId,
+                                          const QString &code,
+                                          const QString &message)
 {
-    if (!m_assistantBusy)
+    if (!m_assistantBusy
+        || requestId != m_activeAssistant.conversationId) {
         return;
+    }
     const AssistantRequest failed = m_activeAssistant;
     m_activeAssistant = {};
     m_assistantBusy = false;
-    emitError(failed.voiceSessionId, QStringLiteral("internal_error"), message);
+    const QString displayMessage =
+        code == QLatin1String("subsystem_unavailable")
+        ? QStringLiteral("Service assistant indisponible")
+        : message;
+    emitError(failed.voiceSessionId, code, displayMessage);
     dispatchNextAssistant();
 }
 

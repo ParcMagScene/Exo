@@ -54,11 +54,6 @@ QJsonObject answerFromText(const QString &conversationId, const QString &text)
 
 } // namespace
 
-AssistantBackend::AssistantBackend(QObject *parent)
-    : QObject(parent)
-{
-}
-
 AssistantController::AssistantController(EventBus *eventBus,
                                          CommandManager *commandManager,
                                          IdempotencyStore *idempotency,
@@ -79,9 +74,9 @@ void AssistantController::setAssistantBackend(AssistantBackend *backend)
         QObject::disconnect(m_backend, nullptr, this, nullptr);
     m_backend = backend;
     if (m_backend) {
-        connect(m_backend, &AssistantBackend::responseReceived, this,
+        connect(m_backend, &AssistantBackend::requestAnswered, this,
                 &AssistantController::onAssistantResponse);
-        connect(m_backend, &AssistantBackend::errorOccurred, this,
+        connect(m_backend, &AssistantBackend::requestFailed, this,
                 &AssistantController::onAssistantError);
     }
 }
@@ -306,7 +301,7 @@ void AssistantController::dispatchNext()
 
         m_activeRequestKey = key;
         m_timeoutTimer.start(m_requestTimeoutMs);
-        if (!m_backend || !m_backend->send || !m_backend->send(it->text)) {
+        if (!m_backend || !m_backend->request(key, it->text)) {
             failRequest(key, QStringLiteral("subsystem_unavailable"),
                         QStringLiteral("Assistant indisponible"));
         }
@@ -314,9 +309,10 @@ void AssistantController::dispatchNext()
     }
 }
 
-void AssistantController::onAssistantResponse(const QString &answer)
+void AssistantController::onAssistantResponse(const QString &requestId,
+                                              const QString &answer)
 {
-    if (m_activeRequestKey.isEmpty())
+    if (requestId != m_activeRequestKey)
         return;
     const QString requestKey = m_activeRequestKey;
     m_activeRequestKey.clear();
@@ -337,9 +333,11 @@ void AssistantController::onAssistantResponse(const QString &answer)
     scheduleDispatch();
 }
 
-void AssistantController::onAssistantError(const QString &message)
+void AssistantController::onAssistantError(const QString &requestId,
+                                           const QString &code,
+                                           const QString &message)
 {
-    if (m_activeRequestKey.isEmpty())
+    if (requestId != m_activeRequestKey)
         return;
     const QString requestKey = m_activeRequestKey;
     m_activeRequestKey.clear();
@@ -354,7 +352,7 @@ void AssistantController::onAssistantError(const QString &message)
     it->finished = true;
     it->failed = true;
     if (!it->commandId.isEmpty())
-        finalizeDeferredError(requestKey, QStringLiteral("internal_error"), message);
+        finalizeDeferredError(requestKey, code, message);
     else
         emit requestFinished(requestKey);
     scheduleDispatch();
@@ -426,6 +424,8 @@ void AssistantController::cleanup(const QString &requestKey)
 {
     if (!m_pending.contains(requestKey))
         return;
+    if (m_backend)
+        m_backend->cancel(requestKey);
     if (m_activeRequestKey == requestKey) {
         m_activeRequestKey.clear();
         m_timeoutTimer.stop();

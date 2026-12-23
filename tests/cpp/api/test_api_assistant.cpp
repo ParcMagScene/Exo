@@ -179,6 +179,7 @@ struct FakeAssistant {
     bool reject = false;
     int failOnAttempt = -1;
     QString answer = QStringLiteral("Le thermostat du salon indique 20,5 °C.");
+    std::function<QString(const QString &)> answerFor;
     QString errorMessage = QStringLiteral("Échec simulé");
     QStringList messages;
     int sendAttempts = 0;
@@ -192,11 +193,13 @@ struct FakeAssistant {
                 return false;
             ++requestCount;
             messages.append(text);
-            const auto finish = [this]() {
-                if (fail)
+            const auto finish = [this, text]() {
+                if (fail) {
                     emit backend.errorOccurred(errorMessage);
-                else
-                    emit backend.responseReceived(answer);
+                    return;
+                }
+                emit backend.responseReceived(
+                    answerFor ? answerFor(text) : answer);
             };
             if (delayMs <= 0)
                 finish();
@@ -315,6 +318,7 @@ private slots:
     void testRolesValidationEtIndisponible();
     void testDelaiDepasse();
     void testFileContinueApresEchecEnvoi();
+    void testTexteEtVoixEnAttenteRoutage();
 };
 
 // CM-17 : question texte simple, réponse immédiate en 200 avec AssistantAnswer.
@@ -720,6 +724,63 @@ void TestApiAssistant::testFileContinueApresEchecEnvoi()
     QCOMPARE(thirdResult.json.value(QStringLiteral("result")).toObject()
                  .value(QStringLiteral("answer")).toString(),
              fake.answer);
+}
+
+// Une demande texte API et une demande voix en attente en même temps
+// reçoivent chacune leur propre réponse, sans mélange ni annulation.
+void TestApiAssistant::testTexteEtVoixEnAttenteRoutage()
+{
+    FakeAssistant fake;
+    fake.delayMs = 150;
+    fake.answerFor = [](const QString &text) {
+        return QStringLiteral("Réponse pour ") + text;
+    };
+    AssistantServer server;
+    QVERIFY(server.start(&fake.backend, 1000));
+
+    const QString voiceRequestId = QStringLiteral("voice-1");
+    const QString voiceText = QStringLiteral("Quelle heure est-il ?");
+    const QString apiText = QStringLiteral("Quelle est la température ?");
+    int voiceAnswers = 0;
+    QString voiceAnswer;
+    QString voiceError;
+    QObject::connect(&fake.backend, &AssistantBackend::requestAnswered,
+                     &fake.backend,
+                     [&](const QString &requestId, const QString &answer) {
+                         if (requestId != voiceRequestId)
+                             return;
+                         ++voiceAnswers;
+                         voiceAnswer = answer;
+                     });
+    QObject::connect(&fake.backend, &AssistantBackend::requestFailed,
+                     &fake.backend,
+                     [&](const QString &requestId, const QString &,
+                         const QString &message) {
+                         if (requestId == voiceRequestId)
+                             voiceError = message;
+                     });
+
+    // La voix soumet sa demande ; l'API texte arrive pendant qu'elle attend.
+    QVERIFY(fake.backend.request(voiceRequestId, voiceText));
+    const QJsonObject body{
+        { QStringLiteral("text"), apiText },
+        { QStringLiteral("conversationId"), QStringLiteral("conv_routage_1") },
+    };
+    const HttpResult apiResult = server.ask(
+        body, server.pilotageHeaders(QStringLiteral("ask-routage-1")));
+    QCOMPARE(apiResult.status, 200);
+    QCOMPARE(apiResult.json.value(QStringLiteral("conversationId")).toString(),
+             QStringLiteral("conv_routage_1"));
+    QCOMPARE(apiResult.json.value(QStringLiteral("answer")).toString(),
+             QStringLiteral("Réponse pour ") + apiText);
+
+    QVERIFY(waitFor([&]() {
+        return voiceAnswers == 1 || !voiceError.isEmpty();
+    }, 3000));
+    QVERIFY(voiceError.isEmpty());
+    QCOMPARE(voiceAnswers, 1);
+    QCOMPARE(voiceAnswer, QStringLiteral("Réponse pour ") + voiceText);
+    QCOMPARE(fake.messages, QStringList({ voiceText, apiText }));
 }
 
 QTEST_MAIN(TestApiAssistant)

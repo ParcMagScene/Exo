@@ -4,6 +4,7 @@
 #include <QHttpServerResponse>
 #include <QJsonObject>
 #include <QObject>
+#include <QQueue>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -25,14 +26,123 @@ class AssistantBackend : public QObject
     Q_OBJECT
 
 public:
-    explicit AssistantBackend(QObject *parent = nullptr);
+    explicit AssistantBackend(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+        connect(this, &AssistantBackend::responseReceived, this,
+                &AssistantBackend::deliverResponse);
+        connect(this, &AssistantBackend::errorOccurred, this,
+                &AssistantBackend::deliverError);
+    }
 
     // Envoie un texte à l'assistant. Retourne false si indisponible.
+    // Le backend n'appelle send qu'une fois à la fois.
     std::function<bool(const QString &text)> send;
 
+    // Soumet une demande. Les demandes de l'API texte et de la voix sont
+    // sérialisées ici et chaque réponse porte l'identifiant de sa demande.
+    bool request(const QString &requestId, const QString &text)
+    {
+        if (requestId.isEmpty() || !send)
+            return false;
+        if (m_busy && m_active.requestId == requestId)
+            return false;
+        for (qsizetype index = 0; index < m_queue.size(); ++index) {
+            if (m_queue.at(index).requestId == requestId)
+                return false;
+        }
+        m_queue.enqueue(PendingRequest{ requestId, text });
+        scheduleDispatch();
+        return true;
+    }
+
+    // Retire une demande encore en file. Une demande déjà envoyée attend
+    // sa réponse ou son erreur.
+    bool cancel(const QString &requestId)
+    {
+        for (qsizetype index = 0; index < m_queue.size(); ++index) {
+            if (m_queue.at(index).requestId == requestId) {
+                m_queue.removeAt(index);
+                return true;
+            }
+        }
+        return false;
+    }
+
 signals:
+    // Signaux bruts du transport (AssistantManager ou faux serveur).
     void responseReceived(const QString &answer);
     void errorOccurred(const QString &message);
+
+    // Signaux routés vers le demandeur de la demande.
+    void requestAnswered(const QString &requestId, const QString &answer);
+    void requestFailed(const QString &requestId, const QString &code,
+                       const QString &message);
+
+private:
+    struct PendingRequest {
+        QString requestId;
+        QString text;
+    };
+
+    void scheduleDispatch()
+    {
+        if (m_dispatchScheduled)
+            return;
+        m_dispatchScheduled = true;
+        QTimer::singleShot(0, this, [this]() {
+            m_dispatchScheduled = false;
+            dispatchNext();
+        });
+    }
+
+    void dispatchNext()
+    {
+        if (m_busy || m_queue.isEmpty())
+            return;
+        m_active = m_queue.dequeue();
+        m_busy = true;
+        const QString requestId = m_active.requestId;
+        const bool accepted = send ? send(m_active.text) : false;
+        // Une réponse ou une erreur peut arriver pendant send().
+        if (!m_busy || m_active.requestId != requestId)
+            return;
+        if (!accepted) {
+            m_active = PendingRequest{};
+            m_busy = false;
+            emit requestFailed(requestId, QStringLiteral("subsystem_unavailable"),
+                               QStringLiteral("Assistant indisponible"));
+            scheduleDispatch();
+        }
+    }
+
+    void deliverResponse(const QString &answer)
+    {
+        if (!m_busy)
+            return;
+        const PendingRequest done = m_active;
+        m_active = PendingRequest{};
+        m_busy = false;
+        emit requestAnswered(done.requestId, answer);
+        scheduleDispatch();
+    }
+
+    void deliverError(const QString &message)
+    {
+        if (!m_busy)
+            return;
+        const PendingRequest failed = m_active;
+        m_active = PendingRequest{};
+        m_busy = false;
+        emit requestFailed(failed.requestId, QStringLiteral("internal_error"),
+                           message);
+        scheduleDispatch();
+    }
+
+    QQueue<PendingRequest> m_queue;
+    PendingRequest m_active;
+    bool m_busy = false;
+    bool m_dispatchScheduled = false;
 };
 
 // Un test ciblé du backend voix n'a besoin que d'AssistantBackend.
@@ -94,8 +204,9 @@ private:
                       const QString &conversationId);
     void scheduleDispatch();
     void dispatchNext();
-    void onAssistantResponse(const QString &answer);
-    void onAssistantError(const QString &message);
+    void onAssistantResponse(const QString &requestId, const QString &answer);
+    void onAssistantError(const QString &requestId, const QString &code,
+                          const QString &message);
     void onRequestTimeout();
     void failRequest(QString requestKey,
                      const QString &code,

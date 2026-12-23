@@ -82,8 +82,9 @@ private:
     void sendDecodedToStt(const QByteArray &pcm);
     void resetCapture();
 
-    void onAssistantResponse(const QString &answer);
-    void onAssistantError(const QString &message);
+    void onAssistantResponse(const QString &requestId, const QString &answer);
+    void onAssistantError(const QString &requestId, const QString &code,
+                          const QString &message);
     void dispatchNextAssistant();
 
     void onTtsStarted(const QString &text);
