@@ -2,21 +2,27 @@ import {
   ApiError,
   createCameraStreamRequest,
   createCommandRequest,
+  createLayoutRequest,
   createWsTicket,
   deleteCameraStreamRequest,
+  deleteLayoutRequest,
+  duplicateLayoutRequest,
   getInfo,
   getLayoutRequest,
   listCamerasRequest,
+  listLayoutsRequest,
   pairDeviceRequest,
   runGroupRequest,
   runMacroRequest,
   runSceneRequest,
+  updateLayoutRequest,
   type Camera,
   type CommandAck,
   type CommandOptions,
   type DeviceCommandBody,
   type DeviceType,
   type InfoResponse,
+  type LayoutPayload,
   type LayoutResponse,
   type StreamSession,
   type TargetRunOptions,
@@ -143,6 +149,26 @@ export function listCameras(): Promise<Camera[]> {
 
 export function fetchLayout(layoutId: string): Promise<LayoutResponse> {
   return withCredential((token) => getLayoutRequest(token, layoutId));
+}
+
+export function listLayouts(): Promise<LayoutResponse[]> {
+  return withCredential((token) => listLayoutsRequest(token));
+}
+
+export function createLayout(payload: LayoutPayload): Promise<LayoutResponse> {
+  return withCredential((token) => createLayoutRequest(token, payload, newIdempotencyKey()));
+}
+
+export function updateLayout(layoutId: string, payload: LayoutPayload): Promise<LayoutResponse> {
+  return withCredential((token) => updateLayoutRequest(token, layoutId, payload));
+}
+
+export function deleteLayout(layoutId: string): Promise<void> {
+  return withCredential((token) => deleteLayoutRequest(token, layoutId));
+}
+
+export function duplicateLayout(layoutId: string, name: string): Promise<LayoutResponse> {
+  return withCredential((token) => duplicateLayoutRequest(token, layoutId, name, newIdempotencyKey()));
 }
 
 export function openCameraStream(cameraId: string): Promise<StreamSession> {

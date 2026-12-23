@@ -11,6 +11,7 @@ export interface SessionViewOptions {
 export interface SessionViewHandlers {
   onRefresh: () => Promise<void>;
   onForget: () => Promise<void>;
+  onOpenLayoutEditor?: () => void;
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -114,6 +115,25 @@ export function renderSession(
     await handlers.onForget();
   });
 
+  const adminEntry =
+    session.profile.role === 'administration' && handlers.onOpenLayoutEditor
+      ? el('section', { class: 'admin-entry', 'aria-label': 'Administration' }, [
+          el('div', { class: 'admin-entry-text' }, [
+            el('h2', {}, ['Administration']),
+            el('p', { class: 'subtitle' }, [
+              'Créer et modifier les écrans configurables affichés sur les clients EXO.',
+            ]),
+          ]),
+          (() => {
+            const openButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+              'Éditeur d’écrans',
+            ]);
+            openButton.addEventListener('click', () => handlers.onOpenLayoutEditor?.());
+            return openButton;
+          })(),
+        ])
+      : null;
+
   const info = session.info;
   const heading = el('h1', { tabindex: '-1' }, [session.profile.deviceName]);
   const card = el('article', { class: 'card' }, [
@@ -128,6 +148,7 @@ export function renderSession(
       el('span', { class: 'chip' }, ['Appareil appairé']),
       el('span', { class: 'chip' }, [`Rôle ${ROLE_LABELS[session.profile.role]}`]),
     ]),
+    ...(adminEntry ? [adminEntry] : []),
     ...(options.widgetPanel ? [options.widgetPanel] : []),
     ...(options.livePanel ? [options.livePanel] : []),
     bannerBox,

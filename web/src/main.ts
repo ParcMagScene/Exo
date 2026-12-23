@@ -16,6 +16,7 @@ import {
 import { ApiError, type Role } from './api/http';
 import { VaultError } from './api/vault';
 import { LiveConnection } from './api/ws';
+import { createLayoutEditor, type LayoutEditorHandle } from './admin/layout-editor';
 import { setupServiceWorker } from './pwa/register-sw';
 import { createStateStore, type Layout, type StoreState } from './store/state';
 import { el } from './ui/dom';
@@ -35,6 +36,7 @@ type ViewState =
   | { kind: 'loading' }
   | { kind: 'pairing'; notice?: string; error?: string }
   | { kind: 'session'; session: Session; banner?: string }
+  | { kind: 'admin'; session: Session }
   | { kind: 'error'; message: string }
   | { kind: 'storage-error'; message: string };
 
@@ -105,6 +107,7 @@ setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
 let layoutOverride: { layout: Layout; tokenId: string } | null = null;
+let adminEditor: LayoutEditorHandle | null = null;
 let layoutNavigationId = 0;
 let refreshInFlight = false;
 let cameraTiles: CameraTileHandle[] = [];
@@ -283,6 +286,13 @@ function createWidgetContext(role: Role): WidgetContext {
 let widgetHandle: WidgetHandle | null = null;
 let widgetKey: string | null = null;
 
+function destroyAdminEditor(): void {
+  if (adminEditor) {
+    adminEditor.destroy();
+    adminEditor = null;
+  }
+}
+
 function destroyWidgets(): void {
   for (const cancel of [...pendingCommandWaits]) cancel();
   if (widgetHandle) {
@@ -390,6 +400,8 @@ updateLivePanel(store.getState());
 
 function render(next: ViewState): void {
   state = next;
+  main.classList.toggle('app-main--wide', next.kind === 'admin');
+  if (next.kind !== 'admin') destroyAdminEditor();
   if (next.kind !== 'session') {
     layoutNavigationId += 1;
     layoutOverride = null;
@@ -428,6 +440,18 @@ function render(next: ViewState): void {
     );
     return;
   }
+  if (next.kind === 'admin') {
+    const session = next.session;
+    destroyAdminEditor();
+    adminEditor = createLayoutEditor({
+      onClose: () => render({ kind: 'session', session }),
+      onSessionExpired: (message) => render({ kind: 'pairing', notice: message }),
+    });
+    main.replaceChildren(
+      el('article', { class: 'card admin-card' }, [adminEditor.element]),
+    );
+    return;
+  }
   if (next.kind === 'session') {
     const session = next.session;
     if (layoutOverride && layoutOverride.tokenId !== session.profile.tokenId) {
@@ -455,6 +479,7 @@ function render(next: ViewState): void {
       {
         onRefresh: () => refreshCurrentSession(),
         onForget: () => forgetCurrentDevice(session),
+        onOpenLayoutEditor: () => render({ kind: 'admin', session }),
       },
     );
     updateWidgetPanel(store.getState());

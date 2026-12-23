@@ -76,7 +76,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   token?: string;
   body?: unknown;
   timeoutMs?: number;
@@ -248,25 +248,94 @@ export interface LayoutResponse {
   [key: string]: unknown;
 }
 
+export type LayoutWidgetPayload = Record<string, unknown>;
+
+export interface LayoutPayload {
+  name: string;
+  description?: string;
+  device?: DeviceType | 'any';
+  role?: Role;
+  mode?: string;
+  widgets: LayoutWidgetPayload[];
+  isDefault?: boolean;
+  locked?: boolean;
+  revision?: number;
+}
+
+function parseLayoutResponse(raw: unknown): LayoutResponse {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw invalidResponseError();
+  }
+  const record = raw as Record<string, unknown>;
+  const nested =
+    record.layout && typeof record.layout === 'object' && !Array.isArray(record.layout)
+      ? (record.layout as Record<string, unknown>)
+      : record;
+  const id = typeof nested.layoutId === 'string' ? nested.layoutId.trim() : '';
+  if (!id) throw invalidResponseError();
+  if (nested.widgets !== undefined && !Array.isArray(nested.widgets)) {
+    throw invalidResponseError();
+  }
+  const widgets = Array.isArray(nested.widgets) ? nested.widgets : [];
+  return { ...nested, layoutId: id, widgets } as LayoutResponse;
+}
+
 export function getLayoutRequest(token: string, layoutId: string): Promise<LayoutResponse> {
   const query = `layoutId=${encodeURIComponent(layoutId)}`;
-  return apiRequest<unknown>(`/ui/layout?${query}`, { token }).then((raw) => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw invalidResponseError();
-    }
-    const record = raw as Record<string, unknown>;
-    const nested =
-      record.layout && typeof record.layout === 'object' && !Array.isArray(record.layout)
-        ? (record.layout as Record<string, unknown>)
-        : record;
-    const id = typeof nested.layoutId === 'string' ? nested.layoutId.trim() : '';
-    if (!id) throw invalidResponseError();
-    if (nested.widgets !== undefined && !Array.isArray(nested.widgets)) {
-      throw invalidResponseError();
-    }
-    const widgets = Array.isArray(nested.widgets) ? nested.widgets : [];
-    return { ...nested, layoutId: id, widgets } as LayoutResponse;
+  return apiRequest<unknown>(`/ui/layout?${query}`, { token }).then(parseLayoutResponse);
+}
+
+export function listLayoutsRequest(token: string): Promise<LayoutResponse[]> {
+  return apiRequest<{ items?: unknown }>('/ui/layouts', { token }).then((response) => {
+    if (!response || !Array.isArray(response.items)) throw invalidResponseError();
+    return response.items.map(parseLayoutResponse);
   });
+}
+
+export function createLayoutRequest(
+  token: string,
+  body: LayoutPayload,
+  idempotencyKey?: string,
+): Promise<LayoutResponse> {
+  return apiRequest<unknown>('/ui/layouts', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  }).then(parseLayoutResponse);
+}
+
+export function updateLayoutRequest(
+  token: string,
+  layoutId: string,
+  body: LayoutPayload,
+): Promise<LayoutResponse> {
+  return apiRequest<unknown>(`/ui/layouts/${encodeURIComponent(layoutId)}`, {
+    method: 'PATCH',
+    token,
+    body,
+  }).then(parseLayoutResponse);
+}
+
+export function deleteLayoutRequest(token: string, layoutId: string): Promise<void> {
+  return apiRequest<null>(`/ui/layouts/${encodeURIComponent(layoutId)}`, {
+    method: 'DELETE',
+    token,
+  }).then(() => undefined);
+}
+
+export function duplicateLayoutRequest(
+  token: string,
+  layoutId: string,
+  name: string,
+  idempotencyKey?: string,
+): Promise<LayoutResponse> {
+  return apiRequest<unknown>(`/ui/layouts/${encodeURIComponent(layoutId)}/duplicate`, {
+    method: 'POST',
+    token,
+    body: { name },
+    idempotencyKey,
+  }).then(parseLayoutResponse);
 }
 
 export function pairDeviceRequest(payload: PairRequest): Promise<PairResponse> {
