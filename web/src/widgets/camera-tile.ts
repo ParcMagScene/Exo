@@ -24,31 +24,39 @@ const STATUS_LABELS: Record<TileState, string> = {
   blocked: 'Privée',
 };
 
-function failureMessage(reason: PlayerFailure): string {
+// Renouvelle la session au plus tard 10 s avant son expiration.
+const RENEW_BEFORE_EXPIRY_MS = 10000;
+const RENEWAL_ERROR_PREFIX = 'Renouvellement du flux vidéo impossible : ';
+
+function failureMessage(reason: PlayerFailure, renewal = false): string {
+  if (renewal) {
+    if (reason === 'network') {
+      return `${RENEWAL_ERROR_PREFIX}serveur EXO injoignable ou hors ligne.`;
+    }
+    if (reason === 'stream') return `${RENEWAL_ERROR_PREFIX}flux vidéo indisponible.`;
+    return `${RENEWAL_ERROR_PREFIX}connexion vidéo interrompue.`;
+  }
   if (reason === 'network') return 'Hors ligne ou serveur injoignable : flux vidéo interrompu.';
   if (reason === 'stream') return 'Flux vidéo expiré ou indisponible. Réessayez.';
   return 'Connexion vidéo interrompue. Réessayez.';
 }
 
-function openErrorMessage(error: unknown): string {
+function openErrorMessage(error: unknown, renewal = false): string {
+  const prefix = renewal ? RENEWAL_ERROR_PREFIX : '';
   if (error instanceof ApiError) {
-    if (error.status === 403) {
-      return error.message || 'Accès refusé pour cette caméra.';
-    }
-    if (error.status === 429) {
-      return error.message || 'Limite de flux atteinte pour cette caméra.';
-    }
-    if (error.status === 503) {
-      return 'Caméra hors ligne ou flux vidéo indisponible.';
-    }
+    if (error.status === 403) return prefix + (error.message || 'Accès refusé pour cette caméra.');
+    if (error.status === 429) return prefix + (error.message || 'Limite de flux atteinte pour cette caméra.');
+    if (error.status === 503) return prefix + 'Caméra hors ligne ou flux vidéo indisponible.';
     if (error.code === 'network_error' || error.code === 'timeout') {
+      if (renewal) return prefix + (navigator.onLine ? 'serveur EXO injoignable.' : 'hors ligne.');
       return navigator.onLine
         ? 'Serveur EXO injoignable : impossible d’ouvrir le flux vidéo.'
         : 'Hors ligne : impossible d’ouvrir le flux vidéo.';
     }
+    if (renewal) return error.message ? prefix + error.message : 'Renouvellement du flux vidéo impossible.';
     return error.message || 'Impossible d’ouvrir le flux vidéo.';
   }
-  return 'Impossible d’ouvrir le flux vidéo.';
+  return renewal ? 'Renouvellement du flux vidéo impossible.' : 'Impossible d’ouvrir le flux vidéo.';
 }
 
 export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
@@ -85,8 +93,36 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
   let active = false;
   let destroyed = false;
   let resumeOnOnline = false;
+  let renewing = false;
+  let renewalTimer: ReturnType<typeof setTimeout> | null = null;
   let player: WebRtcPlayer | null = null;
   let session: StreamSession | null = null;
+
+  function clearRenewalTimer(): void {
+    if (renewalTimer !== null) {
+      clearTimeout(renewalTimer);
+      renewalTimer = null;
+    }
+  }
+
+  function scheduleRenewal(opened: StreamSession, openedAt: number, tokenGeneration: number): void {
+    clearRenewalTimer();
+    const createdAt = Date.parse(opened.createdAt);
+    const expiresAt = Date.parse(opened.expiresAt);
+    if (!Number.isFinite(createdAt) || !Number.isFinite(expiresAt)) return;
+    const ttlMs = expiresAt - createdAt;
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) return;
+    const renewBeforeMs = Math.min(RENEW_BEFORE_EXPIRY_MS, Math.floor(ttlMs / 2));
+    const elapsed = Math.max(0, Date.now() - openedAt);
+    const delay = Math.max(1000, ttlMs - renewBeforeMs - elapsed);
+    renewalTimer = setTimeout(() => {
+      renewalTimer = null;
+      if (destroyed || tokenGeneration !== generation || !active || tileState !== 'playing') {
+        return;
+      }
+      void startStream(true);
+    }, delay);
+  }
 
   function setState(next: TileState, text: string, buttonLabel: string | null): void {
     tileState = next;
@@ -118,44 +154,53 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
     }
   }
 
-  function failWithMessage(text: string): void {
+  function abortPlayback(): void {
     active = false;
+    renewing = false;
+    clearRenewalTimer();
     generation += 1;
     stopPlayback();
     void closeServerSession();
+  }
+
+  function failWithMessage(text: string): void {
+    abortPlayback();
     setState('error', text, 'Réessayer');
   }
 
   function resetToIdle(text: string): void {
-    active = false;
     resumeOnOnline = false;
-    generation += 1;
-    stopPlayback();
-    void closeServerSession();
+    abortPlayback();
     setState('idle', text, 'Afficher le flux');
   }
 
-  function handleOpenError(error: unknown): void {
+  function handleOpenError(error: unknown, renewal: boolean): void {
     if (error instanceof SessionExpiredError) {
       failWithMessage(error.message);
       options.onSessionExpired?.(error.message);
       return;
     }
-    failWithMessage(openErrorMessage(error));
+    failWithMessage(openErrorMessage(error, renewal));
   }
 
   function handlePlayerFailure(reason: PlayerFailure): void {
     if (!active) return;
-    failWithMessage(failureMessage(reason));
+    failWithMessage(failureMessage(reason, renewing));
   }
 
-  async function startStream(): Promise<void> {
+  async function startStream(renewal = false): Promise<void> {
     if (destroyed || blocked) return;
     const currentGeneration = ++generation;
     active = true;
+    renewing = renewal;
     resumeOnOnline = false;
+    clearRenewalTimer();
     stopPlayback();
-    setState('connecting', 'Connexion au flux vidéo…', null);
+    setState(
+      'connecting',
+      renewal ? 'Renouvellement du flux vidéo…' : 'Connexion au flux vidéo…',
+      null,
+    );
 
     await closeServerSession();
     if (destroyed || currentGeneration !== generation || !active) return;
@@ -165,9 +210,10 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
       opened = await openCameraStream(camera.cameraId);
     } catch (error) {
       if (destroyed || currentGeneration !== generation || !active) return;
-      handleOpenError(error);
+      handleOpenError(error, renewal);
       return;
     }
+    const openedAt = Date.now();
     if (destroyed || currentGeneration !== generation || !active) {
       try {
         await closeCameraStream(opened.cameraId, opened.sessionId);
@@ -183,7 +229,9 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
       playUrl: opened.playUrl,
       onPlaying: () => {
         if (destroyed || currentGeneration !== generation) return;
+        renewing = false;
         setState('playing', '', null);
+        scheduleRenewal(opened, openedAt, currentGeneration);
       },
       onFailed: (reason) => {
         if (destroyed || currentGeneration !== generation) return;
@@ -212,12 +260,16 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
   const handleBrowserOffline = (): void => {
     if (destroyed) return;
     if (tileState !== 'connecting' && tileState !== 'playing') return;
+    const wasRenewing = renewing;
     resumeOnOnline = true;
-    active = false;
-    generation += 1;
-    stopPlayback();
-    void closeServerSession();
-    setState('error', 'Hors ligne : le flux vidéo est interrompu.', 'Réessayer');
+    abortPlayback();
+    setState(
+      'error',
+      wasRenewing
+        ? `${RENEWAL_ERROR_PREFIX}hors ligne.`
+        : 'Hors ligne : le flux vidéo est interrompu.',
+      'Réessayer',
+    );
   };
 
   const handleBrowserOnline = (): void => {
@@ -248,11 +300,8 @@ export function createCameraTile(options: CameraTileOptions): CameraTileHandle {
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
-      active = false;
       resumeOnOnline = false;
-      generation += 1;
-      stopPlayback();
-      void closeServerSession();
+      abortPlayback();
       window.removeEventListener('offline', handleBrowserOffline);
       window.removeEventListener('online', handleBrowserOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
