@@ -121,11 +121,12 @@ EventBus::Event EventBus::publishTargeted(const QString &topic,
                                           const QJsonObject &data,
                                           const QString &targetTokenId)
 {
-    if (targetTokenId.trimmed().isEmpty()) {
+    const QString target = targetTokenId.trimmed();
+    if (target.isEmpty()) {
         qCWarning(lcEventBus) << "Événement ciblé refusé : jeton destinataire vide";
         return Event();
     }
-    return publishInternal(topic, type, data, targetTokenId);
+    return publishInternal(topic, type, data, target);
 }
 
 EventBus::Event EventBus::publishInternal(const QString &topic,

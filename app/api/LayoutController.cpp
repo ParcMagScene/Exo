@@ -56,6 +56,23 @@ const QStringList &deviceValues()
     return values;
 }
 
+QString layoutField(const QJsonObject &layout, const QString &key)
+{
+    return layout.value(key).toString().trimmed();
+}
+
+bool layoutMatchesDevice(const QJsonObject &layout, const QString &device)
+{
+    const QString value = layoutField(layout, QStringLiteral("device"));
+    return value.isEmpty() || value == QLatin1String("any") || value == device;
+}
+
+bool layoutMatchesRole(const QJsonObject &layout, const QString &role)
+{
+    const QString value = layoutField(layout, QStringLiteral("role"));
+    return value.isEmpty() || value == role;
+}
+
 } // namespace
 
 LayoutController::LayoutController(LayoutStore *store,
@@ -94,19 +111,13 @@ QJsonObject LayoutController::resolveLayout(const QString &device,
     for (const QJsonObject &layout : m_store->layouts()) {
         if (layout.value(QStringLiteral("isDefault")).toBool())
             continue;
-        const QString layoutDevice =
-            layout.value(QStringLiteral("device")).toString().trimmed();
+        if (!layoutMatchesDevice(layout, device) || !layoutMatchesRole(layout, role))
+            continue;
+        const QString layoutDevice = layoutField(layout, QStringLiteral("device"));
         const bool deviceSpecific =
             !layoutDevice.isEmpty() && layoutDevice != QLatin1String("any");
-        if (deviceSpecific && layoutDevice != device)
-            continue;
-        const QString layoutRole =
-            layout.value(QStringLiteral("role")).toString().trimmed();
-        const bool roleSpecific = !layoutRole.isEmpty();
-        if (roleSpecific && layoutRole != role)
-            continue;
-        const QString layoutMode =
-            layout.value(QStringLiteral("mode")).toString().trimmed();
+        const bool roleSpecific = !layoutField(layout, QStringLiteral("role")).isEmpty();
+        const QString layoutMode = layoutField(layout, QStringLiteral("mode"));
         const bool modeSpecific = !layoutMode.isEmpty();
         if (modeSpecific && (mode.isEmpty() || layoutMode != mode))
             continue;
@@ -132,16 +143,8 @@ bool LayoutController::isLayoutAllowed(const QJsonObject &layout,
                                        const QString &role,
                                        const QString &device)
 {
-    if (layout.isEmpty())
-        return false;
-    const QString layoutRole = layout.value(QStringLiteral("role")).toString().trimmed();
-    if (!layoutRole.isEmpty() && layoutRole != role)
-        return false;
-    const QString layoutDevice = layout.value(QStringLiteral("device")).toString().trimmed();
-    if (!layoutDevice.isEmpty() && layoutDevice != QLatin1String("any")
-        && layoutDevice != device)
-        return false;
-    return true;
+    return !layout.isEmpty() && layoutMatchesRole(layout, role)
+        && layoutMatchesDevice(layout, device);
 }
 
 void LayoutController::registerRoutes(HttpRouter &router)

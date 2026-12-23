@@ -1087,8 +1087,13 @@ void TestApiLayouts::testUI03ResolutionEcran()
     QCOMPARE(current.status, 200);
     QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), panelId);
 
+    // Sans mode actif, un écran limité à un mode ne correspond pas.
+    current = server.get(QStringLiteral("/api/v1/ui/layout"), server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), roleOnlyId);
+
     // Sans paramètre device, le type d'appareil du jeton est utilisé :
-    // le smartphone lecture prend l'écran rôle lecture (device any).
+    // le smartphone lecture prend l'écran rôle et mode (device any).
     current = server.get(QStringLiteral("/api/v1/ui/layout?mode=nuit"), server.lectureToken);
     QCOMPARE(current.status, 200);
     QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), roleModeId);
@@ -1127,6 +1132,11 @@ void TestApiLayouts::testUI03ResolutionEcran()
              200);
     QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + roleOnlyId,
                         server.pilotageToken).status,
+             404);
+    // Le paramètre device de la requête ne contourne pas l'appareil du jeton.
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + panelId
+                            + QStringLiteral("&device=panel"),
+                        server.adminToken).status,
              404);
     // Un écran sans rôle ni appareil spécifiques reste autorisé pour tous.
     QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + defaultId,
@@ -1238,6 +1248,13 @@ void TestApiLayouts::testUI09EvenementLayout()
                  .value(QStringLiteral("layoutId"))
                  .toString(),
              defaultId);
+    const QJsonObject deletedEvent =
+        platine.allOfType(QStringLiteral("ui.layouts.updated")).last();
+    QCOMPARE(deletedEvent.value(QStringLiteral("data"))
+                 .toObject()
+                 .value(QStringLiteral("deleted"))
+                 .toBool(),
+             true);
     platine.socket.close();
     bureau.socket.close();
 }

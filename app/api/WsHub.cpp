@@ -806,42 +806,31 @@ void WsHub::pushResolvedLayouts()
 {
     if (!m_eventBus || !m_layoutResolver)
         return;
-    const QList<QWebSocket *> sockets = m_sessions.keys();
-    QSet<QString> tokens;
-    for (QWebSocket *socket : sockets) {
+    QHash<QString, QJsonObject> resolved;
+    QSet<QString> changed;
+    for (QWebSocket *socket : m_sessions.keys()) {
         Session *session = sessionFor(socket);
         if (!session || session->closing || !session->helloDone)
             continue;
         if (!session->topics.contains(QStringLiteral("ui.layout")))
             continue;
         const QString tokenId = session->identity.tokenId;
-        if (tokens.contains(tokenId))
-            continue;
-        tokens.insert(tokenId);
-        const QJsonObject layout = m_layoutResolver(session->identity);
+        if (!resolved.contains(tokenId))
+            resolved.insert(tokenId, m_layoutResolver(session->identity));
+        const QJsonObject layout = resolved.value(tokenId);
         const QString key = layoutKey(layout);
         if (key.isEmpty())
             continue;
-        bool changed = false;
-        for (QWebSocket *otherSocket : sockets) {
-            Session *other = sessionFor(otherSocket);
-            if (!other || other->closing || !other->helloDone)
-                continue;
-            if (other->identity.tokenId != tokenId)
-                continue;
-            if (!other->topics.contains(QStringLiteral("ui.layout")))
-                continue;
-            if (other->lastLayoutKey != key) {
-                changed = true;
-                break;
-            }
-        }
-        if (!changed)
+        if (session->lastLayoutKey != key)
+            changed.insert(tokenId);
+    }
+    for (auto it = resolved.constBegin(); it != resolved.constEnd(); ++it) {
+        if (!changed.contains(it.key()) || it.value().isEmpty())
             continue;
         QJsonObject data;
-        data.insert(QStringLiteral("layout"), layout);
+        data.insert(QStringLiteral("layout"), it.value());
         m_eventBus->publishTargeted(QStringLiteral("ui.layout"),
-                                    QStringLiteral("ui.layout"), data, tokenId);
+                                    QStringLiteral("ui.layout"), data, it.key());
     }
 }
 

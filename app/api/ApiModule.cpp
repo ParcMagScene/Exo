@@ -533,6 +533,8 @@ void ApiModule::stop()
     m_macroController.reset();
     m_macroExecutor.reset();
     m_macroStore.reset();
+    m_layoutController.reset();
+    m_layoutStore.reset();
     m_commandController.reset();
     m_commandManager.reset();
     m_eventBus.reset();
