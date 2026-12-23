@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHttpServerResponse>
+#include <QJsonObject>
 
 #include <functional>
 
@@ -30,6 +31,20 @@ public:
     LayoutStore *store() const;
     void setAuditLog(AuditLog *auditLog);
     AuditLog *auditLog() const;
+
+    // Résout l'écran à afficher pour un appareil, un rôle et un mode (T-37).
+    // Priorité : appareil + rôle + mode, appareil + rôle, appareil,
+    // rôle + mode, rôle, mode seul, puis écran par défaut (isDefault).
+    // Renvoie un objet vide si aucun écran ne correspond.
+    QJsonObject resolveLayout(const QString &device,
+                              const QString &role,
+                              const QString &mode) const;
+
+    // Vrai si un écran demandé par layoutId est autorisé pour ce rôle et
+    // cet appareil (sinon 404 not_found).
+    static bool isLayoutAllowed(const QJsonObject &layout,
+                                const QString &role,
+                                const QString &device);
 
     QHttpServerResponse getEffectiveLayout(const ApiRequestContext &context) const;
     QHttpServerResponse listLayouts(const ApiRequestContext &context) const;

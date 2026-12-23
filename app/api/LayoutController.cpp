@@ -49,6 +49,13 @@ QHttpServerResponse storeUnavailable(const ApiRequestContext &context)
                                context.requestId);
 }
 
+const QStringList &deviceValues()
+{
+    static const QStringList values = { QStringLiteral("mobile"), QStringLiteral("desktop"),
+                                         QStringLiteral("panel"), QStringLiteral("any") };
+    return values;
+}
+
 } // namespace
 
 LayoutController::LayoutController(LayoutStore *store,
@@ -73,6 +80,68 @@ void LayoutController::setAuditLog(AuditLog *auditLog)
 AuditLog *LayoutController::auditLog() const
 {
     return m_auditLog;
+}
+
+QJsonObject LayoutController::resolveLayout(const QString &device,
+                                            const QString &role,
+                                            const QString &mode) const
+{
+    if (!m_store)
+        return QJsonObject();
+    QJsonObject best;
+    QJsonObject generic;
+    int bestScore = 0;
+    for (const QJsonObject &layout : m_store->layouts()) {
+        if (layout.value(QStringLiteral("isDefault")).toBool())
+            continue;
+        const QString layoutDevice =
+            layout.value(QStringLiteral("device")).toString().trimmed();
+        const bool deviceSpecific =
+            !layoutDevice.isEmpty() && layoutDevice != QLatin1String("any");
+        if (deviceSpecific && layoutDevice != device)
+            continue;
+        const QString layoutRole =
+            layout.value(QStringLiteral("role")).toString().trimmed();
+        const bool roleSpecific = !layoutRole.isEmpty();
+        if (roleSpecific && layoutRole != role)
+            continue;
+        const QString layoutMode =
+            layout.value(QStringLiteral("mode")).toString().trimmed();
+        const bool modeSpecific = !layoutMode.isEmpty();
+        if (modeSpecific && (mode.isEmpty() || layoutMode != mode))
+            continue;
+        // Poids binaire : appareil 4, rôle 2, mode 1. L'écran par défaut
+        // est un repli, pas un candidat de ce classement.
+        const int score =
+            (deviceSpecific ? 4 : 0) + (roleSpecific ? 2 : 0) + (modeSpecific ? 1 : 0);
+        if (score == 0) {
+            if (generic.isEmpty())
+                generic = layout;
+        } else if (score > bestScore) {
+            best = layout;
+            bestScore = score;
+        }
+    }
+    if (!best.isEmpty())
+        return best;
+    const QJsonObject fallback = m_store->defaultLayout();
+    return fallback.isEmpty() ? generic : fallback;
+}
+
+bool LayoutController::isLayoutAllowed(const QJsonObject &layout,
+                                       const QString &role,
+                                       const QString &device)
+{
+    if (layout.isEmpty())
+        return false;
+    const QString layoutRole = layout.value(QStringLiteral("role")).toString().trimmed();
+    if (!layoutRole.isEmpty() && layoutRole != role)
+        return false;
+    const QString layoutDevice = layout.value(QStringLiteral("device")).toString().trimmed();
+    if (!layoutDevice.isEmpty() && layoutDevice != QLatin1String("any")
+        && layoutDevice != device)
+        return false;
+    return true;
 }
 
 void LayoutController::registerRoutes(HttpRouter &router)
@@ -147,16 +216,26 @@ QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext
     const QString layoutId = query.queryItemValue(QStringLiteral("layoutId")).trimmed();
     if (!layoutId.isEmpty()) {
         const QJsonObject layout = m_store->layout(layoutId);
-        if (layout.isEmpty())
+        if (layout.isEmpty()
+            || !isLayoutAllowed(layout, context.identity.role,
+                                context.identity.deviceType))
             return ApiErrors::notFound(context.requestId);
         return QHttpServerResponse(layout);
     }
-    // T-36 : sans écran demandé, l'écran par défaut est renvoyé.
-    // La résolution complète (appareil, rôle, mode) arrive avec T-37.
-    const QJsonObject fallback = m_store->defaultLayout();
-    if (fallback.isEmpty())
+    const QString deviceParam = query.queryItemValue(QStringLiteral("device")).trimmed();
+    if (!deviceParam.isEmpty() && !deviceValues().contains(deviceParam)) {
+        QJsonObject details;
+        details.insert(QStringLiteral("device"),
+                       QStringLiteral("Valeur attendue : mobile, desktop, panel, any"));
+        return ApiErrors::validationFailed(context.requestId, details);
+    }
+    const QString device =
+        deviceParam.isEmpty() ? context.identity.deviceType : deviceParam;
+    const QString mode = query.queryItemValue(QStringLiteral("mode")).trimmed();
+    const QJsonObject layout = resolveLayout(device, context.identity.role, mode);
+    if (layout.isEmpty())
         return ApiErrors::notFound(context.requestId);
-    return QHttpServerResponse(fallback);
+    return QHttpServerResponse(layout);
 }
 
 QHttpServerResponse LayoutController::listLayouts(const ApiRequestContext &context) const

@@ -22,6 +22,8 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QWebSocket>
 #include <QtTest/QtTest>
 
 #include <functional>
@@ -33,6 +35,9 @@
 //  administration.
 //  Cas couverts : UI-01, UI-02, UI-04 à UI-08, UI-25
 //  (widget inconnu refusé à la création et à la modification).
+//  T-37 ajoute UI-03 (résolution appareil, rôle, mode et
+//  restriction de layoutId), UI-09 (événement ui.layout) et
+//  UI-10 (écran avec une action supprimée ou invalide).
 // ═══════════════════════════════════════════════════════
 
 namespace {
@@ -132,6 +137,90 @@ bool isIsoDate(const QString &text)
 {
     return QDateTime::fromString(text, Qt::ISODate).isValid();
 }
+
+bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 5000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate()) {
+        if (timer.elapsed() >= timeoutMs)
+            return false;
+        QTest::qWait(10);
+    }
+    return true;
+}
+
+// Client WebSocket d'état minimal pour UI-09.
+struct WsClient {
+    QWebSocket socket;
+    QList<QJsonObject> messages;
+    bool connected = false;
+
+    WsClient()
+    {
+        QObject::connect(&socket, &QWebSocket::connected, &socket,
+                         [this]() { connected = true; });
+        QObject::connect(&socket, &QWebSocket::textMessageReceived, &socket,
+                         [this](const QString &text) {
+                             const QJsonDocument document =
+                                 QJsonDocument::fromJson(text.toUtf8());
+                             if (document.isObject())
+                                 messages.append(document.object());
+                         });
+    }
+
+    bool open(quint16 port, const QString &ticket)
+    {
+        QUrl url;
+        url.setScheme(QStringLiteral("ws"));
+        url.setHost(QStringLiteral("127.0.0.1"));
+        url.setPort(port);
+        url.setPath(QStringLiteral("/api/v1/ws"));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("ticket"), ticket);
+        url.setQuery(query);
+        socket.open(url);
+        return waitFor([this]() { return connected; }, 3000);
+    }
+
+    void sendHello(const QStringList &topics)
+    {
+        QJsonArray array;
+        for (const QString &topic : topics)
+            array.append(topic);
+        QJsonObject hello;
+        hello.insert(QStringLiteral("type"), QStringLiteral("hello"));
+        hello.insert(QStringLiteral("topics"), array);
+        socket.sendTextMessage(
+            QString::fromUtf8(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+    }
+
+    int countOfType(const QString &type) const
+    {
+        int count = 0;
+        for (const QJsonObject &message : messages) {
+            if (message.value(QStringLiteral("type")).toString() == type)
+                ++count;
+        }
+        return count;
+    }
+
+    QList<QJsonObject> allOfType(const QString &type) const
+    {
+        QList<QJsonObject> result;
+        for (const QJsonObject &message : messages) {
+            if (message.value(QStringLiteral("type")).toString() == type)
+                result.append(message);
+        }
+        return result;
+    }
+
+    QJsonObject firstOfType(const QString &type) const
+    {
+        const QList<QJsonObject> list = allOfType(type);
+        return list.isEmpty() ? QJsonObject() : list.first();
+    }
+};
 
 QJsonArray platineWidgets()
 {
@@ -288,6 +377,16 @@ struct LayoutServer {
         return httpRequest(port, QByteArrayLiteral("DELETE"), path, QByteArray(),
                            bearerHeaders(token));
     }
+
+    QString wsTicket(const QString &token)
+    {
+        const HttpResult result =
+            httpRequest(port, QByteArrayLiteral("POST"), QStringLiteral("/api/v1/ws-tickets"),
+                        QByteArray(), bearerHeaders(token));
+        if (result.status != 201)
+            return QString();
+        return result.json.value(QStringLiteral("ticket")).toString();
+    }
 };
 
 QString layoutPath(const QString &layoutId)
@@ -308,6 +407,9 @@ private slots:
     void testUI06RolesEcriture();
     void testUI07Dupliquer();
     void testUI08SupprimerEcranParDefaut();
+    void testUI03ResolutionEcran();
+    void testUI09EvenementLayout();
+    void testUI10ActionInvalide();
     void testUI25WidgetInconnu();
 };
 
@@ -352,15 +454,16 @@ void TestApiLayouts::testUI01EcranParDefaut()
     QCOMPARE(admin.status, 200);
     QCOMPARE(admin.json.value(QStringLiteral("layoutId")).toString(), layoutId);
 
-    // Un layoutId explicite renvoie l'écran correspondant, sinon 404.
+    // Un layoutId explicite renvoie l'écran correspondant si le rôle et
+    // l'appareil du jeton sont compatibles, sinon 404.
     const HttpResult explicitLayout =
         server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + layoutId,
-                   server.lectureToken);
+                   server.pilotageToken);
     QCOMPARE(explicitLayout.status, 200);
     QCOMPARE(explicitLayout.json.value(QStringLiteral("layoutId")).toString(),
              layoutId);
     QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=inconnu"),
-                        server.lectureToken).status,
+                        server.pilotageToken).status,
              404);
 
     // Sans jeton : 401.
@@ -863,6 +966,344 @@ void TestApiLayouts::testUI08SupprimerEcranParDefaut()
              second.json.value(QStringLiteral("layoutId")).toString());
     // L'ancien écran par défaut devient supprimable.
     QCOMPARE(server.del(layoutPath(defaultId), server.adminToken).status, 204);
+}
+
+// UI-03 : GET /ui/layout?device=panel renvoie l'écran créé pour la platine.
+// La résolution suit l'appareil, le rôle et le mode ; un layoutId n'est
+// accepté que si l'écran correspond au rôle et à l'appareil du jeton.
+void TestApiLayouts::testUI03ResolutionEcran()
+{
+    LayoutServer server;
+    QVERIFY(server.start());
+
+    auto create = [&server](const QString &name,
+                            const QString &device,
+                            const QString &role,
+                            const QString &mode) {
+        QJsonObject body;
+        body.insert(QStringLiteral("name"), name);
+        body.insert(QStringLiteral("device"), device);
+        if (!role.isEmpty())
+            body.insert(QStringLiteral("role"), role);
+        if (!mode.isEmpty())
+            body.insert(QStringLiteral("mode"), mode);
+        body.insert(
+            QStringLiteral("widgets"),
+            QJsonArray{ QJsonObject{ { QStringLiteral("id"), QStringLiteral("parler") },
+                                     { QStringLiteral("type"), QStringLiteral("push_to_talk") } } });
+        return server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, body);
+    };
+
+    // Écran par défaut (repli pour tous les appareils et rôles).
+    QJsonObject defBody = platineBody();
+    defBody.insert(QStringLiteral("name"), QStringLiteral("Écran par défaut"));
+    defBody.insert(QStringLiteral("device"), QStringLiteral("any"));
+    defBody.insert(QStringLiteral("isDefault"), true);
+    const HttpResult def =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, defBody);
+    QCOMPARE(def.status, 201);
+    const QString defaultId = def.json.value(QStringLiteral("layoutId")).toString();
+
+    // Création de « Platine entrée » pour le rôle pilotage sur platine.
+    QJsonObject panelBody = platineBody();
+    panelBody.insert(QStringLiteral("role"), QStringLiteral("pilotage"));
+    const HttpResult panel =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, panelBody);
+    QCOMPARE(panel.status, 201);
+    const QString panelId = panel.json.value(QStringLiteral("layoutId")).toString();
+
+    // UI-03 : GET /ui/layout?device=panel après création.
+    const HttpResult resolved =
+        server.get(QStringLiteral("/api/v1/ui/layout?device=panel"), server.pilotageToken);
+    QCOMPARE(resolved.status, 200);
+    QCOMPARE(resolved.json.value(QStringLiteral("layoutId")).toString(), panelId);
+    QCOMPARE(resolved.json.value(QStringLiteral("name")).toString(),
+             QStringLiteral("Platine entrée"));
+
+    // Résolution progressive : mode seul, rôle, rôle + mode, appareil,
+    // appareil + rôle, appareil + rôle + mode.
+    const HttpResult modeOnly = create(QStringLiteral("Mode nuit"), QStringLiteral("any"),
+                                       QString(), QStringLiteral("nuit"));
+    QCOMPARE(modeOnly.status, 201);
+    const QString modeOnlyId = modeOnly.json.value(QStringLiteral("layoutId")).toString();
+    HttpResult current =
+        server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                   server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), modeOnlyId);
+
+    const HttpResult roleOnly = create(QStringLiteral("Lecture"), QStringLiteral("any"),
+                                       QStringLiteral("lecture"), QString());
+    QCOMPARE(roleOnly.status, 201);
+    const QString roleOnlyId = roleOnly.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                         server.lectureToken);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), roleOnlyId);
+
+    const HttpResult roleMode = create(QStringLiteral("Lecture nuit"), QStringLiteral("any"),
+                                       QStringLiteral("lecture"), QStringLiteral("nuit"));
+    QCOMPARE(roleMode.status, 201);
+    const QString roleModeId = roleMode.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                         server.lectureToken);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), roleModeId);
+
+    const HttpResult deviceOnly = create(QStringLiteral("Bureau"), QStringLiteral("desktop"),
+                                         QString(), QString());
+    QCOMPARE(deviceOnly.status, 201);
+    const QString deviceOnlyId = deviceOnly.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                         server.lectureToken);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), deviceOnlyId);
+
+    const HttpResult deviceRole = create(QStringLiteral("Bureau lecture"),
+                                         QStringLiteral("desktop"), QStringLiteral("lecture"),
+                                         QString());
+    QCOMPARE(deviceRole.status, 201);
+    const QString deviceRoleId = deviceRole.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                         server.lectureToken);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), deviceRoleId);
+
+    const HttpResult deviceRoleMode =
+        create(QStringLiteral("Bureau lecture nuit"), QStringLiteral("desktop"),
+               QStringLiteral("lecture"), QStringLiteral("nuit"));
+    QCOMPARE(deviceRoleMode.status, 201);
+    const QString deviceRoleModeId =
+        deviceRoleMode.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
+                         server.lectureToken);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), deviceRoleModeId);
+
+    // Sans mode actif, l'écran appareil + rôle gagne.
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=jour"),
+                         server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), deviceRoleId);
+
+    // La platine pilotage garde son écran.
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=panel&mode=nuit"),
+                         server.pilotageToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), panelId);
+
+    // Sans paramètre device, le type d'appareil du jeton est utilisé :
+    // le smartphone lecture prend l'écran rôle lecture (device any).
+    current = server.get(QStringLiteral("/api/v1/ui/layout?mode=nuit"), server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), roleModeId);
+
+    // Valeur device invalide : 422 validation_failed.
+    const HttpResult badDevice =
+        server.get(QStringLiteral("/api/v1/ui/layout?device=montre"), server.lectureToken);
+    QCOMPARE(badDevice.status, 422);
+    QCOMPARE(errorCode(badDevice.json), QStringLiteral("validation_failed"));
+    QVERIFY(errorDetails(badDevice.json).contains(QStringLiteral("device")));
+
+    // Restriction de layoutId au rôle et à l'appareil du jeton.
+    const HttpResult adminLayout =
+        create(QStringLiteral("Administration bureau"), QStringLiteral("desktop"),
+               QStringLiteral("administration"), QString());
+    QCOMPARE(adminLayout.status, 201);
+    const QString adminId = adminLayout.json.value(QStringLiteral("layoutId")).toString();
+
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + adminId,
+                        server.adminToken).status,
+             200);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + adminId,
+                        server.lectureToken).status,
+             404);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + adminId,
+                        server.pilotageToken).status,
+             404);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + panelId,
+                        server.adminToken).status,
+             404);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + panelId,
+                        server.pilotageToken).status,
+             200);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + roleOnlyId,
+                        server.lectureToken).status,
+             200);
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + roleOnlyId,
+                        server.pilotageToken).status,
+             404);
+    // Un écran sans rôle ni appareil spécifiques reste autorisé pour tous.
+    QCOMPARE(server.get(QStringLiteral("/api/v1/ui/layout?layoutId=") + defaultId,
+                        server.lectureToken).status,
+             200);
+}
+
+// UI-09 : un client connecté reçoit l'événement ui.layout avec l'écran
+// résolu pour son appareil dès qu'un écran applicable est modifié. La
+// suppression de son écran le renvoie sur l'écran par défaut.
+void TestApiLayouts::testUI09EvenementLayout()
+{
+    LayoutServer server;
+    QVERIFY(server.start());
+
+    QJsonObject defBody = platineBody();
+    defBody.insert(QStringLiteral("name"), QStringLiteral("Accueil"));
+    defBody.insert(QStringLiteral("device"), QStringLiteral("any"));
+    defBody.insert(QStringLiteral("isDefault"), true);
+    const HttpResult def =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, defBody);
+    QCOMPARE(def.status, 201);
+    const QString defaultId = def.json.value(QStringLiteral("layoutId")).toString();
+
+    QJsonObject panelBody = platineBody();
+    panelBody.insert(QStringLiteral("role"), QStringLiteral("pilotage"));
+    const HttpResult panel =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, panelBody);
+    QCOMPARE(panel.status, 201);
+    const QString panelId = panel.json.value(QStringLiteral("layoutId")).toString();
+
+    // Session platine pilotage et session PC administration connectées.
+    WsClient platine;
+    const QString platineTicket = server.wsTicket(server.pilotageToken);
+    QVERIFY(!platineTicket.isEmpty());
+    QVERIFY(platine.open(server.port, platineTicket));
+    platine.sendHello({ QStringLiteral("ui.layout") });
+    QVERIFY(waitFor([&platine]() { return platine.countOfType(QStringLiteral("snapshot")) > 0; }));
+    const QJsonObject platineSnapshot = platine.firstOfType(QStringLiteral("snapshot"));
+    const QJsonObject snapshotLayout =
+        platineSnapshot.value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("ui.layout"))
+            .toObject();
+    QCOMPARE(snapshotLayout.value(QStringLiteral("layoutId")).toString(), panelId);
+
+    WsClient bureau;
+    const QString bureauTicket = server.wsTicket(server.adminToken);
+    QVERIFY(!bureauTicket.isEmpty());
+    QVERIFY(bureau.open(server.port, bureauTicket));
+    bureau.sendHello({ QStringLiteral("ui.layout") });
+    QVERIFY(waitFor([&bureau]() { return bureau.countOfType(QStringLiteral("snapshot")) > 0; }));
+    const QJsonObject bureauSnapshot =
+        bureau.firstOfType(QStringLiteral("snapshot"))
+            .value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("ui.layout"))
+            .toObject();
+    QCOMPARE(bureauSnapshot.value(QStringLiteral("layoutId")).toString(), defaultId);
+
+    // Modification de l'écran de la platine pendant qu'elle l'affiche.
+    QJsonObject update;
+    update.insert(QStringLiteral("revision"), 1);
+    update.insert(QStringLiteral("name"), QStringLiteral("Platine entrée révisée"));
+    update.insert(
+        QStringLiteral("widgets"),
+        QJsonArray{ QJsonObject{ { QStringLiteral("id"), QStringLiteral("parler") },
+                                 { QStringLiteral("type"), QStringLiteral("push_to_talk") },
+                                 { QStringLiteral("label"), QStringLiteral("Parler") } } });
+    const HttpResult updated =
+        server.patch(layoutPath(panelId), server.adminToken, update);
+    QCOMPARE(updated.status, 200);
+    QCOMPARE(updated.json.value(QStringLiteral("revision")).toInt(), 2);
+
+    QVERIFY(waitFor([&platine]() {
+        return platine.countOfType(QStringLiteral("ui.layout")) >= 1;
+    }));
+    const QList<QJsonObject> events = platine.allOfType(QStringLiteral("ui.layout"));
+    const QJsonObject event = events.last();
+    QCOMPARE(event.value(QStringLiteral("topic")).toString(),
+             QStringLiteral("ui.layout"));
+    const QJsonObject pushedLayout =
+        event.value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("layout"))
+            .toObject();
+    QCOMPARE(pushedLayout.value(QStringLiteral("layoutId")).toString(), panelId);
+    QCOMPARE(pushedLayout.value(QStringLiteral("name")).toString(),
+             QStringLiteral("Platine entrée révisée"));
+    QCOMPARE(pushedLayout.value(QStringLiteral("revision")).toInt(), 2);
+    QVERIFY(isIsoDate(event.value(QStringLiteral("ts")).toString()));
+
+    // Le PC administration garde son écran par défaut : aucun ui.layout.
+    QTest::qWait(100);
+    QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+    QVERIFY(bureau.countOfType(QStringLiteral("ui.layouts.updated")) >= 1);
+
+    // Suppression de l'écran de la platine : retour à l'écran par défaut.
+    QCOMPARE(server.del(layoutPath(panelId), server.adminToken).status, 204);
+    QVERIFY(waitFor([&platine]() {
+        return platine.countOfType(QStringLiteral("ui.layout")) >= 2;
+    }));
+    const QJsonObject fallbackEvent =
+        platine.allOfType(QStringLiteral("ui.layout")).last();
+    QCOMPARE(fallbackEvent.value(QStringLiteral("data"))
+                 .toObject()
+                 .value(QStringLiteral("layout"))
+                 .toObject()
+                 .value(QStringLiteral("layoutId"))
+                 .toString(),
+             defaultId);
+    platine.socket.close();
+    bureau.socket.close();
+}
+
+// UI-10 : un écran qui contient une action supprimée ou invalide reste
+// lisible et poussé tel quel. Le serveur ne bloque pas sur une cible
+// inexistante ; le client affiche le bouton en erreur claire.
+void TestApiLayouts::testUI10ActionInvalide()
+{
+    LayoutServer server;
+    QVERIFY(server.start());
+
+    QJsonObject defBody = validBody();
+    defBody.insert(QStringLiteral("name"), QStringLiteral("Accueil"));
+    defBody.insert(QStringLiteral("device"), QStringLiteral("any"));
+    defBody.insert(QStringLiteral("isDefault"), true);
+    QCOMPARE(server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, defBody)
+                 .status,
+             201);
+
+    QJsonObject body;
+    body.insert(QStringLiteral("name"), QStringLiteral("Écran action supprimée"));
+    body.insert(QStringLiteral("device"), QStringLiteral("panel"));
+    body.insert(QStringLiteral("role"), QStringLiteral("pilotage"));
+    body.insert(
+        QStringLiteral("widgets"),
+        QJsonArray{
+            QJsonObject{
+                { QStringLiteral("id"), QStringLiteral("bouton-supprime") },
+                { QStringLiteral("type"), QStringLiteral("button_action") },
+                { QStringLiteral("label"), QStringLiteral("Appareil supprimé") },
+                { QStringLiteral("target"),
+                  QJsonObject{ { QStringLiteral("kind"), QStringLiteral("device") },
+                               { QStringLiteral("id"), QStringLiteral("appareil-supprime") },
+                               { QStringLiteral("action"), QStringLiteral("toggle") } } } },
+            QJsonObject{ { QStringLiteral("id"), QStringLiteral("interrupteur") },
+                         { QStringLiteral("type"), QStringLiteral("switch") },
+                         { QStringLiteral("deviceId"), QStringLiteral("appareil-inconnu") },
+                         { QStringLiteral("label"), QStringLiteral("Inconnu") } } });
+    const HttpResult created =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, body);
+    QCOMPARE(created.status, 201);
+    const QString layoutId = created.json.value(QStringLiteral("layoutId")).toString();
+
+    // L'écran reste servi sans erreur bloquante, avec ses widgets intacts.
+    const HttpResult effective =
+        server.get(QStringLiteral("/api/v1/ui/layout?device=panel"), server.pilotageToken);
+    QCOMPARE(effective.status, 200);
+    QCOMPARE(effective.json.value(QStringLiteral("layoutId")).toString(), layoutId);
+    const QJsonArray widgets = effective.json.value(QStringLiteral("widgets")).toArray();
+    QCOMPARE(widgets.size(), 2);
+    QCOMPARE(widgets.at(0).toObject().value(QStringLiteral("target")).toObject()
+                 .value(QStringLiteral("id")).toString(),
+             QStringLiteral("appareil-supprime"));
+    QCOMPARE(widgets.at(1).toObject().value(QStringLiteral("deviceId")).toString(),
+             QStringLiteral("appareil-inconnu"));
+
+    // Modification avec révision correcte : l'écran invalide reste modifiable.
+    QJsonObject update;
+    update.insert(QStringLiteral("revision"), 1);
+    update.insert(QStringLiteral("description"), QStringLiteral("Action absente"));
+    const HttpResult updated =
+        server.patch(layoutPath(layoutId), server.adminToken, update);
+    QCOMPARE(updated.status, 200);
+    QCOMPARE(updated.json.value(QStringLiteral("revision")).toInt(), 2);
+    QCOMPARE(updated.json.value(QStringLiteral("widgets")).toArray().size(), 2);
 }
 
 // UI-25 : un widget de type inconnu est refusé à la création et à la

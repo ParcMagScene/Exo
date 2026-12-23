@@ -36,6 +36,9 @@ public:
         QString topic;
         QString type;
         QJsonObject data;
+        // Jeton destinataire d'un événement ciblé (vide = tous les abonnés).
+        // Ce champ n'est pas sérialisé dans l'enveloppe JSON.
+        QString targetTokenId;
 
         bool isValid() const { return seq != 0; }
         // Enveloppe JSON du contrat WebSocket : seq, ts, topic, type, data.
@@ -74,6 +77,14 @@ public:
                   const QString &type,
                   const QJsonObject &data = QJsonObject());
 
+    // Publie un événement destiné aux sessions d'un jeton précis (par
+    // exemple ui.layout résolu pour l'appareil). Même compteur seq et même
+    // tampon que publish() ; WsHub filtre la livraison sur targetTokenId.
+    Event publishTargeted(const QString &topic,
+                          const QString &type,
+                          const QJsonObject &data,
+                          const QString &targetTokenId);
+
     // Reprise après le seq "since" : renvoie les événements manquants dans
     // l'ordre. complete vaut false si un événement après since n'est plus
     // dans le tampon, ou si since dépasse le dernier seq (compteur
@@ -88,6 +99,10 @@ signals:
     void eventPublished(const EventBus::Event &event);
 
 private:
+    Event publishInternal(const QString &topic,
+                          const QString &type,
+                          const QJsonObject &data,
+                          const QString &targetTokenId);
     // Retire les événements plus vieux que la rétention et ceux au-delà du
     // plafond. Le dernier seq publié ne change pas.
     void pruneExpired() const;

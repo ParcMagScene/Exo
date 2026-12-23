@@ -113,6 +113,26 @@ EventBus::Event EventBus::publish(const QString &topic,
                                   const QString &type,
                                   const QJsonObject &data)
 {
+    return publishInternal(topic, type, data, QString());
+}
+
+EventBus::Event EventBus::publishTargeted(const QString &topic,
+                                          const QString &type,
+                                          const QJsonObject &data,
+                                          const QString &targetTokenId)
+{
+    if (targetTokenId.trimmed().isEmpty()) {
+        qCWarning(lcEventBus) << "Événement ciblé refusé : jeton destinataire vide";
+        return Event();
+    }
+    return publishInternal(topic, type, data, targetTokenId);
+}
+
+EventBus::Event EventBus::publishInternal(const QString &topic,
+                                          const QString &type,
+                                          const QJsonObject &data,
+                                          const QString &targetTokenId)
+{
     if (!isValidTopic(topic) || !isValidType(type)) {
         qCWarning(lcEventBus) << "Événement refusé : sujet ou type invalide";
         return Event();
@@ -126,6 +146,7 @@ EventBus::Event EventBus::publish(const QString &topic,
     event.topic = topic;
     event.type = type;
     event.data = data;
+    event.targetTokenId = targetTokenId;
     m_buffer.append(event);
 
     while (m_buffer.size() > m_maxEvents)

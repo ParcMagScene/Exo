@@ -70,6 +70,9 @@ public:
     // Fournit les données de snapshot pour les sujets demandés.
     using SnapshotProvider =
         std::function<QJsonObject(const QStringList &topics, const ApiAuth::Identity &identity)>;
+    // Résout l'écran d'un appareil pour pousser ui.layout (T-37).
+    using LayoutResolver =
+        std::function<QJsonObject(const ApiAuth::Identity &identity)>;
 
     explicit WsHub(EventBus *eventBus = nullptr,
                    TokenStore *tokenStore = nullptr,
@@ -88,6 +91,8 @@ public:
 
     void setSnapshotProvider(SnapshotProvider provider);
     SnapshotProvider snapshotProvider() const;
+    void setLayoutResolver(LayoutResolver resolver);
+    LayoutResolver layoutResolver() const;
 
     void setClock(std::function<QDateTime()> clock);
     QDateTime now() const;
@@ -127,6 +132,7 @@ private:
     void handleUnsubscribe(Session &session, const QJsonObject &message);
     void invalidMessage(Session &session, const QString &message);
     void onEventPublished(const EventBus::Event &event);
+    void pushResolvedLayouts();
     void heartbeat(Session &session);
     bool validateToken(Session &session, bool closeIfInvalid = true);
     void sendSnapshot(Session &session);
@@ -152,6 +158,7 @@ private:
     VoiceWsHandler *m_voiceWsHandler = nullptr;
     QHttpServer *m_server = nullptr;
     SnapshotProvider m_snapshotProvider;
+    LayoutResolver m_layoutResolver;
     RateLimiter m_ticketLimiter;
     std::function<QDateTime()> m_clock;
     int m_heartbeatIntervalMs = kDefaultHeartbeatIntervalMs;

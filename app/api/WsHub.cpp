@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QSet>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QWebSocket>
@@ -93,6 +94,14 @@ QString eventToCompactJson(const EventBus::Event &event)
         QJsonDocument(event.toJson()).toJson(QJsonDocument::Compact));
 }
 
+QString layoutKey(const QJsonObject &layout)
+{
+    if (layout.isEmpty())
+        return QString();
+    return layout.value(QStringLiteral("layoutId")).toString() + QLatin1Char(':')
+        + QString::number(layout.value(QStringLiteral("revision")).toInt());
+}
+
 } // namespace
 
 struct WsHub::Session {
@@ -106,6 +115,8 @@ struct WsHub::Session {
     bool flushScheduled = false;
     int invalidMessages = 0;
     bool closing = false;
+    // Dernier écran reçu par la session (layoutId:revision).
+    QString lastLayoutKey;
 };
 
 WsHub::WsHub(EventBus *eventBus,
@@ -182,6 +193,16 @@ void WsHub::setSnapshotProvider(SnapshotProvider provider)
 WsHub::SnapshotProvider WsHub::snapshotProvider() const
 {
     return m_snapshotProvider;
+}
+
+void WsHub::setLayoutResolver(LayoutResolver resolver)
+{
+    m_layoutResolver = std::move(resolver);
+}
+
+WsHub::LayoutResolver WsHub::layoutResolver() const
+{
+    return m_layoutResolver;
 }
 
 void WsHub::setClock(std::function<QDateTime()> clock)
@@ -684,8 +705,16 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
     const EventBus::ReplayResult replay = m_eventBus->replaySince(since);
     if (replay.complete) {
         for (const EventBus::Event &event : replay.events) {
+            if (!event.targetTokenId.isEmpty()
+                && event.targetTokenId != session.identity.tokenId)
+                continue;
             if (!TopicFilter::matches(session.topics, event))
                 continue;
+            if (event.topic == QLatin1String("ui.layout")
+                && event.type == QLatin1String("ui.layout")) {
+                session.lastLayoutKey =
+                    layoutKey(event.data.value(QStringLiteral("layout")).toObject());
+            }
             enqueueEvent(session, eventToCompactJson(event));
         }
         return;
@@ -746,17 +775,73 @@ void WsHub::onEventPublished(const EventBus::Event &event)
         return;
 
     const QString text = eventToCompactJson(event);
+    const bool layoutUpdated = event.topic == QLatin1String("ui.layout")
+        && event.type == QLatin1String("ui.layouts.updated");
 
     const QList<QWebSocket *> sockets = m_sessions.keys();
     for (QWebSocket *socket : sockets) {
         Session *session = sessionFor(socket);
         if (!session || session->closing || !session->helloDone)
             continue;
+        if (!event.targetTokenId.isEmpty()
+            && event.targetTokenId != session->identity.tokenId)
+            continue;
         if (!validateToken(*session, true))
             continue;
         if (!TopicFilter::matches(session->topics, event))
             continue;
+        if (event.topic == QLatin1String("ui.layout")
+            && event.type == QLatin1String("ui.layout")) {
+            session->lastLayoutKey =
+                layoutKey(event.data.value(QStringLiteral("layout")).toObject());
+        }
         enqueueEvent(*session, text);
+    }
+
+    if (layoutUpdated)
+        pushResolvedLayouts();
+}
+
+void WsHub::pushResolvedLayouts()
+{
+    if (!m_eventBus || !m_layoutResolver)
+        return;
+    const QList<QWebSocket *> sockets = m_sessions.keys();
+    QSet<QString> tokens;
+    for (QWebSocket *socket : sockets) {
+        Session *session = sessionFor(socket);
+        if (!session || session->closing || !session->helloDone)
+            continue;
+        if (!session->topics.contains(QStringLiteral("ui.layout")))
+            continue;
+        const QString tokenId = session->identity.tokenId;
+        if (tokens.contains(tokenId))
+            continue;
+        tokens.insert(tokenId);
+        const QJsonObject layout = m_layoutResolver(session->identity);
+        const QString key = layoutKey(layout);
+        if (key.isEmpty())
+            continue;
+        bool changed = false;
+        for (QWebSocket *otherSocket : sockets) {
+            Session *other = sessionFor(otherSocket);
+            if (!other || other->closing || !other->helloDone)
+                continue;
+            if (other->identity.tokenId != tokenId)
+                continue;
+            if (!other->topics.contains(QStringLiteral("ui.layout")))
+                continue;
+            if (other->lastLayoutKey != key) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed)
+            continue;
+        QJsonObject data;
+        data.insert(QStringLiteral("layout"), layout);
+        m_eventBus->publishTargeted(QStringLiteral("ui.layout"),
+                                    QStringLiteral("ui.layout"), data, tokenId);
     }
 }
 
@@ -818,7 +903,12 @@ void WsHub::sendSnapshot(Session &session)
     for (const QString &topic : session.topics)
         topics.append(topic);
     snapshot.insert(QStringLiteral("topics"), topics);
-    snapshot.insert(QStringLiteral("data"), buildSnapshotData(session.topics, session.identity));
+    const QJsonObject data = buildSnapshotData(session.topics, session.identity);
+    snapshot.insert(QStringLiteral("data"), data);
+    if (session.topics.contains(QStringLiteral("ui.layout"))) {
+        session.lastLayoutKey =
+            layoutKey(data.value(QStringLiteral("ui.layout")).toObject());
+    }
     sendJson(session, snapshot);
 }
 

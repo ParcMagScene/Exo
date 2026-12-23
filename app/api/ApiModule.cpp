@@ -378,6 +378,12 @@ bool ApiModule::start(const QString &configPath)
                                       m_wsTicketStore.get());
     m_wsHub->setVoiceSessionManager(m_voiceSessionManager.get());
     m_wsHub->setVoiceWsHandler(m_voiceWsHandler.get());
+    m_wsHub->setLayoutResolver([this](const ApiAuth::Identity &identity) {
+        return m_layoutController
+            ? m_layoutController->resolveLayout(identity.deviceType, identity.role,
+                                                QString())
+            : QJsonObject();
+    });
     m_wsHub->setMaxStateSessions(loadedConfig.stateSessionsMax());
     m_wsHub->setTicketRateLimit(loadedConfig.wsTicketsPerMinutePerDevice());
     m_wsHub->registerRoutes(*m_router);
@@ -434,6 +440,9 @@ bool ApiModule::start(const QString &configPath)
                     data.insert(topic, m_cameraAdapter->camerasSnapshot());
                 } else if (topic.startsWith(QLatin1String("camera:")) && m_cameraAdapter) {
                     data.insert(topic, m_cameraAdapter->camera(topic.mid(7)));
+                } else if (topic == QLatin1String("ui.layout") && m_layoutController) {
+                    data.insert(topic, m_layoutController->resolveLayout(
+                                           identity.deviceType, identity.role, QString()));
                 } else if (topic == QLatin1String("groups") && m_groupStore) {
                     QJsonObject snapshot;
                     snapshot.insert(QStringLiteral("items"), m_groupStore->groupsJson());
