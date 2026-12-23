@@ -38,17 +38,14 @@ def _now_utc() -> _dt.datetime:
 
 
 def _iso_utc(value: _dt.datetime) -> str:
-    return value.astimezone(_dt.timezone.utc).replace(microsecond=0).isoformat().replace(
-        "+00:00", "Z"
-    )
+    return value.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _tokens_path(config_path: Path | None, explicit: Path | None) -> Path:
+def _tokens_path(explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit
-    if config_path is None:
-        env_path = os.environ.get("EXO_API_CONFIG", "").strip()
-        config_path = Path(env_path) if env_path else DEFAULT_CONFIG
+    env_path = os.environ.get("EXO_API_CONFIG", "").strip()
+    config_path = Path(env_path) if env_path else DEFAULT_CONFIG
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -108,10 +105,8 @@ def _write_atomic(path: Path, payload: dict) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, path)
-        try:
+        if os.name != "nt":
             os.chmod(path, 0o600)
-        except OSError:
-            pass
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
@@ -132,11 +127,6 @@ def main() -> int:
         help="Fichier des jetons (défaut : storage.tokensFile de config/api/api.json)",
     )
     parser.add_argument(
-        "--config",
-        type=Path,
-        help="Configuration API (défaut : config/api/api.json ou EXO_API_CONFIG)",
-    )
-    parser.add_argument(
         "--force",
         action="store_true",
         help="Créer un jeton même si un jeton d'administration actif existe",
@@ -148,24 +138,19 @@ def main() -> int:
         print("ERREUR: le nom doit contenir 1 à 80 caractères.", file=sys.stderr)
         return 1
 
-    tokens_path = _tokens_path(args.config, args.tokens_file)
+    tokens_path = _tokens_path(args.tokens_file)
     now = _now_utc()
     root: dict = {"version": 1, "tokens": []}
     if tokens_path.exists():
         try:
-            existing = json.loads(tokens_path.read_text(encoding="utf-8"))
+            root = json.loads(tokens_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            print(
-                f"ERREUR: lecture de {tokens_path} impossible : {exc}",
-                file=sys.stderr,
-            )
+            print(f"ERREUR: lecture de {tokens_path} impossible : {exc}", file=sys.stderr)
             return 1
-        if not isinstance(existing, dict) or not isinstance(existing.get("tokens", []), list):
+        if not isinstance(root, dict) or not isinstance(root.get("tokens"), list):
             print(f"ERREUR: format invalide dans {tokens_path}.", file=sys.stderr)
             return 1
-        root = existing
         root.setdefault("version", 1)
-        root.setdefault("tokens", [])
     tokens = root["tokens"]
 
     active_admin = _has_active_admin(tokens, now)
