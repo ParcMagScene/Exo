@@ -192,8 +192,10 @@ une commande précise. Le sujet `commands` donne tous les changements.
 | `ui.layouts.updated` | `ui.layout` | `{ "layoutId": "...", "revision": 8, "deleted": false }` |
 
 Le serveur résout `ui.layout` selon l'appareil, le rôle et le mode de la
-session. Un écran mis à jour provoque le rechargement de l'affichage. Si
-l'écran devient invalide, le client revient à l'écran par défaut.
+session. Un écran mis à jour provoque le rechargement de l'affichage. Un
+événement `mode.changed` met à jour le mode de chaque session et pousse
+`ui.layout` si l'écran résolu change. Si l'écran devient invalide, le
+client revient à l'écran par défaut.
 
 ### Assistant
 | `type` | Sujet | `data` |

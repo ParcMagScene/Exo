@@ -1,4 +1,5 @@
 #include "ApiModule.h"
+#include "EventBus.h"
 #include "JsonFileStore.h"
 #include "LayoutController.h"
 #include "LayoutStore.h"
@@ -411,6 +412,7 @@ private slots:
     void testUI08SupprimerEcranParDefaut();
     void testUI03ResolutionEcran();
     void testUI09EvenementLayout();
+    void testUI09ChangementMode();
     void testUI10ActionInvalide();
     void testUI25WidgetInconnu();
 };
@@ -1278,6 +1280,163 @@ void TestApiLayouts::testUI09EvenementLayout()
                  .value(QStringLiteral("deleted"))
                  .toBool(),
              true);
+    platine.socket.close();
+    platineSansMode.socket.close();
+    bureau.socket.close();
+}
+
+// UI-09 : un événement mode.changed met à jour le mode de chaque session
+// et pousse le ui.layout résolu pour le nouveau mode. La session abonnée à
+// ui.layout sans modes reçoit quand même son nouvel écran.
+void TestApiLayouts::testUI09ChangementMode()
+{
+    LayoutServer server;
+    QVERIFY(server.start());
+
+    QJsonObject defBody = platineBody();
+    defBody.insert(QStringLiteral("name"), QStringLiteral("Accueil"));
+    defBody.insert(QStringLiteral("device"), QStringLiteral("any"));
+    defBody.insert(QStringLiteral("isDefault"), true);
+    const HttpResult def =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, defBody);
+    QCOMPARE(def.status, 201);
+    const QString defaultId = def.json.value(QStringLiteral("layoutId")).toString();
+
+    QJsonObject nightBody = platineBody();
+    nightBody.insert(QStringLiteral("role"), QStringLiteral("pilotage"));
+    nightBody.insert(QStringLiteral("mode"), QStringLiteral("nuit"));
+    const HttpResult night =
+        server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, nightBody);
+    QCOMPARE(night.status, 201);
+    const QString nightId = night.json.value(QStringLiteral("layoutId")).toString();
+
+    auto snapshotLayout = [](WsClient &client) {
+        return client.firstOfType(QStringLiteral("snapshot"))
+            .value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("ui.layout"))
+            .toObject();
+    };
+    auto pushedLayout = [](WsClient &client) {
+        return client.allOfType(QStringLiteral("ui.layout"))
+            .last()
+            .value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("layout"))
+            .toObject();
+    };
+
+    // Platine en mode nuit : snapshot de l'écran de mode.
+    WsClient platine;
+    const QString platineTicket = server.wsTicket(server.pilotageToken);
+    QVERIFY(!platineTicket.isEmpty());
+    QVERIFY(platine.open(server.port, platineTicket));
+    platine.sendHello({ QStringLiteral("ui.layout"), QStringLiteral("modes") },
+                      QStringLiteral("nuit"));
+    QVERIFY(waitFor([&platine]() {
+        return platine.countOfType(QStringLiteral("snapshot")) > 0;
+    }));
+    QCOMPARE(snapshotLayout(platine).value(QStringLiteral("layoutId")).toString(),
+             nightId);
+
+    // Même jeton sans mode ni abonnement modes : snapshot par défaut.
+    WsClient platineSansMode;
+    const QString sansModeTicket = server.wsTicket(server.pilotageToken);
+    QVERIFY(!sansModeTicket.isEmpty());
+    QVERIFY(platineSansMode.open(server.port, sansModeTicket));
+    platineSansMode.sendHello({ QStringLiteral("ui.layout") });
+    QVERIFY(waitFor([&platineSansMode]() {
+        return platineSansMode.countOfType(QStringLiteral("snapshot")) > 0;
+    }));
+    QCOMPARE(snapshotLayout(platineSansMode)
+                 .value(QStringLiteral("layoutId"))
+                 .toString(),
+             defaultId);
+
+    // PC administration : l'écran par défaut reste le même en mode nuit.
+    WsClient bureau;
+    const QString bureauTicket = server.wsTicket(server.adminToken);
+    QVERIFY(!bureauTicket.isEmpty());
+    QVERIFY(bureau.open(server.port, bureauTicket));
+    bureau.sendHello({ QStringLiteral("ui.layout"), QStringLiteral("modes") });
+    QVERIFY(waitFor([&bureau]() {
+        return bureau.countOfType(QStringLiteral("snapshot")) > 0;
+    }));
+
+    auto publishMode = [&server](const QString &mode, const QString &previous) {
+        return server.module.eventBus()->publish(
+            QStringLiteral("modes"), QStringLiteral("mode.changed"),
+            QJsonObject{ { QStringLiteral("mode"), mode },
+                         { QStringLiteral("previous"), previous } });
+    };
+
+    // Passage en mode nuit : les deux sessions de la platine reçoivent
+    // l'écran de mode avec le nouveau mode de session.
+    publishMode(QStringLiteral("nuit"), QStringLiteral("maison"));
+    QVERIFY(waitFor([&platine, &pushedLayout, &nightId]() {
+        return !platine.allOfType(QStringLiteral("ui.layout")).isEmpty()
+            && pushedLayout(platine).value(QStringLiteral("layoutId")).toString()
+                == nightId;
+    }));
+    QVERIFY(waitFor([&platineSansMode]() {
+        return platineSansMode.countOfType(QStringLiteral("ui.layout")) >= 1;
+    }));
+    QCOMPARE(pushedLayout(platineSansMode)
+                 .value(QStringLiteral("layoutId"))
+                 .toString(),
+             nightId);
+    QVERIFY(waitFor([&platine]() {
+        return platine.countOfType(QStringLiteral("mode.changed")) >= 1;
+    }));
+    QVERIFY(waitFor([&bureau]() {
+        return bureau.countOfType(QStringLiteral("mode.changed")) >= 1;
+    }));
+    QTest::qWait(100);
+    QCOMPARE(platineSansMode.countOfType(QStringLiteral("mode.changed")), 0);
+    QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+
+    // Après le changement de mode, une modification de l'écran de mode est
+    // poussée avec le bon ciblage (jeton et mode nuit).
+    QJsonObject update;
+    update.insert(QStringLiteral("revision"), 1);
+    update.insert(QStringLiteral("name"), QStringLiteral("Platine nuit révisée"));
+    const HttpResult updated =
+        server.patch(layoutPath(nightId), server.adminToken, update);
+    QCOMPARE(updated.status, 200);
+    QVERIFY(waitFor([&platine, &pushedLayout, &nightId]() {
+        const QJsonObject layout = pushedLayout(platine);
+        return layout.value(QStringLiteral("layoutId")).toString() == nightId
+            && layout.value(QStringLiteral("revision")).toInt() == 2;
+    }));
+    QVERIFY(waitFor([&platineSansMode, &pushedLayout, &nightId]() {
+        const QJsonObject layout = pushedLayout(platineSansMode);
+        return layout.value(QStringLiteral("layoutId")).toString() == nightId
+            && layout.value(QStringLiteral("revision")).toInt() == 2;
+    }));
+    QTest::qWait(100);
+    QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+
+    // Retour en mode maison : les deux sessions reviennent au défaut.
+    publishMode(QStringLiteral("maison"), QStringLiteral("nuit"));
+    QVERIFY(waitFor([&platine, &pushedLayout, &defaultId]() {
+        return pushedLayout(platine).value(QStringLiteral("layoutId")).toString()
+            == defaultId;
+    }));
+    QVERIFY(waitFor([&platineSansMode, &pushedLayout, &defaultId]() {
+        return pushedLayout(platineSansMode)
+                   .value(QStringLiteral("layoutId"))
+                   .toString()
+            == defaultId;
+    }));
+    QVERIFY(waitFor([&platine]() {
+        return platine.countOfType(QStringLiteral("mode.changed")) >= 2;
+    }));
+    QVERIFY(waitFor([&bureau]() {
+        return bureau.countOfType(QStringLiteral("mode.changed")) >= 2;
+    }));
+    QTest::qWait(100);
+    QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+
     platine.socket.close();
     platineSansMode.socket.close();
     bureau.socket.close();

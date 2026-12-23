@@ -29,6 +29,8 @@ Q_LOGGING_CATEGORY(lcWsHub, "exo.api.ws")
 
 namespace {
 
+constexpr int kMaxModeLength = 32;
+
 const QString &closeReason(int code)
 {
     static const QString unauthorized =
@@ -100,6 +102,22 @@ QString layoutKey(const QJsonObject &layout)
         return QString();
     return layout.value(QStringLiteral("layoutId")).toString() + QLatin1Char(':')
         + QString::number(layout.value(QStringLiteral("revision")).toInt());
+}
+
+// Lit le mode d'un événement mode.changed valide. Retourne false si le
+// type, la valeur ou la longueur sont invalides.
+bool parseModeChange(const EventBus::Event &event, QString *mode)
+{
+    if (event.type != QLatin1String("mode.changed"))
+        return false;
+    const QJsonValue value = event.data.value(QStringLiteral("mode"));
+    if (!value.isString())
+        return false;
+    const QString candidate = value.toString().trimmed();
+    if (candidate.isEmpty() || candidate.size() > kMaxModeLength)
+        return false;
+    *mode = candidate;
+    return true;
 }
 
 // Clé de livraison ciblée d'un écran : jeton et mode de la session.
@@ -689,7 +707,7 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
             return;
         }
         mode = value.toString().trimmed();
-        if (mode.size() > 32) {
+        if (mode.size() > kMaxModeLength) {
             invalidMessage(session,
                           QStringLiteral("mode invalide : 32 caractères maximum"));
             return;
@@ -804,6 +822,8 @@ void WsHub::onEventPublished(const EventBus::Event &event)
     const QString text = eventToCompactJson(event);
     const bool layoutUpdated = event.topic == QLatin1String("ui.layout")
         && event.type == QLatin1String("ui.layouts.updated");
+    QString changedMode;
+    const bool modeChanged = parseModeChange(event, &changedMode);
 
     const QList<QWebSocket *> sockets = m_sessions.keys();
     for (QWebSocket *socket : sockets) {
@@ -816,6 +836,8 @@ void WsHub::onEventPublished(const EventBus::Event &event)
             continue;
         if (!validateToken(*session, true))
             continue;
+        if (modeChanged)
+            session->mode = changedMode;
         if (!TopicFilter::matches(session->topics, event))
             continue;
         if (event.topic == QLatin1String("ui.layout")
@@ -826,7 +848,7 @@ void WsHub::onEventPublished(const EventBus::Event &event)
         enqueueEvent(*session, text);
     }
 
-    if (layoutUpdated)
+    if (layoutUpdated || modeChanged)
         pushResolvedLayouts();
 }
 
