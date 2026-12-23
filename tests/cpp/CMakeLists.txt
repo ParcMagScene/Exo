@@ -13,6 +13,13 @@ set(CMAKE_CXX_STANDARD 17)
 include_directories(${CMAKE_SOURCE_DIR}/app)
 
 # Sources du plan 2D existant, lues par FloorplanAdapter sans modification (T-16).
+set(EXO_API_VOICE_SOURCES
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSessionManager.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSessionManager.h
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceController.h
+)
+
 set(EXO_API_PLAN_SOURCES
     ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanItem.cpp
     ${CMAKE_SOURCE_DIR}/app/floorplan/FloorPlanItem.h
@@ -211,6 +218,7 @@ add_executable(test_api_health
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -338,6 +346,7 @@ add_executable(test_api_requests
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -444,6 +453,7 @@ add_executable(test_api_token_routes
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -550,6 +560,7 @@ add_executable(test_api_audit
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -652,6 +663,7 @@ add_executable(test_api_socle
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -769,6 +781,7 @@ add_executable(test_api_ws_hub
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.cpp
     ${CMAKE_SOURCE_DIR}/app/api/EventBus.h
     ${CMAKE_SOURCE_DIR}/app/api/TopicFilter.cpp
@@ -871,6 +884,7 @@ add_executable(test_api_ws
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -972,6 +986,7 @@ add_executable(test_api_house
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1074,6 +1089,7 @@ add_executable(test_api_plan_reseau_cameras
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1177,6 +1193,7 @@ add_executable(test_api_action_registry
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1280,6 +1297,7 @@ add_executable(test_api_commands
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1383,6 +1401,7 @@ add_executable(test_api_idempotency
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1486,6 +1505,7 @@ add_executable(test_api_scenes
     ${CMAKE_SOURCE_DIR}/app/api/JsonFileStore.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.cpp
     ${CMAKE_SOURCE_DIR}/app/api/HealthAdapter.h
     ${CMAKE_SOURCE_DIR}/app/api/HealthController.cpp
@@ -1588,6 +1608,7 @@ add_executable(test_api_groups
     ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
     ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
@@ -1690,6 +1711,7 @@ add_executable(test_api_macros
     ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
     ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
@@ -1793,6 +1815,7 @@ add_executable(test_api_floorplan_commands
     ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
     ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
@@ -1895,6 +1918,7 @@ add_executable(test_api_assistant
     ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
     ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
@@ -1998,6 +2022,7 @@ add_executable(test_api_actions
     ${CMAKE_SOURCE_DIR}/app/api/ApiErrors.h
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.cpp
     ${CMAKE_SOURCE_DIR}/app/api/ApiModule.h
+    ${EXO_API_VOICE_SOURCES}
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.cpp
     ${CMAKE_SOURCE_DIR}/app/api/AuditLog.h
     ${CMAKE_SOURCE_DIR}/app/api/AuditController.cpp
@@ -2158,6 +2183,33 @@ target_include_directories(test_api_video PRIVATE
 target_link_libraries(test_api_video PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_video COMMAND test_api_video)
 set_tests_properties(test_api_video PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Sessions micro (T-32) : VoiceSessionManager, VoiceController, ticket court,
+#    controle panel/pilotage, une seule session par platine.
+get_target_property(_voice_base_sources test_api_stream_sessions SOURCES)
+set(_voice_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_voice_sessions.cpp
+)
+foreach(_source IN LISTS _voice_base_sources)
+    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$")
+        list(APPEND _voice_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_voice_sessions ${_voice_sources})
+target_compile_definitions(test_api_voice_sessions PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_voice_sessions PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_link_libraries(test_api_voice_sessions PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_voice_sessions COMMAND test_api_voice_sessions)
+set_tests_properties(test_api_voice_sessions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

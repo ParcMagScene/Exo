@@ -42,6 +42,8 @@ class CameraController;
 class HttpRouter;
 class MediaGatewayClient;
 class StreamSessionManager;
+class VoiceSessionManager;
+class VoiceController;
 class PairingService;
 class ServiceRegistry;
 class TokenController;
@@ -124,6 +126,8 @@ public:
     CameraAdapter *cameraAdapter() const;
     CameraController *cameraController() const;
     StreamSessionManager *streamSessionManager() const;
+    VoiceSessionManager *voiceSessionManager() const;
+    VoiceController *voiceController() const;
     ActionRegistry *actionRegistry() const;
     ActionController *actionController() const;
     CommandManager *commandManager() const;
@@ -164,6 +168,8 @@ private:
     std::unique_ptr<CameraController> m_cameraController;
     std::unique_ptr<MediaGatewayClient> m_mediaGatewayClient;
     std::unique_ptr<StreamSessionManager> m_streamSessionManager;
+    std::unique_ptr<VoiceSessionManager> m_voiceSessionManager;
+    std::unique_ptr<VoiceController> m_voiceController;
     std::unique_ptr<ActionRegistry> m_actionRegistry;
     std::unique_ptr<ActionController> m_actionController;
     std::unique_ptr<CommandManager> m_commandManager;

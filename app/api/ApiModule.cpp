@@ -31,6 +31,8 @@
 #include "StreamSessionManager.h"
 #include "TokenController.h"
 #include "TokenStore.h"
+#include "VoiceController.h"
+#include "VoiceSessionManager.h"
 #include "WsHub.h"
 #include "WsTicketStore.h"
 
@@ -228,6 +230,17 @@ bool ApiModule::start(const QString &configPath)
         m_cameraAdapter->setServiceUrl(m_cameraServiceUrl);
     m_cameraController->registerRoutes(*m_router);
 
+    // Sessions micro (T-32) : une seule session active par platine,
+    // ticket voix court et propriété par le jeton créateur.
+    m_voiceSessionManager = std::make_unique<VoiceSessionManager>(
+        m_wsTicketStore.get());
+    m_voiceSessionManager->setPublicBaseUrl(QUrl(loadedConfig.publicUrl()));
+    m_voiceSessionManager->start();
+    m_voiceController = std::make_unique<VoiceController>(
+        m_voiceSessionManager.get());
+    m_voiceController->setAuditLog(m_auditLog.get());
+    m_voiceController->registerRoutes(*m_router);
+
     // Catalogue des actions (T-19) : actions fixes des contrôleurs et actions
     // des appareils déduites de leurs capacités.
     m_actionRegistry = std::make_unique<ActionRegistry>(m_houseAdapter.get());
@@ -407,6 +420,10 @@ void ApiModule::stop()
     if (m_wsHub)
         m_wsHub->closeAll();
     m_wsHub.reset();
+    if (m_voiceSessionManager)
+        m_voiceSessionManager->stop();
+    m_voiceController.reset();
+    m_voiceSessionManager.reset();
     m_wsTicketStore.reset();
     if (m_houseAdapter)
         m_houseAdapter->stop();
@@ -584,6 +601,16 @@ CameraController *ApiModule::cameraController() const
 StreamSessionManager *ApiModule::streamSessionManager() const
 {
     return m_streamSessionManager.get();
+}
+
+VoiceSessionManager *ApiModule::voiceSessionManager() const
+{
+    return m_voiceSessionManager.get();
+}
+
+VoiceController *ApiModule::voiceController() const
+{
+    return m_voiceController.get();
 }
 
 ActionRegistry *ApiModule::actionRegistry() const
