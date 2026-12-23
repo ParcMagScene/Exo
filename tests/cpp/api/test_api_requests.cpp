@@ -237,6 +237,7 @@ class TestApiRequests : public QObject
 
 private slots:
     void testRequestIdAndErrorFormat();
+    void testApiQueryDecoding();
     void testAuthenticationAndRoles();
     void testRL04LectureForbiddenOnAdminRoutes();
     void testSC02RevokedExpiredDisabledTokens();
@@ -247,6 +248,20 @@ private slots:
 };
 
 // X-Request-Id, format d'erreur unique, 404 JSON.
+void TestApiRequests::testApiQueryDecoding()
+{
+    const QUrlQuery query(QStringLiteral(
+        "target=token%3Atok_a&lower=token%3atok_b&q=lampe+salon&plus=a%2Bb&space=a%20b&percent=100%25&bad=%ZZ"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("target")), QStringLiteral("token:tok_a"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("lower")), QStringLiteral("token:tok_b"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("q")), QStringLiteral("lampe salon"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("plus")), QStringLiteral("a+b"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("space")), QStringLiteral("a b"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("percent")), QStringLiteral("100%"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("bad")), QStringLiteral("%ZZ"));
+    QCOMPARE(ApiQuery::value(query, QStringLiteral("absent")), QString());
+}
+
 void TestApiRequests::testRequestIdAndErrorFormat()
 {
     RequestServer server;

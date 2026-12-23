@@ -506,27 +506,19 @@ export function revokeTokenRequest(token: string, tokenId: string): Promise<void
   }).then(() => undefined);
 }
 
-export function buildAuditQueryString(query: AuditQuery = {}): string {
-  const parts: string[] = [];
-  const add = (name: string, value: string): void => {
-    // L'API ne décode pas les deux-points encodés (%3A) : on les laisse tels quels.
-    parts.push(`${name}=${encodeURIComponent(value).replace(/%3A/gi, ':')}`);
-  };
-  if (query.from) add('from', query.from);
-  if (query.to) add('to', query.to);
-  if (query.tokenId) add('tokenId', query.tokenId);
-  if (query.target) add('target', query.target);
-  if (query.result) add('result', query.result);
-  if (query.page !== undefined) add('page', String(query.page));
-  if (query.limit !== undefined) add('limit', String(query.limit));
-  return parts.join('&');
-}
-
 export function listAuditRequest(
   token: string,
   query: AuditQuery = {},
 ): Promise<AuditListResponse> {
-  const suffix = buildAuditQueryString(query);
+  const params = new URLSearchParams();
+  if (query.from) params.set('from', query.from);
+  if (query.to) params.set('to', query.to);
+  if (query.tokenId) params.set('tokenId', query.tokenId);
+  if (query.target) params.set('target', query.target);
+  if (query.result) params.set('result', query.result);
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const suffix = params.toString();
   return apiRequest<unknown>(suffix ? `/audit?${suffix}` : '/audit', { token }).then(
     parseAuditList,
   );

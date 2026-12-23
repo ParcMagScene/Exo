@@ -82,7 +82,7 @@ bool parseBoundedInt(const QUrlQuery &query,
         *result = defaultValue;
         return true;
     }
-    const QString raw = query.queryItemValue(name).trimmed();
+    const QString raw = ApiQuery::value(query, name).trimmed();
     bool ok = false;
     const int value = raw.toInt(&ok);
     if (!ok || value < minimum || value > maximum) {

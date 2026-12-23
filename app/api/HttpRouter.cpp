@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QUrl>
 
 Q_LOGGING_CATEGORY(lcApiRouter, "exo.api.router")
 
@@ -49,6 +50,13 @@ bool parsePath(const QString &path, ParsedPath *parsed)
 }
 
 } // namespace
+
+QString ApiQuery::value(const QUrlQuery &query, const QString &name)
+{
+    QString encoded = query.queryItemValue(name, QUrl::FullyEncoded);
+    encoded.replace(QLatin1Char('+'), QLatin1Char(' '));
+    return QUrl::fromPercentEncoding(encoded.toUtf8());
+}
 
 HttpRouter::HttpRouter(TokenStore *tokenStore)
     : m_tokenStore(tokenStore)

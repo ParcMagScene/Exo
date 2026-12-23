@@ -9,9 +9,15 @@
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
 #include <QString>
+#include <QUrlQuery>
 #include <QVector>
 
 #include <functional>
+
+// Lecture décodée d'un paramètre de requête : %XX décodé et '+' converti en espace.
+namespace ApiQuery {
+QString value(const QUrlQuery &query, const QString &name);
+}
 
 class QHttpServer;
 class TokenStore;

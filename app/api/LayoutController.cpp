@@ -216,7 +216,7 @@ QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext
     if (!m_store)
         return storeUnavailable(context);
     const QUrlQuery query = context.request ? context.request->query() : QUrlQuery();
-    const QString layoutId = query.queryItemValue(QStringLiteral("layoutId")).trimmed();
+    const QString layoutId = ApiQuery::value(query, QStringLiteral("layoutId")).trimmed();
     if (!layoutId.isEmpty()) {
         const QJsonObject layout = m_store->layout(layoutId);
         if (layout.isEmpty()
@@ -225,7 +225,7 @@ QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext
             return ApiErrors::notFound(context.requestId);
         return QHttpServerResponse(layout);
     }
-    const QString deviceParam = query.queryItemValue(QStringLiteral("device")).trimmed();
+    const QString deviceParam = ApiQuery::value(query, QStringLiteral("device")).trimmed();
     if (!deviceParam.isEmpty() && !deviceValues().contains(deviceParam)) {
         QJsonObject details;
         details.insert(QStringLiteral("device"),
@@ -234,7 +234,7 @@ QHttpServerResponse LayoutController::getEffectiveLayout(const ApiRequestContext
     }
     const QString device =
         deviceParam.isEmpty() ? context.identity.deviceType : deviceParam;
-    const QString mode = query.queryItemValue(QStringLiteral("mode")).trimmed();
+    const QString mode = ApiQuery::value(query, QStringLiteral("mode")).trimmed();
     const QJsonObject layout = resolveLayout(device, context.identity.role, mode);
     if (layout.isEmpty())
         return ApiErrors::notFound(context.requestId);

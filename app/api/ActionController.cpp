@@ -28,8 +28,8 @@ ActionRegistry *ActionController::registry() const
 QHttpServerResponse ActionController::listActions(const ApiRequestContext &context) const
 {
     const QUrlQuery query = context.request ? context.request->query() : QUrlQuery();
-    const QString targetType = query.queryItemValue(QStringLiteral("targetType")).trimmed();
-    const QString search = query.queryItemValue(QStringLiteral("q")).trimmed();
+    const QString targetType = ApiQuery::value(query, QStringLiteral("targetType")).trimmed();
+    const QString search = ApiQuery::value(query, QStringLiteral("q")).trimmed();
 
     QJsonArray items;
     if (m_registry) {

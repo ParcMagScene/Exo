@@ -28,7 +28,7 @@ bool parseBoundedInt(const QUrlQuery &query,
         *result = defaultValue;
         return true;
     }
-    const QString raw = query.queryItemValue(name).trimmed();
+    const QString raw = ApiQuery::value(query, name).trimmed();
     bool ok = false;
     const int value = raw.toInt(&ok);
     if (!ok || value < minimum || value > maximum) {
@@ -160,10 +160,10 @@ QHttpServerResponse HouseController::listDevices(const ApiRequestContext &contex
     if (!details.isEmpty())
         return ApiErrors::validationFailed(context.requestId, details);
 
-    const QString typeFilter = query.queryItemValue(QStringLiteral("type")).trimmed();
-    const QString roomFilter = query.queryItemValue(QStringLiteral("room")).trimmed();
-    const QString stateFilter = query.queryItemValue(QStringLiteral("state")).trimmed();
-    const QString search = query.queryItemValue(QStringLiteral("q")).trimmed();
+    const QString typeFilter = ApiQuery::value(query, QStringLiteral("type")).trimmed();
+    const QString roomFilter = ApiQuery::value(query, QStringLiteral("room")).trimmed();
+    const QString stateFilter = ApiQuery::value(query, QStringLiteral("state")).trimmed();
+    const QString search = ApiQuery::value(query, QStringLiteral("q")).trimmed();
 
     QList<QJsonObject> filtered;
     for (const QJsonObject &device : m_adapter->devices()) {

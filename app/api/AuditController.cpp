@@ -28,7 +28,7 @@ bool parseDateTimeParam(const QUrlQuery &query,
         *result = QDateTime();
         return true;
     }
-    const QString raw = query.queryItemValue(name).trimmed();
+    const QString raw = ApiQuery::value(query, name).trimmed();
     const QDateTime parsed = QDateTime::fromString(raw, Qt::ISODate);
     if (!parsed.isValid()) {
         *error = QStringLiteral("Date ISO 8601 attendue");
@@ -50,7 +50,7 @@ bool parseBoundedInt(const QUrlQuery &query,
         *result = defaultValue;
         return true;
     }
-    const QString raw = query.queryItemValue(name).trimmed();
+    const QString raw = ApiQuery::value(query, name).trimmed();
     bool ok = false;
     const int value = raw.toInt(&ok);
     if (!ok || value < minimum || value > maximum) {
@@ -96,11 +96,11 @@ QHttpServerResponse AuditController::listAudit(const ApiRequestContext &context)
     if (!parseDateTimeParam(query, QStringLiteral("to"), &filter.to, &error))
         return validationError(context, QStringLiteral("to"), error);
 
-    filter.tokenId = query.queryItemValue(QStringLiteral("tokenId")).trimmed();
-    filter.target = query.queryItemValue(QStringLiteral("target")).trimmed();
+    filter.tokenId = ApiQuery::value(query, QStringLiteral("tokenId")).trimmed();
+    filter.target = ApiQuery::value(query, QStringLiteral("target")).trimmed();
 
     if (query.hasQueryItem(QStringLiteral("result"))) {
-        const QString value = query.queryItemValue(QStringLiteral("result")).trimmed();
+        const QString value = ApiQuery::value(query, QStringLiteral("result")).trimmed();
         if (value != QLatin1String("ok") && value != QLatin1String("failed"))
             return validationError(context, QStringLiteral("result"),
                                    QStringLiteral("Valeur attendue : ok ou failed"));

@@ -793,6 +793,20 @@ void TestApiAudit::testHTTPAuditAndSC06()
     QCOMPARE(toList.status, 200);
     QCOMPARE(toList.json.value(QStringLiteral("total")).toInt(), 4);
 
+    // Paramètres encodés (%3A) : mêmes résultats qu'avec les deux-points bruts.
+    const HttpResult encodedTargetList =
+        server.listAudit(QStringLiteral("target=token%3A") + pairedTokenId,
+                         server.adminHeaders());
+    QCOMPARE(encodedTargetList.status, 200);
+    QCOMPARE(encodedTargetList.json.value(QStringLiteral("total")).toInt(), 3);
+
+    QString encodedFrom = from;
+    encodedFrom.replace(QLatin1Char(':'), QStringLiteral("%3A"));
+    const HttpResult encodedFromList =
+        server.listAudit(QStringLiteral("from=") + encodedFrom, server.adminHeaders());
+    QCOMPARE(encodedFromList.status, 200);
+    QCOMPARE(encodedFromList.json.value(QStringLiteral("total")).toInt(), 3);
+
     // Pagination.
     const HttpResult pageOne =
         server.listAudit(QStringLiteral("page=1&limit=2"), server.adminHeaders());
