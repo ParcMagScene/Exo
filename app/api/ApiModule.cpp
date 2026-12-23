@@ -235,7 +235,6 @@ bool ApiModule::start(const QString &configPath)
     m_voiceSessionManager = std::make_unique<VoiceSessionManager>(
         m_wsTicketStore.get());
     m_voiceSessionManager->setPublicBaseUrl(QUrl(loadedConfig.publicUrl()));
-    m_voiceSessionManager->start();
     m_voiceController = std::make_unique<VoiceController>(
         m_voiceSessionManager.get());
     m_voiceController->setAuditLog(m_auditLog.get());
@@ -420,8 +419,6 @@ void ApiModule::stop()
     if (m_wsHub)
         m_wsHub->closeAll();
     m_wsHub.reset();
-    if (m_voiceSessionManager)
-        m_voiceSessionManager->stop();
     m_voiceController.reset();
     m_voiceSessionManager.reset();
     m_wsTicketStore.reset();

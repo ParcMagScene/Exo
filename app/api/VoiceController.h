@@ -1,10 +1,7 @@
 #pragma once
 
 #include <QHttpServerResponse>
-#include <QJsonObject>
 #include <QString>
-
-#include <optional>
 
 class ApiRequestContext;
 class AuditLog;
@@ -33,10 +30,7 @@ public:
     QHttpServerResponse deleteSession(const ApiRequestContext &context);
 
 private:
-    bool requirePanel(const ApiRequestContext &context,
-                      std::optional<QHttpServerResponse> *error) const;
-    QHttpServerResponse validationError(const ApiRequestContext &context,
-                                        const QJsonObject &details) const;
+    QHttpServerResponse panelRequired(const ApiRequestContext &context) const;
     void recordAudit(const ApiRequestContext &context,
                      const QString &action,
                      const QString &target,

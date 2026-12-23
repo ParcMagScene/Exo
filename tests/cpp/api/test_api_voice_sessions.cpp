@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
+#include <QFile>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -322,6 +323,17 @@ void TestApiVoiceSessions::testVX01OuvrirSessionEtTicketCourt()
     QCOMPARE(server.get(sessionPath(voiceSessionId),
                         server.mobilePilotageToken).status,
              403);
+
+    // L'audit trace l'ouverture sans exposer le ticket, wsUrl ni le jeton.
+    QFile auditFile(
+        QDir(server.temp.filePath(QStringLiteral("audit")))
+            .filePath(QStringLiteral("audit.jsonl")));
+    QVERIFY(auditFile.open(QIODevice::ReadOnly));
+    const QByteArray audit = auditFile.readAll();
+    QVERIFY(audit.contains("voice.session.open"));
+    QVERIFY(!audit.contains(ticket.toUtf8()));
+    QVERIFY(!audit.contains(wsUrlText.toUtf8()));
+    QVERIFY(!audit.contains(server.panelToken.toUtf8()));
 }
 
 void TestApiVoiceSessions::testVX06ArreterSessionEtProprietaire()
@@ -507,6 +519,15 @@ void TestApiVoiceSessions::testValidationEtExpiration()
     QCOMPARE(badMode.status, 422);
     QCOMPARE(errorCode(badMode.json), QStringLiteral("validation_failed"));
     QVERIFY(errorDetails(badMode.json).contains(QStringLiteral("mode")));
+
+    // Langue non textuelle refusée (le contrat n'impose ni taille ni contenu).
+    const HttpResult badLanguage = server.post(
+        sessionsPath, server.panelToken,
+        QJsonObject{ { QStringLiteral("deviceName"), QStringLiteral("Platine") },
+                     { QStringLiteral("language"), 42 } });
+    QCOMPARE(badLanguage.status, 422);
+    QCOMPARE(errorCode(badLanguage.json), QStringLiteral("validation_failed"));
+    QVERIFY(errorDetails(badLanguage.json).contains(QStringLiteral("language")));
     QCOMPARE(server.module.voiceSessionManager()->activeSessionCount(), 0);
 
     // Valeurs par défaut : deviceName suffit.
@@ -519,14 +540,14 @@ void TestApiVoiceSessions::testValidationEtExpiration()
     QCOMPARE(created.json.value(QStringLiteral("state")).toString(),
              QStringLiteral("idle"));
 
-    // À 59 s, la session existe encore avec expiresIn = 1.
-    clock = clock.addSecs(59);
+    // À 59,5 s, la session existe encore avec expiresIn = 1.
+    clock = clock.addMSecs(59500);
     const HttpResult almost = server.get(sessionPath(sessionId), server.panelToken);
     QCOMPARE(almost.status, 200);
     QCOMPARE(almost.json.value(QStringLiteral("expiresIn")).toInt(), 1);
 
     // À 60 s, la session est expirée et la place est libérée.
-    clock = clock.addSecs(1);
+    clock = clock.addMSecs(500);
     const HttpResult expired = server.get(sessionPath(sessionId), server.panelToken);
     QCOMPARE(expired.status, 404);
     QCOMPARE(errorCode(expired.json), QStringLiteral("not_found"));

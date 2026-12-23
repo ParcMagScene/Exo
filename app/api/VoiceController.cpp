@@ -13,7 +13,6 @@
 namespace {
 
 constexpr int kMaxDeviceNameLength = 80;
-constexpr int kMaxLanguageLength = 64;
 
 QString voiceTarget(const QString &voiceSessionId)
 {
@@ -30,11 +29,14 @@ VoiceController::VoiceController(VoiceSessionManager *sessions)
 
 void VoiceController::registerRoutes(HttpRouter &router)
 {
+    HttpRouter::Options createOptions;
+    createOptions.pilotageRateLimit = true;
     router.route(QStringLiteral("/api/v1/voice/sessions"),
                  QHttpServerRequest::Method::Post, QStringLiteral("pilotage"),
                  [this](const ApiRequestContext &context) {
                      return createSession(context);
-                 });
+                 },
+                 createOptions);
     router.route(QStringLiteral("/api/v1/voice/sessions/{voiceSessionId}"),
                  QHttpServerRequest::Method::Get, QStringLiteral("pilotage"),
                  [this](const ApiRequestContext &context) {
@@ -57,25 +59,13 @@ void VoiceController::setAuditLog(AuditLog *auditLog)
     m_auditLog = auditLog;
 }
 
-bool VoiceController::requirePanel(
-    const ApiRequestContext &context,
-    std::optional<QHttpServerResponse> *error) const
+QHttpServerResponse VoiceController::panelRequired(
+    const ApiRequestContext &context) const
 {
-    if (context.identity.deviceType == QLatin1String("panel"))
-        return true;
-    if (error) {
-        *error = ApiErrors::response(
-            403, QStringLiteral("panel_required"),
-            QStringLiteral("Session micro réservée aux appareils de type panel"),
-            context.requestId);
-    }
-    return false;
-}
-
-QHttpServerResponse VoiceController::validationError(const ApiRequestContext &context,
-                                                     const QJsonObject &details) const
-{
-    return ApiErrors::validationFailed(context.requestId, details);
+    return ApiErrors::response(
+        403, QStringLiteral("panel_required"),
+        QStringLiteral("Session micro réservée aux appareils de type panel"),
+        context.requestId);
 }
 
 void VoiceController::recordAudit(const ApiRequestContext &context,
@@ -103,59 +93,51 @@ QHttpServerResponse VoiceController::createSession(const ApiRequestContext &cont
         return response;
     };
 
-    std::optional<QHttpServerResponse> panelError;
-    if (!requirePanel(context, &panelError))
-        return finish(QStringLiteral("voice"), std::move(*panelError));
+    if (context.identity.deviceType != QLatin1String("panel"))
+        return finish(QStringLiteral("voice"), panelRequired(context));
 
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(context.body, &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         QJsonObject details;
         details.insert(QStringLiteral("body"), QStringLiteral("Objet JSON attendu"));
-        return finish(QStringLiteral("voice"), validationError(context, details));
+        return finish(QStringLiteral("voice"),
+                      ApiErrors::validationFailed(context.requestId, details));
     }
 
     const QJsonObject body = document.object();
     QJsonObject details;
-    QString deviceName;
     const QJsonValue deviceNameValue = body.value(QStringLiteral("deviceName"));
     if (!body.contains(QStringLiteral("deviceName"))) {
         details.insert(QStringLiteral("deviceName"), QStringLiteral("Champ obligatoire"));
     } else if (!deviceNameValue.isString()) {
         details.insert(QStringLiteral("deviceName"), QStringLiteral("Chaîne attendue"));
     } else {
-        deviceName = deviceNameValue.toString().trimmed();
+        const QString deviceName = deviceNameValue.toString().trimmed();
         if (deviceName.isEmpty() || deviceName.size() > kMaxDeviceNameLength) {
             details.insert(QStringLiteral("deviceName"),
                            QStringLiteral("Nom d'appareil invalide (1 à 80 caractères)"));
         }
     }
 
-    QString language = QStringLiteral("fr-FR");
-    if (body.contains(QStringLiteral("language"))) {
-        const QJsonValue value = body.value(QStringLiteral("language"));
-        if (!value.isString()) {
-            details.insert(QStringLiteral("language"), QStringLiteral("Chaîne attendue"));
-        } else {
-            language = value.toString().trimmed();
-            if (language.isEmpty() || language.size() > kMaxLanguageLength) {
-                details.insert(QStringLiteral("language"),
-                               QStringLiteral("Langue invalide"));
-            }
-        }
+    if (body.contains(QStringLiteral("language"))
+        && !body.value(QStringLiteral("language")).isString()) {
+        details.insert(QStringLiteral("language"), QStringLiteral("Chaîne attendue"));
     }
 
-    QString mode = QStringLiteral("push_to_talk");
     if (body.contains(QStringLiteral("mode"))) {
-        const QJsonValue value = body.value(QStringLiteral("mode"));
-        if (!value.isString() || value.toString() != QLatin1String("push_to_talk")) {
+        const QJsonValue modeValue = body.value(QStringLiteral("mode"));
+        if (!modeValue.isString()
+            || modeValue.toString() != QLatin1String("push_to_talk")) {
             details.insert(QStringLiteral("mode"),
                            QStringLiteral("Mode invalide (push_to_talk attendu)"));
         }
     }
 
-    if (!details.isEmpty())
-        return finish(QStringLiteral("voice"), validationError(context, details));
+    if (!details.isEmpty()) {
+        return finish(QStringLiteral("voice"),
+                      ApiErrors::validationFailed(context.requestId, details));
+    }
 
     if (!m_sessions) {
         return finish(QStringLiteral("voice"),
@@ -165,20 +147,15 @@ QHttpServerResponse VoiceController::createSession(const ApiRequestContext &cont
     }
 
     const VoiceSessionManager::CreateResult result =
-        m_sessions->create(context.identity, deviceName, language, mode);
-    const QString target = voiceTarget(result.voiceSessionId);
+        m_sessions->create(context.identity);
     switch (result.outcome) {
     case VoiceSessionManager::Outcome::Created:
-        return finish(target,
+        return finish(voiceTarget(result.voiceSessionId),
                       QHttpServerResponse(result.session,
                                           QHttpServerResponse::StatusCode::Created));
     case VoiceSessionManager::Outcome::Conflict:
         return finish(QStringLiteral("voice"),
                       ApiErrors::response(409, QStringLiteral("conflict"),
-                                          result.message, context.requestId));
-    case VoiceSessionManager::Outcome::PanelRequired:
-        return finish(QStringLiteral("voice"),
-                      ApiErrors::response(403, QStringLiteral("panel_required"),
                                           result.message, context.requestId));
     case VoiceSessionManager::Outcome::Unavailable:
     default:
@@ -194,11 +171,8 @@ QHttpServerResponse VoiceController::getSession(const ApiRequestContext &context
         context.pathParams.value(QStringLiteral("voiceSessionId")).trimmed();
     if (voiceSessionId.isEmpty())
         return ApiErrors::notFound(context.requestId);
-
-    std::optional<QHttpServerResponse> panelError;
-    if (!requirePanel(context, &panelError))
-        return std::move(*panelError);
-
+    if (context.identity.deviceType != QLatin1String("panel"))
+        return panelRequired(context);
     if (!m_sessions) {
         return ApiErrors::response(503, QStringLiteral("subsystem_unavailable"),
                                    QStringLiteral("Service des sessions micro indisponible"),
@@ -223,9 +197,8 @@ QHttpServerResponse VoiceController::deleteSession(const ApiRequestContext &cont
         return response;
     };
 
-    std::optional<QHttpServerResponse> panelError;
-    if (!requirePanel(context, &panelError))
-        return finish(std::move(*panelError));
+    if (context.identity.deviceType != QLatin1String("panel"))
+        return finish(panelRequired(context));
 
     if (voiceSessionId.isEmpty() || !m_sessions)
         return finish(ApiErrors::notFound(context.requestId));

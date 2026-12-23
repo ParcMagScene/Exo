@@ -5,40 +5,20 @@
 #include <QByteArray>
 #include <QLatin1Char>
 #include <QRandomGenerator>
-#include <QTimer>
 #include <QUrlQuery>
 
 #include <utility>
 
-namespace {
-constexpr int kPurgeIntervalMs = 1000;
-}
-
 VoiceSessionManager::VoiceSessionManager(WsTicketStore *ticketStore, QObject *parent)
     : QObject(parent)
     , m_ticketStore(ticketStore)
-    , m_purgeTimer(new QTimer(this))
 {
-    m_purgeTimer->setInterval(kPurgeIntervalMs);
-    connect(m_purgeTimer, &QTimer::timeout, this, [this]() { purgeExpired(); });
-}
-
-VoiceSessionManager::~VoiceSessionManager()
-{
-    stop();
 }
 
 void VoiceSessionManager::setPublicBaseUrl(const QUrl &baseUrl)
 {
     if (baseUrl.isValid() && !baseUrl.isEmpty())
         m_publicBaseUrl = baseUrl;
-}
-
-void VoiceSessionManager::setTtlSeconds(int seconds)
-{
-    if (seconds < 1 || seconds > kMaxTtlSeconds)
-        return;
-    m_ttlSeconds = seconds;
 }
 
 void VoiceSessionManager::setClock(std::function<QDateTime()> clock)
@@ -51,18 +31,6 @@ QDateTime VoiceSessionManager::now() const
     if (m_clock)
         return m_clock().toUTC();
     return QDateTime::currentDateTimeUtc();
-}
-
-void VoiceSessionManager::start()
-{
-    if (!m_purgeTimer->isActive())
-        m_purgeTimer->start();
-}
-
-void VoiceSessionManager::stop()
-{
-    m_purgeTimer->stop();
-    m_sessions.clear();
 }
 
 QString VoiceSessionManager::generateSessionId() const
@@ -84,16 +52,11 @@ QString VoiceSessionManager::generateSessionId() const
 QString VoiceSessionManager::buildWsUrl(const QString &ticket) const
 {
     QUrl base = m_publicBaseUrl;
-    if (!base.isValid() || base.isEmpty() || base.scheme().isEmpty()
-        || base.host().isEmpty()) {
+    if (!base.isValid() || base.host().isEmpty())
         base = QUrl(QStringLiteral("https://exo.hal9000.local"));
-    }
-    const QString scheme = base.scheme().toLower();
-    if (scheme == QLatin1String("https"))
-        base.setScheme(QStringLiteral("wss"));
-    else if (scheme == QLatin1String("http"))
+    if (base.scheme() == QLatin1String("http"))
         base.setScheme(QStringLiteral("ws"));
-    else if (scheme != QLatin1String("wss") && scheme != QLatin1String("ws"))
+    else
         base.setScheme(QStringLiteral("wss"));
 
     QString path = base.path();
@@ -138,9 +101,8 @@ void VoiceSessionManager::purgeExpired() const
 {
     const QDateTime current = now();
     for (auto it = m_sessions.begin(); it != m_sessions.end();) {
-        const Session &session = it.value();
-        if (!session.expiresAt.isValid()
-            || current >= session.expiresAt.toUTC()) {
+        if (!it.value().expiresAt.isValid()
+            || current >= it.value().expiresAt.toUTC()) {
             it = m_sessions.erase(it);
         } else {
             ++it;
@@ -149,21 +111,13 @@ void VoiceSessionManager::purgeExpired() const
 }
 
 VoiceSessionManager::CreateResult VoiceSessionManager::create(
-    const ApiAuth::Identity &identity,
-    const QString &deviceName,
-    const QString &language,
-    const QString &mode)
+    const ApiAuth::Identity &identity)
 {
     purgeExpired();
 
     CreateResult result;
-    if (!identity.isValid() || identity.role.isEmpty()) {
+    if (!identity.isValid()) {
         result.message = QStringLiteral("Identité invalide pour la session micro");
-        return result;
-    }
-    if (identity.deviceType != QLatin1String("panel")) {
-        result.outcome = Outcome::PanelRequired;
-        result.message = QStringLiteral("Session micro réservée aux appareils de type panel");
         return result;
     }
 
@@ -183,32 +137,23 @@ VoiceSessionManager::CreateResult VoiceSessionManager::create(
 
     const QString sessionId = generateSessionId();
     const WsTicketStore::IssueResult issued =
-        m_ticketStore->issueVoice(identity, sessionId, m_ttlSeconds);
+        m_ticketStore->issueVoice(identity, sessionId, kTtlSeconds);
     if (!issued.ok) {
         result.message = QStringLiteral("Génération du ticket voix impossible");
         return result;
     }
 
-    const QDateTime createdAt = now();
     Session session;
-    session.voiceSessionId = sessionId;
     session.tokenId = identity.tokenId;
     session.panelKey = panelKey;
-    session.deviceName = deviceName.trimmed();
-    session.language = language;
-    session.mode = mode;
     session.state = QStringLiteral("idle");
     session.wsUrl = buildWsUrl(issued.ticket);
-    session.createdAt = createdAt;
-    session.expiresAt = createdAt.addSecs(m_ttlSeconds);
+    session.expiresAt = now().addSecs(kTtlSeconds);
     m_sessions.insert(sessionId, session);
 
     result.outcome = Outcome::Created;
     result.voiceSessionId = sessionId;
-    result.ticket = issued.ticket;
-    result.wsUrl = session.wsUrl;
-    result.expiresIn = m_ttlSeconds;
-    result.session = sessionToJson(sessionId, session, m_ttlSeconds);
+    result.session = sessionToJson(sessionId, session, kTtlSeconds);
     return result;
 }
 
@@ -229,13 +174,14 @@ QJsonObject VoiceSessionManager::sessionJson(const QString &voiceSessionId,
     if (session.tokenId != tokenId)
         return QJsonObject();
 
-    const qint64 remaining = now().secsTo(session.expiresAt.toUTC());
-    if (remaining <= 0)
+    const qint64 remainingMs = now().msecsTo(session.expiresAt.toUTC());
+    if (remainingMs <= 0)
         return QJsonObject();
+    const int expiresIn = static_cast<int>(qBound<qint64>(
+        qint64(1), remainingMs / 1000, qint64(kTtlSeconds)));
     if (found)
         *found = true;
-    return sessionToJson(voiceSessionId, session,
-                         static_cast<int>(qMin<qint64>(remaining, m_ttlSeconds)));
+    return sessionToJson(voiceSessionId, session, expiresIn);
 }
 
 bool VoiceSessionManager::close(const QString &voiceSessionId,
