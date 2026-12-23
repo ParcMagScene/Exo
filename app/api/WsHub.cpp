@@ -104,20 +104,26 @@ QString layoutKey(const QJsonObject &layout)
         + QString::number(layout.value(QStringLiteral("revision")).toInt());
 }
 
-// Lit le mode d'un événement mode.changed valide. Retourne false si le
-// type, la valeur ou la longueur sont invalides.
+// Nettoie un mode texte. Retourne false si la valeur n'est pas une chaîne
+// ou dépasse la longueur maximale. Une chaîne vide reste valide ici.
+bool normalizeMode(const QJsonValue &value, QString *mode)
+{
+    if (!value.isString())
+        return false;
+    const QString text = value.toString().trimmed();
+    if (text.size() > kMaxModeLength)
+        return false;
+    *mode = text;
+    return true;
+}
+
+// Lit le mode d'un événement mode.changed valide.
 bool parseModeChange(const EventBus::Event &event, QString *mode)
 {
     if (event.type != QLatin1String("mode.changed"))
         return false;
-    const QJsonValue value = event.data.value(QStringLiteral("mode"));
-    if (!value.isString())
-        return false;
-    const QString candidate = value.toString().trimmed();
-    if (candidate.isEmpty() || candidate.size() > kMaxModeLength)
-        return false;
-    *mode = candidate;
-    return true;
+    return normalizeMode(event.data.value(QStringLiteral("mode")), mode)
+        && !mode->isEmpty();
 }
 
 // Clé de livraison ciblée d'un écran : jeton et mode de la session.
@@ -699,19 +705,12 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
     }
 
     QString mode;
-    if (message.contains(QStringLiteral("mode"))
-        && !message.value(QStringLiteral("mode")).isNull()) {
-        const QJsonValue value = message.value(QStringLiteral("mode"));
-        if (!value.isString()) {
-            invalidMessage(session, QStringLiteral("mode invalide : chaîne attendue"));
-            return;
-        }
-        mode = value.toString().trimmed();
-        if (mode.size() > kMaxModeLength) {
-            invalidMessage(session,
-                          QStringLiteral("mode invalide : 32 caractères maximum"));
-            return;
-        }
+    const QJsonValue modeValue = message.value(QStringLiteral("mode"));
+    if (!modeValue.isUndefined() && !modeValue.isNull()
+        && !normalizeMode(modeValue, &mode)) {
+        invalidMessage(session,
+                       QStringLiteral("mode invalide : chaîne de 32 caractères maximum"));
+        return;
     }
 
     session.topics = topics;
@@ -749,6 +748,9 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
     const EventBus::ReplayResult replay = m_eventBus->replaySince(since);
     if (replay.complete) {
         for (const EventBus::Event &event : replay.events) {
+            QString replayedMode;
+            if (parseModeChange(event, &replayedMode))
+                session.mode = replayedMode;
             if (!event.targetKey.isEmpty()
                 && event.targetKey
                     != layoutTargetKey(session.identity.tokenId, session.mode))

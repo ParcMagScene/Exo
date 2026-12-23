@@ -184,7 +184,9 @@ struct WsClient {
         return waitFor([this]() { return connected; }, 3000);
     }
 
-    void sendHello(const QStringList &topics, const QString &mode = QString())
+    void sendHello(const QStringList &topics,
+                   const QString &mode = QString(),
+                   qint64 since = -1)
     {
         QJsonArray array;
         for (const QString &topic : topics)
@@ -194,6 +196,8 @@ struct WsClient {
         hello.insert(QStringLiteral("topics"), array);
         if (!mode.isEmpty())
             hello.insert(QStringLiteral("mode"), mode);
+        if (since >= 0)
+            hello.insert(QStringLiteral("since"), since);
         socket.sendTextMessage(
             QString::fromUtf8(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
     }
@@ -1318,12 +1322,24 @@ void TestApiLayouts::testUI09ChangementMode()
             .toObject();
     };
     auto pushedLayout = [](WsClient &client) {
-        return client.allOfType(QStringLiteral("ui.layout"))
-            .last()
+        const QList<QJsonObject> events = client.allOfType(QStringLiteral("ui.layout"));
+        if (events.isEmpty())
+            return QJsonObject();
+        return events.last()
             .value(QStringLiteral("data"))
             .toObject()
             .value(QStringLiteral("layout"))
             .toObject();
+    };
+    auto waitPushedLayout = [&pushedLayout](WsClient &client,
+                                            const QString &layoutId,
+                                            int revision = 0) {
+        return waitFor([&pushedLayout, &client, layoutId, revision]() {
+            const QJsonObject layout = pushedLayout(client);
+            return layout.value(QStringLiteral("layoutId")).toString() == layoutId
+                && (revision == 0
+                    || layout.value(QStringLiteral("revision")).toInt() == revision);
+        });
     };
 
     // Platine en mode nuit : snapshot de l'écran de mode.
@@ -1373,18 +1389,8 @@ void TestApiLayouts::testUI09ChangementMode()
     // Passage en mode nuit : les deux sessions de la platine reçoivent
     // l'écran de mode avec le nouveau mode de session.
     publishMode(QStringLiteral("nuit"), QStringLiteral("maison"));
-    QVERIFY(waitFor([&platine, &pushedLayout, &nightId]() {
-        return !platine.allOfType(QStringLiteral("ui.layout")).isEmpty()
-            && pushedLayout(platine).value(QStringLiteral("layoutId")).toString()
-                == nightId;
-    }));
-    QVERIFY(waitFor([&platineSansMode]() {
-        return platineSansMode.countOfType(QStringLiteral("ui.layout")) >= 1;
-    }));
-    QCOMPARE(pushedLayout(platineSansMode)
-                 .value(QStringLiteral("layoutId"))
-                 .toString(),
-             nightId);
+    QVERIFY(waitPushedLayout(platine, nightId));
+    QVERIFY(waitPushedLayout(platineSansMode, nightId));
     QVERIFY(waitFor([&platine]() {
         return platine.countOfType(QStringLiteral("mode.changed")) >= 1;
     }));
@@ -1400,46 +1406,34 @@ void TestApiLayouts::testUI09ChangementMode()
     QJsonObject update;
     update.insert(QStringLiteral("revision"), 1);
     update.insert(QStringLiteral("name"), QStringLiteral("Platine nuit révisée"));
-    const HttpResult updated =
-        server.patch(layoutPath(nightId), server.adminToken, update);
-    QCOMPARE(updated.status, 200);
-    QVERIFY(waitFor([&platine, &pushedLayout, &nightId]() {
-        const QJsonObject layout = pushedLayout(platine);
-        return layout.value(QStringLiteral("layoutId")).toString() == nightId
-            && layout.value(QStringLiteral("revision")).toInt() == 2;
-    }));
-    QVERIFY(waitFor([&platineSansMode, &pushedLayout, &nightId]() {
-        const QJsonObject layout = pushedLayout(platineSansMode);
-        return layout.value(QStringLiteral("layoutId")).toString() == nightId
-            && layout.value(QStringLiteral("revision")).toInt() == 2;
-    }));
+    QCOMPARE(server.patch(layoutPath(nightId), server.adminToken, update).status, 200);
+    QVERIFY(waitPushedLayout(platine, nightId, 2));
+    QVERIFY(waitPushedLayout(platineSansMode, nightId, 2));
     QTest::qWait(100);
     QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
 
     // Retour en mode maison : les deux sessions reviennent au défaut.
+    const qint64 beforeMode = server.module.eventBus()->lastSeq();
     publishMode(QStringLiteral("maison"), QStringLiteral("nuit"));
-    QVERIFY(waitFor([&platine, &pushedLayout, &defaultId]() {
-        return pushedLayout(platine).value(QStringLiteral("layoutId")).toString()
-            == defaultId;
-    }));
-    QVERIFY(waitFor([&platineSansMode, &pushedLayout, &defaultId]() {
-        return pushedLayout(platineSansMode)
-                   .value(QStringLiteral("layoutId"))
-                   .toString()
-            == defaultId;
-    }));
-    QVERIFY(waitFor([&platine]() {
-        return platine.countOfType(QStringLiteral("mode.changed")) >= 2;
-    }));
-    QVERIFY(waitFor([&bureau]() {
-        return bureau.countOfType(QStringLiteral("mode.changed")) >= 2;
-    }));
-    QTest::qWait(100);
+    QVERIFY(waitPushedLayout(platine, defaultId));
+    QVERIFY(waitPushedLayout(platineSansMode, defaultId));
     QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+
+    // Rejeu since : mode.changed met à jour le mode de la session, puis le
+    // ui.layout ciblé pour le nouveau mode est livré.
+    publishMode(QStringLiteral("nuit"), QStringLiteral("maison"));
+    WsClient reprise;
+    const QString repriseTicket = server.wsTicket(server.pilotageToken);
+    QVERIFY(!repriseTicket.isEmpty());
+    QVERIFY(reprise.open(server.port, repriseTicket));
+    reprise.sendHello({ QStringLiteral("ui.layout") }, QString(), beforeMode);
+    QVERIFY(waitPushedLayout(reprise, nightId));
+    QCOMPARE(reprise.countOfType(QStringLiteral("snapshot")), 0);
 
     platine.socket.close();
     platineSansMode.socket.close();
     bureau.socket.close();
+    reprise.socket.close();
 }
 
 // UI-10 : un écran qui contient une action supprimée ou invalide reste

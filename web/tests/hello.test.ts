@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeModeOf, buildHelloMessage, HELLO_TOPICS } from '../src/api/hello.ts';
+import { buildHelloMessage, HELLO_TOPICS } from '../src/api/hello.ts';
 
 test('hello envoie le mode actif et les sujets', () => {
   const hello = buildHelloMessage(HELLO_TOPICS, null, 'nuit');
@@ -10,23 +10,17 @@ test('hello envoie le mode actif et les sujets', () => {
   assert.equal('since' in hello, false);
 });
 
-test('hello omet le mode absent ou vide', () => {
-  assert.equal('mode' in buildHelloMessage(HELLO_TOPICS, 42, null), false);
-  assert.equal('mode' in buildHelloMessage(HELLO_TOPICS, 42, '   '), false);
-  const hello = buildHelloMessage(HELLO_TOPICS, 42, '');
-  assert.equal(hello.since, 42);
+test('hello omet le mode absent, vide ou trop long', () => {
+  for (const mode of [undefined, null, '', '   ', 'x'.repeat(33)]) {
+    const hello = buildHelloMessage(HELLO_TOPICS, 42, mode);
+    assert.equal('mode' in hello, false);
+    assert.equal(hello.since, 42);
+  }
+  assert.equal(buildHelloMessage(HELLO_TOPICS, null, 'x'.repeat(32)).mode, 'x'.repeat(32));
 });
 
 test('hello garde since et nettoie le mode', () => {
   const hello = buildHelloMessage(HELLO_TOPICS, 1400, '  nuit  ');
   assert.equal(hello.since, 1400);
   assert.equal(hello.mode, 'nuit');
-});
-
-test('activeModeOf lit le mode actif du magasin', () => {
-  assert.equal(activeModeOf({ data: { mode: { mode: 'nuit' } } }), 'nuit');
-  assert.equal(activeModeOf({ data: { mode: { mode: '  maison ' } } }), 'maison');
-  assert.equal(activeModeOf({ data: { mode: null } }), null);
-  assert.equal(activeModeOf({ data: { mode: { mode: '  ' } } }), null);
-  assert.equal(activeModeOf(null), null);
 });

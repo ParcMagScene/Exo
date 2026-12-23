@@ -1,5 +1,5 @@
 import { requestWsTicket, SessionExpiredError } from './auth';
-import { activeModeOf, buildHelloMessage, HELLO_TOPICS } from './hello';
+import { buildHelloMessage, HELLO_TOPICS } from './hello';
 import { ApiError, type WsTicket } from './http';
 import type { ServerEvent, ServerSnapshot, StateStore } from '../store/state';
 
@@ -155,7 +155,7 @@ export class LiveConnection {
     const hello = buildHelloMessage(
       HELLO_TOPICS,
       since,
-      activeModeOf(this.store.getState()),
+      this.store.getState().data.mode?.mode,
     );
     this.ackId = `hello-${++this.ackCounter}`;
     try {
