@@ -285,12 +285,16 @@ int main(int argc, char *argv[])
     }
     // API assistant (T-26) : brancher sur l'AssistantManager existant.
     AssistantBackend assistantBackend;
-    assistantBackend.send = [&assistantManager](const QString &text) {
-        if (!assistantManager.isInitialized())
-            return false;
-        assistantManager.sendMessage(text);
-        return true;
-    };
+    assistantBackend.sendWithOptions =
+        [&assistantManager](const QString &text, bool localVoice) {
+            if (!assistantManager.isInitialized())
+                return false;
+            if (localVoice)
+                assistantManager.sendMessage(text);
+            else
+                assistantManager.sendMessageFromVoiceWebSocket(text);
+            return true;
+        };
     QObject::connect(&assistantManager, &AssistantManager::claudeResponseReceived,
                      &assistantBackend, &AssistantBackend::responseReceived);
     QObject::connect(&assistantManager, &AssistantManager::errorOccurred,

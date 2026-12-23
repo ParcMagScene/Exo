@@ -272,10 +272,23 @@ AudioDeviceManager* AssistantManager::audioDeviceManager() const
 
 void AssistantManager::sendMessage(const QString &message)
 {
+    sendMessageInternal(message, true);
+}
+
+void AssistantManager::sendMessageFromVoiceWebSocket(const QString &message)
+{
+    sendMessageInternal(message, false);
+}
+
+void AssistantManager::sendMessageInternal(const QString &message,
+                                           bool localVoiceEnabled)
+{
+    m_localVoiceEnabled = localVoiceEnabled;
     if (m_messageRouter) m_messageRouter->routeMessage(message);
     if (!m_claudeApi) {
         hWarning(exoAssistant) << "sendMessage: Claude API NULL!";
         emit errorOccurred("Claude API non disponible");
+        m_localVoiceEnabled = true;
         return;
     }
 
@@ -341,7 +354,7 @@ bool AssistantManager::tryFastPath(const QString &message)
         return false;
     }
 
-    if (m_voicePipeline) {
+    if (m_localVoiceEnabled && m_voicePipeline) {
         m_voicePipeline->speakSentence(response);
     }
 
@@ -351,6 +364,7 @@ bool AssistantManager::tryFastPath(const QString &message)
         m_memoryManager->addConversation(m_lastUserMessage, response);
         m_lastUserMessage.clear();
     }
+    m_localVoiceEnabled = true;
 
     return true;
 }
@@ -482,7 +496,7 @@ void AssistantManager::onError(const QString &error)
     if (m_errorManager) m_errorManager->handleError(error);
     emit errorOccurred(error);
     // Énoncer vocalement les erreurs Claude « actionnables » pour l'utilisateur
-    if (m_voicePipeline) {
+    if (m_localVoiceEnabled && m_voicePipeline) {
         static const QStringList userActionablePrefixes = {
             QStringLiteral("Crédits Anthropic épuisés"),
             QStringLiteral("Clé API Claude invalide"),
@@ -496,6 +510,7 @@ void AssistantManager::onError(const QString &error)
             }
         }
     }
+    m_localVoiceEnabled = true;
 }
 
 void AssistantManager::sendWelcomeMessage()
@@ -555,6 +570,14 @@ void AssistantManager::onClaudeResponse(const QString &response)
         }
         m_lastUserMessage.clear();
     }
+    m_localVoiceEnabled = true;
+}
+
+void AssistantManager::onSentenceReady(const QString &sentence)
+{
+    if (!m_localVoiceEnabled || !m_voicePipeline || sentence.trimmed().isEmpty())
+        return;
+    m_voicePipeline->speakSentence(sentence);
 }
 
 void AssistantManager::onSpeechTranscribed(const QString &transcription)

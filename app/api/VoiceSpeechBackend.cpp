@@ -438,7 +438,7 @@ void VoiceSpeechBackend::onSttError(const QString &message)
 bool VoiceSpeechBackend::askAssistant(const QString &voiceSessionId,
                                       const QString &text)
 {
-    if (!m_started || !m_assistant || !m_assistant->send)
+    if (!m_started || !m_assistant || !m_assistant->isAvailable())
         return false;
     AssistantRequest request;
     request.voiceSessionId = voiceSessionId;
@@ -453,13 +453,13 @@ bool VoiceSpeechBackend::askAssistant(const QString &voiceSessionId,
 void VoiceSpeechBackend::dispatchNextAssistant()
 {
     if (!m_started || m_assistantBusy || m_assistantQueue.isEmpty()
-        || !m_assistant || !m_assistant->send) {
+        || !m_assistant || !m_assistant->isAvailable()) {
         return;
     }
     m_activeAssistant = m_assistantQueue.dequeue();
     m_assistantBusy = true;
     if (!m_assistant->request(m_activeAssistant.conversationId,
-                              m_activeAssistant.text)) {
+                              m_activeAssistant.text, false)) {
         const AssistantRequest failed = m_activeAssistant;
         m_activeAssistant = {};
         m_assistantBusy = false;

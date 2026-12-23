@@ -63,9 +63,7 @@ void AssistantConnectionBinder::bindSetupConnections(AssistantManager *manager,
 
     if (claudeApi && voicePipeline) {
         QObject::connect(claudeApi, &ClaudeAPI::sentenceReady,
-                         voicePipeline, [voicePipeline](const QString &sentence) {
-                             voicePipeline->speakSentence(sentence);
-                         });
+                         manager, &AssistantManager::onSentenceReady);
         hAssistant() << "Connexion Claude sentenceReady -> VoicePipeline établie";
     }
 

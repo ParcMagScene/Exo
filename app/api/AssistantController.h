@@ -39,11 +39,18 @@ public:
     // Le backend n'appelle send qu'une fois à la fois.
     std::function<bool(const QString &text)> send;
 
+    // Variante qui indique si l'assistant peut faire parler VoicePipeline
+    // en local. Prioritaire sur send quand elle est définie.
+    std::function<bool(const QString &text, bool localVoice)> sendWithOptions;
+
+    bool isAvailable() const { return send || sendWithOptions; }
+
     // Soumet une demande. Les demandes de l'API texte et de la voix sont
     // sérialisées ici et chaque réponse porte l'identifiant de sa demande.
-    bool request(const QString &requestId, const QString &text)
+    bool request(const QString &requestId, const QString &text,
+                 bool localVoice = true)
     {
-        if (requestId.isEmpty() || !send)
+        if (requestId.isEmpty() || !isAvailable())
             return false;
         if (m_busy && m_active.requestId == requestId)
             return false;
@@ -51,7 +58,7 @@ public:
             if (m_queue.at(index).requestId == requestId)
                 return false;
         }
-        m_queue.enqueue(PendingRequest{ requestId, text });
+        m_queue.enqueue(PendingRequest{ requestId, text, localVoice });
         scheduleDispatch();
         return true;
     }
@@ -83,6 +90,7 @@ private:
     struct PendingRequest {
         QString requestId;
         QString text;
+        bool localVoice = true;
     };
 
     void scheduleDispatch()
@@ -103,7 +111,9 @@ private:
         m_active = m_queue.dequeue();
         m_busy = true;
         const QString requestId = m_active.requestId;
-        const bool accepted = send ? send(m_active.text) : false;
+        const bool accepted = sendWithOptions
+            ? sendWithOptions(m_active.text, m_active.localVoice)
+            : (send ? send(m_active.text) : false);
         // Une réponse ou une erreur peut arriver pendant send().
         if (!m_busy || m_active.requestId != requestId)
             return;

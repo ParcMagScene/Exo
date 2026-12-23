@@ -256,6 +256,7 @@ private:
 struct FakeAssistant {
     AssistantBackend backend;
     QStringList messages;
+    QVector<bool> localVoiceFlags;
     QString answer = QStringLiteral("C'est fait.");
     QString errorMessage = QStringLiteral("Assistant en panne");
     bool errorMode = false;
@@ -263,8 +264,9 @@ struct FakeAssistant {
 
     FakeAssistant()
     {
-        backend.send = [this](const QString &text) {
+        backend.sendWithOptions = [this](const QString &text, bool localVoice) {
             messages.append(text);
+            localVoiceFlags.append(localVoice);
             if (reject)
                 return false;
             QTimer::singleShot(5, &backend, [this]() {
@@ -323,6 +325,7 @@ private slots:
     void testTtsError();
     void testSttError();
     void testInvalidOpusError();
+    void testVoiceAskDisablesLocalPipelineVoice();
 };
 
 void TestApiVoiceBackend::testOpusDecodeAssistantAndTtsWav()
@@ -465,6 +468,29 @@ void TestApiVoiceBackend::testInvalidOpusError()
     QCOMPARE(errorSpy.at(0).at(1).toString(), QStringLiteral("internal_error"));
     QVERIFY(!errorSpy.at(0).at(2).toString().isEmpty());
     QVERIFY(finalSpy.isEmpty());
+}
+
+// Une demande du WebSocket voix indique localVoice=false à l'assistant ;
+// une demande texte normale garde la voix locale (localVoice=true).
+void TestApiVoiceBackend::testVoiceAskDisablesLocalPipelineVoice()
+{
+    VoiceBackendEnv env;
+    QVERIFY(env.start());
+
+    QSignalSpy replySpy(&env.bridge, &SpeechBridge::replyReceived);
+    QVERIFY(env.bridge.askAssistant(QStringLiteral("vs-voice"),
+                                    QStringLiteral("Bonjour")));
+    QVERIFY(waitFor([&]() { return replySpy.count() == 1; }));
+    QCOMPARE(env.assistant.localVoiceFlags.size(), 1);
+    QCOMPARE(env.assistant.localVoiceFlags.at(0), false);
+
+    QSignalSpy apiSpy(&env.assistant.backend, &AssistantBackend::requestAnswered);
+    QVERIFY(env.assistant.backend.request(QStringLiteral("api-1"),
+                                          QStringLiteral("Question API")));
+    QVERIFY(waitFor([&]() { return apiSpy.count() == 1; }));
+    QCOMPARE(env.assistant.localVoiceFlags.size(), 2);
+    QCOMPARE(env.assistant.localVoiceFlags.at(0), false);
+    QCOMPARE(env.assistant.localVoiceFlags.at(1), true);
 }
 
 QTEST_MAIN(TestApiVoiceBackend)

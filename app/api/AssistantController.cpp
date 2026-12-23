@@ -138,7 +138,7 @@ QHttpServerResponse AssistantController::ask(const ApiRequestContext &context)
                                  AuditLog::errorCodeFromResponseBody(response.data()));
         return response;
     };
-    if (!m_backend || !m_backend->send || !m_commandManager)
+    if (!m_backend || !m_backend->isAvailable() || !m_commandManager)
         return audit(unavailable());
 
     return audit(executeIdempotent(context, [this, &context, &unavailable]() {

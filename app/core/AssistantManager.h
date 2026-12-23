@@ -62,6 +62,7 @@ public:
     // Méthodes publiques
     Q_INVOKABLE bool initializeWithConfig(const QString &configPath = "config/assistant.conf");
     Q_INVOKABLE void sendMessage(const QString &message);
+    void sendMessageFromVoiceWebSocket(const QString &message);
     Q_INVOKABLE void sendManualQuery(const QString &text);
     Q_INVOKABLE void testTTS(const QString &text);
     Q_INVOKABLE void startListening();
@@ -142,10 +143,12 @@ private:
     friend class AssistantConnectionBinder;
 
     void initializeComponents();
+    void sendMessageInternal(const QString &message, bool localVoiceEnabled);
     void setupConnections();
     void exposeToQml();
     void sendWelcomeMessage();
     void onSpeechTranscribed(const QString &transcription);
+    void onSentenceReady(const QString &sentence);
 
     // v26.3: Fast-path — bypass Claude for simple intents
     bool tryFastPath(const QString &message);
@@ -155,6 +158,7 @@ private:
     bool m_isInitialized;
     QString m_lastUserMessage;
     QString m_currentTraceId;
+    bool m_localVoiceEnabled = true;
     
     // Composants
 // Ajout du LifecycleManager
