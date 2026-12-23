@@ -549,8 +549,9 @@ class TestEchoService:
     def setup_method(self):
         self.svc = EchoService()
 
-    def test_list_devices_empty(self):
-        devices = self.svc.list_devices()
+    @pytest.mark.asyncio
+    async def test_list_devices_empty(self):
+        devices = await self.svc.list_devices()
         assert isinstance(devices, list)
 
     @pytest.mark.asyncio
@@ -562,6 +563,142 @@ class TestEchoService:
     async def test_apply_command_unknown(self):
         result = await self.svc.apply_command("echo:x", "unknown_cmd")
         assert result["ok"] is False
+
+    @pytest.mark.asyncio
+    async def test_home_assistant_alexa_media(self, monkeypatch, tmp_path):
+        import domotique.echo_service as echo_module
+
+        cfg = tmp_path / "echo_devices.json"
+        cfg.write_text(json.dumps({"devices": [
+            {"id": "AA:BB:CC:DD:EE:01", "name": "Echo Salon", "ip": "192.168.1.12"},
+            {"id": "AA:BB:CC:DD:EE:02", "name": "Echo Cuisine", "ip": "192.168.1.13"},
+        ]}), encoding="utf-8")
+        monkeypatch.setattr(echo_module, "ECHO_DEVICES_FILE", cfg)
+        monkeypatch.setenv("EXO_HA_URL", "http://ha.test:8123")
+        monkeypatch.setenv("EXO_HA_TOKEN", "test-token")
+        monkeypatch.delenv("HA_URL", raising=False)
+        monkeypatch.delenv("HA_TOKEN", raising=False)
+
+        svc = EchoService()
+        assert svc.configured is True
+        assert svc.backend == "home_assistant"
+
+        salon_state = {
+            "entity_id": "media_player.echo_salon",
+            "state": "in_progress",
+            "attributes": {
+                "friendly_name": "Echo Salon",
+                "volume_level": 0.30,
+                "is_volume_muted": False,
+            },
+        }
+        cuisine_state = {
+            "entity_id": "media_player.echo_cuisine",
+            "state": "unavailable",
+            "attributes": {"friendly_name": "Echo Cuisine"},
+        }
+        responses = {"states": [salon_state, cuisine_state]}
+        calls = []
+
+        async def fake_request(method, endpoint, data=None):
+            calls.append((method, endpoint, data))
+            if method == "GET" and endpoint == "states":
+                return responses["states"]
+            if method == "POST":
+                return []
+            return None
+
+        monkeypatch.setattr(svc, "_ha_request", fake_request)
+
+        devices = await svc.list_devices()
+        assert len(devices) == 2
+        salon = next(d for d in devices if d["id_origin"] == "echo:AA:BB:CC:DD:EE:01")
+        assert salon["online"] is True
+        assert salon["state"] == {"on": True, "volume": 30, "mute": False}
+        cuisine = next(d for d in devices if d["id_origin"] == "echo:AA:BB:CC:DD:EE:02")
+        assert cuisine["online"] is False
+
+        state = await svc.get_state("echo:AA:BB:CC:DD:EE:01")
+        assert state["state"]["volume"] == 30
+        assert await svc.get_state("echo:inconnu") is None
+
+        calls.clear()
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:01", {"volume": 25})
+        assert result["ok"] is True
+        assert calls == [
+            ("GET", "states", None),
+            ("POST", "services/media_player/volume_set",
+             {"entity_id": "media_player.echo_salon", "volume_level": 0.25}),
+        ]
+
+        calls.clear()
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:01", {"mute": True})
+        assert result["ok"] is True
+        assert calls == [
+            ("GET", "states", None),
+            ("POST", "services/media_player/volume_mute",
+             {"entity_id": "media_player.echo_salon", "is_volume_muted": True}),
+        ]
+
+        calls.clear()
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:01", {"volume": "bad"})
+        assert result == {"ok": False, "error": "Volume invalide"}
+        assert calls == []
+
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:02", {"volume": 30})
+        assert result == {"ok": False, "error": "Appareil injoignable"}
+
+        calls.clear()
+        result = await svc.send_tts("echo:AA:BB:CC:DD:EE:01", "Bonjour")
+        assert result == {"ok": True, "spoken": "Bonjour"}
+        assert calls == [
+            ("GET", "states", None),
+            ("POST", "notify/alexa_media", {
+                "message": "Bonjour",
+                "target": ["media_player.echo_salon"],
+                "data": {"type": "tts"},
+            }),
+        ]
+
+        calls.clear()
+        result = await svc.send_tts("echo:AA:BB:CC:DD:EE:01", "   ")
+        assert result == {"ok": False, "error": "Texte vide"}
+        assert calls == []
+
+        result = await svc.send_tts("echo:AA:BB:CC:DD:EE:02", "Bonjour")
+        assert result == {"ok": False, "error": "Appareil injoignable"}
+
+        # Entite absente de HA : appareil hors ligne, commande refusee.
+        responses["states"] = []
+        devices = await svc.list_devices()
+        assert all(d["online"] is False for d in devices)
+        result = await svc.send_tts("echo:AA:BB:CC:DD:EE:01", "Bonjour")
+        assert result == {"ok": False, "error": "Appareil introuvable dans Home Assistant"}
+
+        # HA injoignable.
+        responses["states"] = None
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:01", {"volume": 30})
+        assert result == {"ok": False, "error": "Home Assistant injoignable"}
+
+    @pytest.mark.asyncio
+    async def test_no_home_assistant(self, monkeypatch, tmp_path):
+        import domotique.echo_service as echo_module
+
+        cfg = tmp_path / "echo_devices.json"
+        cfg.write_text(json.dumps({"devices": [
+            {"id": "AA:BB:CC:DD:EE:01", "name": "Echo Salon", "ip": "192.168.1.12"},
+        ]}), encoding="utf-8")
+        monkeypatch.setattr(echo_module, "ECHO_DEVICES_FILE", cfg)
+        for key in ("EXO_HA_URL", "EXO_HA_TOKEN", "HA_URL", "HA_TOKEN"):
+            monkeypatch.delenv(key, raising=False)
+
+        svc = EchoService()
+        assert svc.configured is False
+        assert svc.backend == "stub"
+        result = await svc.set_state("echo:AA:BB:CC:DD:EE:01", {"volume": 30})
+        assert result == {"ok": False, "error": "Home Assistant non configuré"}
+        result = await svc.send_tts("echo:AA:BB:CC:DD:EE:01", "Bonjour")
+        assert result == {"ok": False, "error": "Home Assistant non configuré"}
 
 
 # ═══════════════════════════════════════════════════════
