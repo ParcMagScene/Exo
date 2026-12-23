@@ -2247,4 +2247,41 @@ set_tests_properties(test_api_voice_ws PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )
 
+# -- Backend voix de production (T-33) : faux serveurs STT/TTS locaux,
+#    faux AssistantBackend, décodage Opus, réponse WAV et erreurs.
+add_executable(test_api_voice_backend
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_voice_backend.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSpeechBackend.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSpeechBackend.h
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.h
+    ${CMAKE_SOURCE_DIR}/app/api/SpeechBridge.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/SpeechBridge.h
+    ${CMAKE_SOURCE_DIR}/app/api/AssistantController.h
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioProfiler.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAnomalyDetector.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAutoCorrector.cpp
+)
+target_include_directories(test_api_voice_backend PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/audio
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+if(ENABLE_RTAUDIO)
+    target_sources(test_api_voice_backend PRIVATE ${CMAKE_SOURCE_DIR}/app/audio/TTSAudioSinkRtAudio.cpp)
+    target_include_directories(test_api_voice_backend PRIVATE ${CMAKE_SOURCE_DIR}/rtaudio)
+endif()
+target_compile_definitions(test_api_voice_backend PRIVATE EXO_ASSISTANT_BACKEND_ONLY)
+target_link_libraries(test_api_voice_backend PRIVATE exo_testlib Qt6::Test Qt6::HttpServer)
+if(ENABLE_RTAUDIO)
+    target_link_libraries(test_api_voice_backend PRIVATE rtaudio)
+endif()
+add_test(NAME test_api_voice_backend COMMAND test_api_voice_backend)
+set_tests_properties(test_api_voice_backend PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
 # -- Commandes du plan 2D (T-25, CM-14 à CM-16) : FloorplanCommandController --

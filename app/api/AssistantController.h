@@ -35,6 +35,8 @@ signals:
     void errorOccurred(const QString &message);
 };
 
+// Un test ciblé du backend voix n'a besoin que d'AssistantBackend.
+#ifndef EXO_ASSISTANT_BACKEND_ONLY
 // Routes de l'assistant en texte (T-26, contrat API v1) :
 //   POST /api/v1/assistant/ask (pilotage, idempotence)
 //
@@ -119,3 +121,4 @@ private:
     QString m_activeRequestKey;
     QTimer m_timeoutTimer;
 };
+#endif

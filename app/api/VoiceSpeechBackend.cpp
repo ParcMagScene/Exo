@@ -282,8 +282,12 @@ void VoiceSpeechBackend::beginDecode()
     }
     const QByteArray ogg = VoiceAudioCodec::oggOpusStream(m_capture.packets);
     if (ogg.isEmpty()) {
-        if (m_capture.stopping && m_stt && m_stt->isConnected())
-            m_stt->endUtterance();
+        const QString voiceSessionId = m_capture.voiceSessionId;
+        if (m_stt)
+            m_stt->cancelUtterance();
+        resetCapture();
+        emitError(voiceSessionId, QStringLiteral("internal_error"),
+                  QStringLiteral("Décodage audio impossible"));
         return;
     }
 
@@ -351,7 +355,7 @@ void VoiceSpeechBackend::finishDecode(bool ok, const QByteArray &pcm)
 
     if (!m_capture.active)
         return;
-    if (!ok) {
+    if (!ok || pcm.isEmpty()) {
         const QString voiceSessionId = m_capture.voiceSessionId;
         if (m_stt)
             m_stt->cancelUtterance();
