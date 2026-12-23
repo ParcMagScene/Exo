@@ -16,7 +16,9 @@ import {
 import { ApiError, type Role } from './api/http';
 import { VaultError } from './api/vault';
 import { LiveConnection } from './api/ws';
-import { createLayoutEditor, type LayoutEditorHandle } from './admin/layout-editor';
+import { createAuditView } from './admin/audit-view';
+import { createLayoutEditor } from './admin/layout-editor';
+import { createTokensView } from './admin/tokens-view';
 import { setupServiceWorker } from './pwa/register-sw';
 import { createStateStore, type Layout, type StoreState } from './store/state';
 import { el } from './ui/dom';
@@ -32,11 +34,18 @@ import { createCameraTile, type CameraTileHandle } from './widgets/camera-tile';
 import { renderPairing } from './views/pairing';
 import { renderSession } from './views/session';
 
+type AdminPage = 'layouts' | 'tokens' | 'audit';
+
+interface AdminViewHandle {
+  element: HTMLElement;
+  destroy: () => void;
+}
+
 type ViewState =
   | { kind: 'loading' }
   | { kind: 'pairing'; notice?: string; error?: string }
   | { kind: 'session'; session: Session; banner?: string }
-  | { kind: 'admin'; session: Session }
+  | { kind: 'admin'; session: Session; page: AdminPage }
   | { kind: 'error'; message: string }
   | { kind: 'storage-error'; message: string };
 
@@ -107,7 +116,7 @@ setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
 let layoutOverride: { layout: Layout; tokenId: string } | null = null;
-let adminEditor: LayoutEditorHandle | null = null;
+let adminView: AdminViewHandle | null = null;
 let layoutNavigationId = 0;
 let refreshInFlight = false;
 let cameraTiles: CameraTileHandle[] = [];
@@ -286,10 +295,10 @@ function createWidgetContext(role: Role): WidgetContext {
 let widgetHandle: WidgetHandle | null = null;
 let widgetKey: string | null = null;
 
-function destroyAdminEditor(): void {
-  if (adminEditor) {
-    adminEditor.destroy();
-    adminEditor = null;
+function destroyAdminView(): void {
+  if (adminView) {
+    adminView.destroy();
+    adminView = null;
   }
 }
 
@@ -401,7 +410,7 @@ updateLivePanel(store.getState());
 function render(next: ViewState): void {
   state = next;
   main.classList.toggle('app-main--wide', next.kind === 'admin');
-  if (next.kind !== 'admin') destroyAdminEditor();
+  if (next.kind !== 'admin') destroyAdminView();
   if (next.kind !== 'session') {
     layoutNavigationId += 1;
     layoutOverride = null;
@@ -442,13 +451,23 @@ function render(next: ViewState): void {
   }
   if (next.kind === 'admin') {
     const session = next.session;
-    destroyAdminEditor();
-    adminEditor = createLayoutEditor({
+    destroyAdminView();
+    const commonOptions = {
       onClose: () => render({ kind: 'session', session }),
-      onSessionExpired: (message) => render({ kind: 'pairing', notice: message }),
-    });
+      onSessionExpired: (message: string) => render({ kind: 'pairing', notice: message }),
+    };
+    if (next.page === 'tokens') {
+      adminView = createTokensView({
+        ...commonOptions,
+        currentTokenId: session.profile.tokenId,
+      });
+    } else if (next.page === 'audit') {
+      adminView = createAuditView(commonOptions);
+    } else {
+      adminView = createLayoutEditor(commonOptions);
+    }
     main.replaceChildren(
-      el('article', { class: 'card admin-card' }, [adminEditor.element]),
+      el('article', { class: 'card admin-card' }, [adminView.element]),
     );
     return;
   }
@@ -479,7 +498,9 @@ function render(next: ViewState): void {
       {
         onRefresh: () => refreshCurrentSession(),
         onForget: () => forgetCurrentDevice(session),
-        onOpenLayoutEditor: () => render({ kind: 'admin', session }),
+        onOpenLayoutEditor: () => render({ kind: 'admin', session, page: 'layouts' }),
+        onOpenTokens: () => render({ kind: 'admin', session, page: 'tokens' }),
+        onOpenAudit: () => render({ kind: 'admin', session, page: 'audit' }),
       },
     );
     updateWidgetPanel(store.getState());

@@ -105,6 +105,8 @@ let vite;
 let layoutApi;
 let palette;
 let editorModule;
+let tokensModule;
+let auditModule;
 let authModule;
 
 before(async () => {
@@ -119,6 +121,8 @@ before(async () => {
   layoutApi = await vite.ssrLoadModule('/src/admin/layout-api.ts');
   palette = await vite.ssrLoadModule('/src/admin/widget-palette.ts');
   editorModule = await vite.ssrLoadModule('/src/admin/layout-editor.ts');
+  tokensModule = await vite.ssrLoadModule('/src/admin/tokens-view.ts');
+  auditModule = await vite.ssrLoadModule('/src/admin/audit-view.ts');
   authModule = await vite.ssrLoadModule('/src/api/auth.ts');
 });
 
@@ -628,4 +632,522 @@ test('session expirée : l’éditeur prévient la couche principale', async () 
   await settle();
   assert.equal(notice, 'Jeton expiré.');
   editor.destroy();
+});
+
+test('jetons : révocation confirmée, un appareil disparaît, l’appareil courant reste protégé', async () => {
+  const tokens = [
+    {
+      tokenId: 'tok_admin',
+      deviceName: 'Admin T-44',
+      deviceType: 'desktop',
+      role: 'administration',
+      createdAt: '2026-12-23T10:00:00Z',
+      enabled: true,
+    },
+    {
+      tokenId: 'tok_device_a',
+      deviceName: 'PC T-44',
+      deviceType: 'desktop',
+      role: 'lecture',
+      createdAt: '2026-12-23T10:01:00Z',
+      lastUsedAt: '2026-12-23T10:02:00Z',
+      expiresAt: '2027-12-23T10:01:00Z',
+      enabled: true,
+    },
+    {
+      tokenId: 'tok_device_b',
+      deviceName: 'Mobile T-44',
+      deviceType: 'mobile',
+      role: 'pilotage',
+      createdAt: '2026-12-23T10:03:00Z',
+      enabled: false,
+    },
+  ];
+  const calls = [];
+  const api = {
+    async list(page, limit) {
+      calls.push({ kind: 'list', page, limit });
+      return { items: JSON.parse(JSON.stringify(tokens)), page, limit, total: tokens.length };
+    },
+    async revoke(tokenId) {
+      calls.push({ kind: 'revoke', tokenId });
+      const index = tokens.findIndex((token) => token.tokenId === tokenId);
+      if (index >= 0) tokens.splice(index, 1);
+    },
+  };
+  const view = tokensModule.createTokensView({
+    onClose: () => {},
+    api,
+    currentTokenId: 'tok_admin',
+  });
+  const root = view.element;
+  await settle();
+
+  assert.equal(calls[0].kind, 'list');
+  assert.equal(calls[0].page, 1);
+  assert.equal(calls[0].limit, 25);
+  assert.equal(byClass(root, 'admin-token-item').length, 3);
+  assert.match(root.textContent, /PC T-44/);
+  assert.match(root.textContent, /Mobile T-44/);
+
+  const currentArticle = byAttr(root, 'data-token-id', 'tok_admin').find((node) =>
+    (node.getAttribute('class') ?? '').includes('admin-token-item'),
+  );
+  const selfButton = byClass(currentArticle, 'btn')[0];
+  assert.equal(selfButton.disabled, true);
+  assert.match(selfButton.textContent, /Cet appareil/);
+
+  const revokeButtons = byAttr(root, 'data-action', 'revoke-token');
+  assert.equal(revokeButtons.length, 2);
+  assert.equal(revokeButtons.some((button) => button.getAttribute('data-token-id') === 'tok_admin'), false);
+  const revokeA = revokeButtons.find((button) => button.getAttribute('data-token-id') === 'tok_device_a');
+  revokeA.dispatch('click');
+  assert.equal(calls.filter((call) => call.kind === 'revoke').length, 0);
+  assert.equal(byAttr(root, 'data-action', 'revoke-token').length, 1);
+
+  const confirm = byAttr(root, 'data-action', 'confirm-revoke-token')[0];
+  assert.equal(confirm.getAttribute('data-token-id'), 'tok_device_a');
+  confirm.dispatch('click');
+  confirm.dispatch('click');
+  await settle(20);
+
+  assert.equal(calls.filter((call) => call.kind === 'revoke').length, 1);
+  assert.equal(calls.find((call) => call.kind === 'revoke').tokenId, 'tok_device_a');
+  assert.equal(byClass(root, 'admin-token-item').length, 2);
+  assert.doesNotMatch(byClass(root, 'admin-token-list')[0].textContent, /PC T-44/);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /révoqué/);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /refusé immédiatement/);
+  assert.equal(byAttr(root, 'data-token-id', 'tok_device_a').length, 0);
+
+  view.destroy();
+});
+
+test('jetons : pagination précédent et suivant', async () => {
+  const calls = [];
+  const api = {
+    async list(page, limit) {
+      calls.push({ kind: 'list', page, limit });
+      return {
+        items: [
+          {
+            tokenId: `tok_page_${page}`,
+            deviceName: `Appareil ${page}`,
+            deviceType: 'desktop',
+            role: 'lecture',
+            createdAt: '2026-12-23T10:00:00Z',
+            enabled: true,
+          },
+        ],
+        page,
+        limit,
+        total: 60,
+        ...(page < 3 ? { nextPage: page + 1 } : {}),
+      };
+    },
+    async revoke() {
+      throw new Error('ne doit pas être appelé');
+    },
+  };
+  const view = tokensModule.createTokensView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  assert.equal(byAttr(root, 'data-action', 'tokens-prev')[0].disabled, true);
+  assert.equal(byAttr(root, 'data-action', 'tokens-next')[0].disabled, false);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 3/);
+  byAttr(root, 'data-action', 'tokens-next')[0].dispatch('click');
+  await settle(20);
+  assert.equal(calls.at(-1).page, 2);
+  assert.match(root.textContent, /Appareil 2/);
+  assert.equal(byAttr(root, 'data-action', 'tokens-prev')[0].disabled, false);
+  byAttr(root, 'data-action', 'tokens-prev')[0].dispatch('click');
+  await settle(20);
+  assert.equal(calls.at(-1).page, 1);
+  assert.equal(byClass(root, 'admin-token-item').length, 1);
+  view.destroy();
+});
+
+test('journal d’audit : filtres, pagination et affichage des résultats', async () => {
+  const entries = [
+    {
+      auditId: 'aud_ok',
+      ts: '2026-12-23T10:05:00Z',
+      tokenId: 'tok_device_a',
+      deviceName: 'PC T-44',
+      role: 'lecture',
+      action: 'command.toggle',
+      target: 'device:salon-lampe-01',
+      result: 'ok',
+      requestId: 'req_1',
+    },
+    {
+      auditId: 'aud_failed',
+      ts: '2026-12-23T10:06:00Z',
+      tokenId: 'tok_device_b',
+      deviceName: 'Mobile T-44',
+      role: 'pilotage',
+      action: 'token.revoke',
+      target: 'token:tok_x',
+      result: 'failed',
+      errorCode: 'forbidden',
+    },
+  ];
+  const calls = [];
+  const api = {
+    async list(query) {
+      calls.push({ kind: 'list', query: JSON.parse(JSON.stringify(query)) });
+      const page = query.page ?? 1;
+      return {
+        items: page === 1 ? entries : [{ ...entries[0], auditId: 'aud_page_2' }],
+        page,
+        limit: query.limit ?? 25,
+        total: 60,
+        ...(page < 3 ? { nextPage: page + 1 } : {}),
+      };
+    },
+  };
+  const view = auditModule.createAuditView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  assert.deepEqual(calls[0].query, { page: 1, limit: 25 });
+  assert.equal(byClass(root, 'admin-audit-item').length, 2);
+  assert.match(root.textContent, /command\.toggle/);
+  assert.match(root.textContent, /Succès/);
+  assert.match(root.textContent, /Échec/);
+  assert.match(root.textContent, /forbidden/);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 3/);
+  assert.equal(byAttr(root, 'data-action', 'audit-prev')[0].disabled, true);
+  assert.equal(byAttr(root, 'data-action', 'audit-next')[0].disabled, false);
+
+  byAttr(root, 'data-audit-filter', 'tokenId')[0].value = ' tok_device_a ';
+  byAttr(root, 'data-audit-filter', 'target')[0].value = 'device:salon-lampe-01';
+  byAttr(root, 'data-audit-filter', 'result')[0].value = 'failed';
+  byAttr(root, 'data-audit-filter', 'from')[0].value = '2026-12-23T10:00';
+  byAttr(root, 'data-audit-filter', 'to')[0].value = '2026-12-23T11:00';
+  byAttr(root, 'data-action', 'apply-audit-filters')[0].dispatch('click');
+  await settle(20);
+
+  const filtered = calls.at(-1).query;
+  assert.equal(filtered.page, 1);
+  assert.equal(filtered.limit, 25);
+  assert.equal(filtered.tokenId, 'tok_device_a');
+  assert.equal(filtered.target, 'device:salon-lampe-01');
+  assert.equal(filtered.result, 'failed');
+  assert.equal(Number.isNaN(new Date(filtered.from).getTime()), false);
+  assert.equal(new Date(filtered.to).getTime() - new Date(filtered.from).getTime(), 3600000);
+
+  byAttr(root, 'data-action', 'audit-next')[0].dispatch('click');
+  await settle(20);
+  const second = calls.at(-1).query;
+  assert.equal(second.page, 2);
+  assert.equal(second.tokenId, 'tok_device_a');
+  assert.equal(second.result, 'failed');
+  assert.match(root.textContent, /aud_page_2|command\.toggle/);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 2 sur 3/);
+
+  byAttr(root, 'data-action', 'audit-prev')[0].dispatch('click');
+  await settle(20);
+  assert.equal(calls.at(-1).query.page, 1);
+  assert.equal(calls.at(-1).query.result, 'failed');
+
+  byAttr(root, 'data-action', 'reset-audit-filters')[0].dispatch('click');
+  await settle(20);
+  assert.deepEqual(calls.at(-1).query, { page: 1, limit: 25 });
+  assert.equal(byAttr(root, 'data-audit-filter', 'tokenId')[0].value, '');
+  assert.equal(byAttr(root, 'data-audit-filter', 'result')[0].value, '');
+  view.destroy();
+});
+
+test('journal d’audit : dates invalides ou inversées refusées avant l’appel API', async () => {
+  const bad = auditModule.buildAuditQuery(
+    { tokenId: '', target: '', result: '', from: 'pas-une-date', to: '' },
+    1,
+    25,
+  );
+  assert.equal(bad.errors.length, 1);
+  const inverted = auditModule.buildAuditQuery(
+    {
+      tokenId: '',
+      target: '',
+      result: '',
+      from: '2026-12-23T12:00',
+      to: '2026-12-23T11:00',
+    },
+    1,
+    25,
+  );
+  assert.equal(inverted.errors.length, 1);
+
+  const calls = [];
+  const api = {
+    async list(query) {
+      calls.push(query);
+      return { items: [], page: 1, limit: 25, total: 0 };
+    },
+  };
+  const view = auditModule.createAuditView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+  assert.equal(calls.length, 1);
+  byAttr(root, 'data-audit-filter', 'from')[0].value = 'n’importe quoi';
+  byAttr(root, 'data-action', 'apply-audit-filters')[0].dispatch('click');
+  await settle(20);
+  assert.equal(calls.length, 1);
+  assert.equal(byClass(root, 'admin-errors')[0].hidden, false);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Date de début invalide/);
+  view.destroy();
+});
+
+test('jetons et audit : session expirée prévient la couche principale', async () => {
+  const error = new authModule.SessionExpiredError('Jeton expiré.');
+  const failing = {
+    async list() {
+      throw error;
+    },
+  };
+  let noticeTokens = null;
+  const tokensView = tokensModule.createTokensView({
+    onClose: () => {},
+    onSessionExpired: (message) => {
+      noticeTokens = message;
+    },
+    api: { ...failing, async revoke() {} },
+  });
+  let noticeAudit = null;
+  const auditView = auditModule.createAuditView({
+    onClose: () => {},
+    onSessionExpired: (message) => {
+      noticeAudit = message;
+    },
+    api: failing,
+  });
+  await settle();
+  assert.equal(noticeTokens, 'Jeton expiré.');
+  assert.equal(noticeAudit, 'Jeton expiré.');
+  tokensView.destroy();
+  auditView.destroy();
+});
+
+test('jetons : échec de révocation, l’appareil reste et la confirmation se ferme', async () => {
+  const token = {
+    tokenId: 'tok_device_a',
+    deviceName: 'PC T-44',
+    deviceType: 'desktop',
+    role: 'lecture',
+    createdAt: '2026-12-23T10:00:00Z',
+    enabled: true,
+  };
+  const api = {
+    async list(page, limit) {
+      return { items: [token], page, limit, total: 1 };
+    },
+    async revoke() {
+      throw new Error('Échec serveur.');
+    },
+  };
+  const view = tokensModule.createTokensView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'revoke-token')[0].dispatch('click');
+  byAttr(root, 'data-action', 'confirm-revoke-token')[0].dispatch('click');
+  await settle(20);
+
+  assert.equal(byClass(root, 'admin-token-item').length, 1);
+  assert.equal(byAttr(root, 'data-action', 'confirm-revoke-token').length, 0);
+  assert.equal(byAttr(root, 'data-action', 'revoke-token').length, 1);
+  assert.equal(byClass(root, 'admin-errors')[0].hidden, false);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Échec serveur/);
+  view.destroy();
+});
+
+test('jetons : révocation du dernier appareil d’une page revient à la page précédente', async () => {
+  const tokens = Array.from({ length: 26 }, (_, index) => ({
+    tokenId: `tok_${String(index + 1).padStart(2, '0')}`,
+    deviceName: `Appareil ${index + 1}`,
+    deviceType: 'desktop',
+    role: 'lecture',
+    createdAt: '2026-12-23T10:00:00Z',
+    enabled: true,
+  }));
+  const revoked = [];
+  const api = {
+    async list(page, limit) {
+      const start = (page - 1) * limit;
+      return {
+        items: JSON.parse(JSON.stringify(tokens.slice(start, start + limit))),
+        page,
+        limit,
+        total: tokens.length,
+        ...(start + limit < tokens.length ? { nextPage: page + 1 } : {}),
+      };
+    },
+    async revoke(tokenId) {
+      revoked.push(tokenId);
+      const index = tokens.findIndex((token) => token.tokenId === tokenId);
+      if (index >= 0) tokens.splice(index, 1);
+    },
+  };
+  const view = tokensModule.createTokensView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 2/);
+
+  byAttr(root, 'data-action', 'tokens-next')[0].dispatch('click');
+  await settle(20);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 2 sur 2/);
+  assert.match(root.textContent, /Appareil 26/);
+
+  byAttr(root, 'data-action', 'revoke-token')[0].dispatch('click');
+  byAttr(root, 'data-action', 'confirm-revoke-token')[0].dispatch('click');
+  await settle(30);
+
+  assert.deepEqual(revoked, ['tok_26']);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 1 · 25 appareils/);
+  assert.equal(byClass(root, 'admin-token-item').length, 25);
+  assert.equal(byAttr(root, 'data-token-id', 'tok_26').length, 0);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /révoqué/);
+  view.destroy();
+});
+
+test('jetons : échec du chargement d’une page conserve la page affichée', async () => {
+  const api = {
+    async list(page, limit) {
+      if (page === 2) throw new Error('Page indisponible.');
+      return {
+        items: [
+          {
+            tokenId: 'tok_page_1',
+            deviceName: 'Appareil 1',
+            deviceType: 'desktop',
+            role: 'lecture',
+            createdAt: '2026-12-23T10:00:00Z',
+            enabled: true,
+          },
+        ],
+        page,
+        limit,
+        total: 60,
+        nextPage: 2,
+      };
+    },
+    async revoke() {},
+  };
+  const view = tokensModule.createTokensView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'tokens-next')[0].dispatch('click');
+  await settle(20);
+
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 3/);
+  assert.match(root.textContent, /Appareil 1/);
+  assert.equal(byAttr(root, 'data-action', 'tokens-prev')[0].disabled, true);
+  assert.equal(byAttr(root, 'data-action', 'tokens-next')[0].disabled, false);
+  assert.equal(byClass(root, 'admin-errors')[0].hidden, false);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Page indisponible/);
+  view.destroy();
+});
+
+test('journal d’audit : échec d’un filtre restaure les filtres appliqués et la pagination', async () => {
+  const queries = [];
+  let fail = false;
+  const entry = {
+    auditId: 'aud_1',
+    ts: '2026-12-23T10:05:00Z',
+    tokenId: 'tok_device_a',
+    deviceName: 'PC T-44',
+    role: 'lecture',
+    action: 'command.toggle',
+    target: 'device:salon-lampe-01',
+    result: 'ok',
+  };
+  const api = {
+    async list(query) {
+      queries.push({ ...query });
+      if (fail) throw new Error('Journal indisponible.');
+      const page = query.page ?? 1;
+      return { items: [entry], page, limit: query.limit ?? 25, total: 60, nextPage: page + 1 };
+    },
+  };
+  const view = auditModule.createAuditView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 3/);
+
+  fail = true;
+  byAttr(root, 'data-audit-filter', 'tokenId')[0].value = 'tok_absent';
+  byAttr(root, 'data-action', 'apply-audit-filters')[0].dispatch('click');
+  await settle(20);
+
+  assert.equal(queries.at(-1).tokenId, 'tok_absent');
+  assert.equal(byAttr(root, 'data-audit-filter', 'tokenId')[0].value, '');
+  assert.equal(byClass(root, 'admin-audit-item').length, 1);
+  assert.match(byClass(root, 'admin-pagination-summary')[0].textContent, /Page 1 sur 3/);
+  assert.equal(byAttr(root, 'data-action', 'audit-next')[0].disabled, false);
+  assert.equal(byClass(root, 'admin-errors')[0].hidden, false);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Journal indisponible/);
+
+  fail = false;
+  byAttr(root, 'data-action', 'audit-next')[0].dispatch('click');
+  await settle(20);
+  assert.equal(queries.at(-1).page, 2);
+  assert.equal('tokenId' in queries.at(-1), false);
+  view.destroy();
+});
+
+test('journal d’audit : double clic sur Appliquer ne lance qu’une requête', async () => {
+  let calls = 0;
+  const api = {
+    async list(query) {
+      calls += 1;
+      await settle(15);
+      return { items: [], page: query.page ?? 1, limit: query.limit ?? 25, total: 0 };
+    },
+  };
+  const view = auditModule.createAuditView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle(30);
+  assert.equal(calls, 1);
+
+  byAttr(root, 'data-audit-filter', 'result')[0].value = 'failed';
+  const apply = byAttr(root, 'data-action', 'apply-audit-filters')[0];
+  apply.dispatch('click');
+  apply.dispatch('click');
+  await settle(40);
+  assert.equal(calls, 2);
+  view.destroy();
+});
+
+test('destruction pendant une requête : la réponse n’est pas rendue', async () => {
+  let resolveList;
+  const pending = new Promise((resolve) => {
+    resolveList = resolve;
+  });
+  const api = {
+    async list() {
+      return pending;
+    },
+    async revoke() {},
+  };
+  const view = tokensModule.createTokensView({ onClose: () => {}, api });
+  view.destroy();
+  resolveList({
+    items: [
+      {
+        tokenId: 'tok_late',
+        deviceName: 'Appareil tardif',
+        deviceType: 'desktop',
+        role: 'lecture',
+        createdAt: '2026-12-23T10:00:00Z',
+        enabled: true,
+      },
+    ],
+    page: 1,
+    limit: 25,
+    total: 1,
+  });
+  await settle(10);
+  assert.equal(byClass(view.element, 'admin-token-item').length, 0);
 });

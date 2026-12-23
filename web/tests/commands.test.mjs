@@ -156,3 +156,114 @@ test('écran cible : requête GET /ui/layout?layoutId et validation', async () =
     else globalThis.window = originalWindow;
   }
 });
+
+test('journal d’audit : requête encodée sans %3A pour les dates et les cibles', () => {
+  const query = http.buildAuditQueryString({
+    from: '2026-12-23T10:00:00.000Z',
+    to: '2026-12-23T11:00:00.000Z',
+    tokenId: 'tok_123',
+    target: 'token:tok_abc',
+    result: 'failed',
+    page: 2,
+    limit: 25,
+  });
+  assert.equal(query.includes('%3A'), false);
+  assert.match(query, /from=2026-12-23T10:00:00\.000Z/);
+  assert.match(query, /to=2026-12-23T11:00:00\.000Z/);
+  assert.match(query, /target=token:tok_abc/);
+  assert.match(query, /tokenId=tok_123/);
+  assert.match(query, /result=failed/);
+  assert.match(query, /page=2/);
+  assert.match(query, /limit=25/);
+});
+
+test('journal d’audit et jetons : URL, parsing et réponse invalide', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const requests = [];
+  globalThis.window = { setTimeout, clearTimeout };
+  try {
+    globalThis.fetch = async (url, init) => {
+      requests.push({ url, init });
+      if (url.startsWith('/api/v1/audit')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                auditId: 'aud_1',
+                ts: '2026-12-23T10:00:00Z',
+                tokenId: 'anon',
+                deviceName: 'Non authentifié',
+                role: 'lecture',
+                action: 'device.pair',
+                target: 'pairing:code',
+                result: 'failed',
+                errorCode: 'pairing_failed',
+              },
+            ],
+            page: 1,
+            limit: 25,
+            total: 1,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              tokenId: 'tok_1',
+              deviceName: 'PC',
+              deviceType: 'desktop',
+              role: 'lecture',
+              createdAt: '2026-12-23T10:00:00Z',
+              enabled: true,
+            },
+          ],
+          page: 2,
+          limit: 25,
+          total: 26,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const audit = await http.listAuditRequest('tok', {
+      from: '2026-12-23T10:00:00.000Z',
+      target: 'token:tok_a',
+      page: 1,
+      limit: 25,
+    });
+    assert.equal(
+      requests[0].url,
+      '/api/v1/audit?from=2026-12-23T10:00:00.000Z&target=token:tok_a&page=1&limit=25',
+    );
+    assert.equal(audit.items.length, 1);
+    assert.equal(audit.items[0].auditId, 'aud_1');
+    assert.equal(audit.total, 1);
+
+    const tokens = await http.listTokensRequest('tok', 2, 25);
+    assert.equal(requests[1].url, '/api/v1/tokens?page=2&limit=25');
+    assert.equal(tokens.items.length, 1);
+    assert.equal(tokens.page, 2);
+    assert.equal(tokens.total, 26);
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ items: 'invalide', page: 1, limit: 25, total: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    await assert.rejects(
+      () => http.listAuditRequest('tok'),
+      (error) => error.code === 'invalid_response',
+    );
+    await assert.rejects(
+      () => http.listTokensRequest('tok'),
+      (error) => error.code === 'invalid_response',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});

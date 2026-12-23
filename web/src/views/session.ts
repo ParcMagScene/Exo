@@ -12,6 +12,8 @@ export interface SessionViewHandlers {
   onRefresh: () => Promise<void>;
   onForget: () => Promise<void>;
   onOpenLayoutEditor?: () => void;
+  onOpenTokens?: () => void;
+  onOpenAudit?: () => void;
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -115,22 +117,41 @@ export function renderSession(
     await handlers.onForget();
   });
 
+  const adminActions = el('div', { class: 'admin-entry-actions' });
+  if (handlers.onOpenLayoutEditor) {
+    const openButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+      'Éditeur d’écrans',
+    ]);
+    openButton.setAttribute('data-admin-action', 'open-layout-editor');
+    openButton.addEventListener('click', () => handlers.onOpenLayoutEditor?.());
+    adminActions.append(openButton);
+  }
+  if (handlers.onOpenTokens) {
+    const tokensButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+      'Jetons et appareils',
+    ]);
+    tokensButton.setAttribute('data-admin-action', 'open-tokens');
+    tokensButton.addEventListener('click', () => handlers.onOpenTokens?.());
+    adminActions.append(tokensButton);
+  }
+  if (handlers.onOpenAudit) {
+    const auditButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+      'Journal d’audit',
+    ]);
+    auditButton.setAttribute('data-admin-action', 'open-audit');
+    auditButton.addEventListener('click', () => handlers.onOpenAudit?.());
+    adminActions.append(auditButton);
+  }
   const adminEntry =
-    session.profile.role === 'administration' && handlers.onOpenLayoutEditor
+    session.profile.role === 'administration' && adminActions.children.length > 0
       ? el('section', { class: 'admin-entry', 'aria-label': 'Administration' }, [
           el('div', { class: 'admin-entry-text' }, [
             el('h2', {}, ['Administration']),
             el('p', { class: 'subtitle' }, [
-              'Créer et modifier les écrans configurables affichés sur les clients EXO.',
+              'Gérer les écrans et les appareils appairés, consulter le journal d’audit.',
             ]),
           ]),
-          (() => {
-            const openButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
-              'Éditeur d’écrans',
-            ]);
-            openButton.addEventListener('click', () => handlers.onOpenLayoutEditor?.());
-            return openButton;
-          })(),
+          adminActions,
         ])
       : null;
 

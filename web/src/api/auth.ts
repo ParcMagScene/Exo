@@ -9,13 +9,18 @@ import {
   duplicateLayoutRequest,
   getInfo,
   getLayoutRequest,
+  listAuditRequest,
   listCamerasRequest,
   listLayoutsRequest,
+  listTokensRequest,
   pairDeviceRequest,
+  revokeTokenRequest,
   runGroupRequest,
   runMacroRequest,
   runSceneRequest,
   updateLayoutRequest,
+  type AuditListResponse,
+  type AuditQuery,
   type Camera,
   type CommandAck,
   type CommandOptions,
@@ -26,6 +31,7 @@ import {
   type LayoutResponse,
   type StreamSession,
   type TargetRunOptions,
+  type TokenListResponse,
   type WsTicket,
 } from './http';
 import {
@@ -169,6 +175,18 @@ export function deleteLayout(layoutId: string): Promise<void> {
 
 export function duplicateLayout(layoutId: string, name: string): Promise<LayoutResponse> {
   return withCredential((token) => duplicateLayoutRequest(token, layoutId, name, newIdempotencyKey()));
+}
+
+export function listTokens(page = 1, limit = 25): Promise<TokenListResponse> {
+  return withCredential((token) => listTokensRequest(token, page, limit));
+}
+
+export function revokeToken(tokenId: string): Promise<void> {
+  return withCredential((token) => revokeTokenRequest(token, tokenId));
+}
+
+export function listAudit(query: AuditQuery = {}): Promise<AuditListResponse> {
+  return withCredential((token) => listAuditRequest(token, query));
 }
 
 export function openCameraStream(cameraId: string): Promise<StreamSession> {

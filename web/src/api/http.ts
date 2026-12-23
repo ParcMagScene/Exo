@@ -30,6 +30,58 @@ export interface WsTicket {
   expiresIn: number;
 }
 
+export interface DeviceToken {
+  tokenId: string;
+  deviceName: string;
+  deviceType: DeviceType;
+  role: Role;
+  createdAt: string;
+  lastUsedAt?: string;
+  expiresAt?: string;
+  enabled: boolean;
+}
+
+export interface TokenListResponse {
+  items: DeviceToken[];
+  page: number;
+  limit: number;
+  total: number;
+  nextPage?: number;
+}
+
+export type AuditResult = 'ok' | 'failed';
+
+export interface AuditEntry {
+  auditId: string;
+  ts: string;
+  tokenId: string;
+  deviceName: string;
+  role: Role;
+  action: string;
+  target: string;
+  result: AuditResult;
+  requestId?: string;
+  errorCode?: string;
+}
+
+export interface AuditQuery {
+  from?: string;
+  to?: string;
+  tokenId?: string;
+  target?: string;
+  result?: AuditResult;
+  page?: number;
+  limit?: number;
+}
+
+export interface AuditListResponse {
+  items: AuditEntry[];
+  page: number;
+  limit: number;
+  total: number;
+  nextPage?: number;
+}
+
 export interface Camera {
   cameraId: string;
   name: string;
@@ -340,6 +392,144 @@ export function duplicateLayoutRequest(
 
 export function pairDeviceRequest(payload: PairRequest): Promise<PairResponse> {
   return apiRequest<PairResponse>('/pair', { method: 'POST', body: payload });
+}
+
+function isRoleValue(value: unknown): value is Role {
+  return value === 'lecture' || value === 'pilotage' || value === 'administration';
+}
+
+function isDeviceTypeValue(value: unknown): value is DeviceType {
+  return value === 'mobile' || value === 'desktop' || value === 'panel';
+}
+
+interface ListPageParts {
+  items: unknown[];
+  page: number;
+  limit: number;
+  total: number;
+  nextPage?: number;
+}
+
+function parseListPage(raw: unknown): ListPageParts {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalidResponseError();
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.items)) throw invalidResponseError();
+  const page = record.page;
+  const limit = record.limit;
+  const total = record.total;
+  if (
+    typeof page !== 'number' || !Number.isInteger(page) || page < 1 ||
+    typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 ||
+    typeof total !== 'number' || !Number.isInteger(total) || total < 0
+  ) {
+    throw invalidResponseError();
+  }
+  const nextPage = record.nextPage;
+  if (
+    nextPage !== undefined &&
+    (typeof nextPage !== 'number' || !Number.isInteger(nextPage) || nextPage < 2)
+  ) {
+    throw invalidResponseError();
+  }
+  const parts: ListPageParts = { items: record.items, page, limit, total };
+  if (typeof nextPage === 'number') parts.nextPage = nextPage;
+  return parts;
+}
+
+function isDeviceToken(value: unknown): value is DeviceToken {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const token = value as Record<string, unknown>;
+  return (
+    typeof token.tokenId === 'string' && token.tokenId.length > 0 &&
+    typeof token.deviceName === 'string' &&
+    isDeviceTypeValue(token.deviceType) &&
+    isRoleValue(token.role) &&
+    typeof token.createdAt === 'string' &&
+    (token.lastUsedAt === undefined || typeof token.lastUsedAt === 'string') &&
+    (token.expiresAt === undefined || typeof token.expiresAt === 'string') &&
+    typeof token.enabled === 'boolean'
+  );
+}
+
+function parseTokenList(raw: unknown): TokenListResponse {
+  const parts = parseListPage(raw);
+  return {
+    items: parts.items.filter(isDeviceToken),
+    page: parts.page,
+    limit: parts.limit,
+    total: parts.total,
+    ...(parts.nextPage !== undefined ? { nextPage: parts.nextPage } : {}),
+  };
+}
+
+function isAuditEntry(value: unknown): value is AuditEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.auditId === 'string' && entry.auditId.length > 0 &&
+    typeof entry.ts === 'string' &&
+    typeof entry.tokenId === 'string' &&
+    typeof entry.deviceName === 'string' &&
+    isRoleValue(entry.role) &&
+    typeof entry.action === 'string' &&
+    typeof entry.target === 'string' &&
+    (entry.result === 'ok' || entry.result === 'failed') &&
+    (entry.requestId === undefined || typeof entry.requestId === 'string') &&
+    (entry.errorCode === undefined || typeof entry.errorCode === 'string')
+  );
+}
+
+function parseAuditList(raw: unknown): AuditListResponse {
+  const parts = parseListPage(raw);
+  return {
+    items: parts.items.filter(isAuditEntry),
+    page: parts.page,
+    limit: parts.limit,
+    total: parts.total,
+    ...(parts.nextPage !== undefined ? { nextPage: parts.nextPage } : {}),
+  };
+}
+
+export function listTokensRequest(
+  token: string,
+  page = 1,
+  limit = 25,
+): Promise<TokenListResponse> {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return apiRequest<unknown>(`/tokens?${params.toString()}`, { token }).then(parseTokenList);
+}
+
+export function revokeTokenRequest(token: string, tokenId: string): Promise<void> {
+  return apiRequest<null>(`/tokens/${encodeURIComponent(tokenId)}`, {
+    method: 'DELETE',
+    token,
+  }).then(() => undefined);
+}
+
+export function buildAuditQueryString(query: AuditQuery = {}): string {
+  const parts: string[] = [];
+  const add = (name: string, value: string): void => {
+    // L'API ne décode pas les deux-points encodés (%3A) : on les laisse tels quels.
+    parts.push(`${name}=${encodeURIComponent(value).replace(/%3A/gi, ':')}`);
+  };
+  if (query.from) add('from', query.from);
+  if (query.to) add('to', query.to);
+  if (query.tokenId) add('tokenId', query.tokenId);
+  if (query.target) add('target', query.target);
+  if (query.result) add('result', query.result);
+  if (query.page !== undefined) add('page', String(query.page));
+  if (query.limit !== undefined) add('limit', String(query.limit));
+  return parts.join('&');
+}
+
+export function listAuditRequest(
+  token: string,
+  query: AuditQuery = {},
+): Promise<AuditListResponse> {
+  const suffix = buildAuditQueryString(query);
+  return apiRequest<unknown>(suffix ? `/audit?${suffix}` : '/audit', { token }).then(
+    parseAuditList,
+  );
 }
 
 export function createWsTicket(token: string): Promise<WsTicket> {
