@@ -30,6 +30,26 @@ export interface WsTicket {
   expiresIn: number;
 }
 
+export interface Camera {
+  cameraId: string;
+  name: string;
+  roomId?: string;
+  online: boolean;
+  private: boolean;
+  capabilities?: string[];
+  lastSnapshotAt?: string;
+  streamAvailable: boolean;
+}
+
+export interface StreamSession {
+  sessionId: string;
+  cameraId: string;
+  playUrl: string;
+  protocol: 'webrtc';
+  expiresAt: string;
+  createdAt: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -56,7 +76,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'DELETE';
   token?: string;
   body?: unknown;
   timeoutMs?: number;
@@ -74,6 +94,39 @@ function fallbackMessage(status: number): string {
   if (status === 429) return 'Trop de requêtes. Réessayez plus tard.';
   if (status >= 500) return 'Le serveur EXO a rencontré une erreur.';
   return `Erreur HTTP ${status}.`;
+}
+
+function invalidResponseError(): ApiError {
+  return new ApiError({
+    status: 0,
+    code: 'invalid_response',
+    message: 'Réponse du serveur EXO invalide.',
+  });
+}
+
+const STREAM_ID_PATTERN = /^stream_[A-Za-z0-9_-]+$/;
+const STREAM_PATH_PATTERN = /^\/webrtc\/stream_[A-Za-z0-9_-]+$/;
+
+function isValidStreamUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && STREAM_PATH_PATTERN.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isCamera(value: unknown): value is Camera {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const camera = value as Partial<Camera>;
+  return (
+    typeof camera.cameraId === 'string' &&
+    camera.cameraId.length > 0 &&
+    typeof camera.name === 'string' &&
+    typeof camera.online === 'boolean' &&
+    typeof camera.private === 'boolean' &&
+    typeof camera.streamAvailable === 'boolean'
+  );
 }
 
 function parseErrorDetails(value: unknown): Record<string, string> {
@@ -196,12 +249,52 @@ export function createWsTicket(token: string): Promise<WsTicket> {
       typeof response.expiresIn !== 'number' ||
       !Number.isFinite(response.expiresIn)
     ) {
-      throw new ApiError({
-        status: 0,
-        code: 'invalid_response',
-        message: 'Réponse du serveur EXO invalide.',
-      });
+      throw invalidResponseError();
     }
     return response;
   });
+}
+
+export function listCamerasRequest(token: string): Promise<Camera[]> {
+  return apiRequest<{ items?: unknown }>('/cameras', { token }).then((response) => {
+    if (!response || !Array.isArray(response.items)) throw invalidResponseError();
+    return response.items.filter(isCamera);
+  });
+}
+
+export function createCameraStreamRequest(
+  token: string,
+  cameraId: string,
+): Promise<StreamSession> {
+  return apiRequest<StreamSession>(
+    `/cameras/${encodeURIComponent(cameraId)}/stream`,
+    { method: 'POST', token },
+  ).then((response) => {
+    if (
+      !response ||
+      typeof response.sessionId !== 'string' ||
+      !STREAM_ID_PATTERN.test(response.sessionId) ||
+      typeof response.cameraId !== 'string' ||
+      response.cameraId.length === 0 ||
+      typeof response.playUrl !== 'string' ||
+      !isValidStreamUrl(response.playUrl) ||
+      response.protocol !== 'webrtc' ||
+      typeof response.createdAt !== 'string' ||
+      typeof response.expiresAt !== 'string'
+    ) {
+      throw invalidResponseError();
+    }
+    return response;
+  });
+}
+
+export function deleteCameraStreamRequest(
+  token: string,
+  cameraId: string,
+  sessionId: string,
+): Promise<void> {
+  return apiRequest<null>(
+    `/cameras/${encodeURIComponent(cameraId)}/stream/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE', token },
+  ).then(() => undefined);
 }

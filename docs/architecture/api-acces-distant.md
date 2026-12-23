@@ -161,11 +161,14 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 - La redirection HTTP garde le nom demandé : `http://hal9000.tail8691de.ts.net/...`
   redirige vers `https://hal9000.tail8691de.ts.net/...` (pas vers le nom
   local).
-- Les chemins `/api/*` et `/health/*` vont vers `127.0.0.1:8642`. Les autres
-  chemins servent les fichiers de `D:/EXO/web/dist` (repli sur `index.html`
-  pour la PWA) avec `Cache-Control: no-cache` pour que le service worker
-  voie vite les mises à jour. Caddy écoute sur 443 et 80 (réseau local et
-  interface Tailscale).
+- Les chemins `/api/*` et `/health/*` vont vers `127.0.0.1:8642`. Les
+  chemins `/webrtc/stream_*` (signalisation WebRTC des sessions caméra) vont
+  vers go2rtc sur `127.0.0.1:1984`, avec réécriture vers
+  `/api/webrtc?src=stream_*` ; seuls les noms opaques `stream_...` sont
+  acceptés. Les autres chemins servent les fichiers de `D:/EXO/web/dist`
+  (repli sur `index.html` pour la PWA) avec `Cache-Control: no-cache` pour
+  que le service worker voie vite les mises à jour. Caddy écoute sur 443 et
+  80 (réseau local et interface Tailscale).
 - Les réponses portent `X-Content-Type-Options: nosniff` et
   `Referrer-Policy: no-referrer`.
 - Le script `install-services.ps1` reconstruit et vérifie `D:/EXO/web/dist`

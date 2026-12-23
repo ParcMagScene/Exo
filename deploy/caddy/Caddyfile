@@ -62,6 +62,13 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 		}
 	}
 
+	# Signalisation WebRTC des sessions de flux : /webrtc/stream_xxx -> go2rtc.
+	@webrtc path_regexp stream ^/webrtc/(stream_[A-Za-z0-9_-]+)$
+	handle @webrtc {
+		rewrite * /api/webrtc?src={re.stream.1}
+		reverse_proxy 127.0.0.1:1984
+	}
+
 	handle {
 		root * D:/EXO/web/dist
 		header Cache-Control "no-cache"

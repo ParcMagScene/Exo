@@ -1,10 +1,15 @@
 import {
   ApiError,
+  createCameraStreamRequest,
   createWsTicket,
+  deleteCameraStreamRequest,
   getInfo,
+  listCamerasRequest,
   pairDeviceRequest,
+  type Camera,
   type DeviceType,
   type InfoResponse,
+  type StreamSession,
   type WsTicket,
 } from './http';
 import {
@@ -105,10 +110,10 @@ export async function refreshSession(): Promise<Session> {
   }
 }
 
-export async function requestWsTicket(): Promise<WsTicket> {
+async function withCredential<T>(call: (token: string) => Promise<T>): Promise<T> {
   if (!currentCredential) throw new SessionExpiredError('Aucun appareil appairé.');
   try {
-    return await createWsTicket(currentCredential.token);
+    return await call(currentCredential.token);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       await clearLocalSession();
@@ -116,6 +121,22 @@ export async function requestWsTicket(): Promise<WsTicket> {
     }
     throw error;
   }
+}
+
+export function requestWsTicket(): Promise<WsTicket> {
+  return withCredential((token) => createWsTicket(token));
+}
+
+export function listCameras(): Promise<Camera[]> {
+  return withCredential((token) => listCamerasRequest(token));
+}
+
+export function openCameraStream(cameraId: string): Promise<StreamSession> {
+  return withCredential((token) => createCameraStreamRequest(token, cameraId));
+}
+
+export function closeCameraStream(cameraId: string, sessionId: string): Promise<void> {
+  return withCredential((token) => deleteCameraStreamRequest(token, cameraId, sessionId));
 }
 
 export async function forgetDevice(): Promise<void> {

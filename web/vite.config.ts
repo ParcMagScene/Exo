@@ -11,6 +11,7 @@ const apiTarget = process.env.EXO_API_TARGET ?? 'https://exo.hal9000.local';
 const proxy = {
   '/api': { target: apiTarget, changeOrigin: true, secure: false, ws: true },
   '/health': { target: apiTarget, changeOrigin: true, secure: false },
+  '/webrtc': { target: apiTarget, changeOrigin: true, secure: false },
 };
 
 export default defineConfig({

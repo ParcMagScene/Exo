@@ -2,18 +2,20 @@ import './styles/theme.css';
 import './styles/app.css';
 import {
   forgetDevice,
+  listCameras,
   refreshSession,
   restoreSession,
   SessionExpiredError,
   type Session,
 } from './api/auth';
-import { ApiError } from './api/http';
+import { ApiError, type Role } from './api/http';
 import { VaultError } from './api/vault';
 import { LiveConnection } from './api/ws';
 import { setupServiceWorker } from './pwa/register-sw';
 import { createStateStore, type StoreState } from './store/state';
 import { el } from './ui/dom';
 import { createConnectionBanner } from './views/connection-banner';
+import { createCameraTile, type CameraTileHandle } from './widgets/camera-tile';
 import { renderPairing } from './views/pairing';
 import { renderSession } from './views/session';
 
@@ -59,16 +61,72 @@ const connectionBanner = createConnectionBanner(store, {
   onRetry: () => live?.reconnectNow(),
 });
 const bannerHost = el('div', { class: 'connection-banner-host' }, [connectionBanner.element]);
+const cameraGrid = el('div', { class: 'camera-grid' });
+const cameraNote = el('p', { class: 'camera-note' });
+const cameraPanel = el('section', { class: 'camera-panel', 'aria-label': 'Caméras' }, [
+  el('h2', { class: 'camera-panel-title' }, ['Caméras']),
+  cameraNote,
+  cameraGrid,
+]);
+const cameraHost = el('div', { class: 'camera-panel-host' }, [cameraPanel]);
+cameraHost.hidden = true;
 const footer = el('footer', { class: 'app-footer' }, [
   el('span', {}, [`EXO · Interface web v${__APP_VERSION__}`]),
   el('span', {}, ['Accès local ou Tailscale']),
 ]);
-appRoot.replaceChildren(el('div', { class: 'app-shell' }, [header, bannerHost, main, footer]));
+appRoot.replaceChildren(
+  el('div', { class: 'app-shell' }, [header, bannerHost, main, cameraHost, footer]),
+);
 
 setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
 let refreshInFlight = false;
+let cameraTiles: CameraTileHandle[] = [];
+let camerasTokenId: string | null = null;
+let camerasLoading = false;
+let camerasLoadId = 0;
+
+function destroyCameraTiles(): void {
+  for (const tile of cameraTiles) tile.destroy();
+  cameraTiles = [];
+}
+
+async function loadCameras(role: Role): Promise<void> {
+  if (camerasLoading) return;
+  const loadId = ++camerasLoadId;
+  camerasLoading = true;
+  destroyCameraTiles();
+  cameraGrid.replaceChildren();
+  cameraNote.textContent = 'Chargement des caméras…';
+  try {
+    const cameras = await listCameras();
+    if (loadId !== camerasLoadId || state.kind !== 'session') return;
+    cameraNote.textContent = cameras.length === 0 ? 'Aucune caméra configurée.' : '';
+    for (const camera of cameras) {
+      const tile = createCameraTile({
+        camera,
+        role,
+        onSessionExpired: (message) => render({ kind: 'pairing', notice: message }),
+      });
+      cameraTiles.push(tile);
+      cameraGrid.append(tile.element);
+    }
+  } catch (error) {
+    if (loadId !== camerasLoadId || state.kind !== 'session') return;
+    if (error instanceof SessionExpiredError) {
+      render({ kind: 'pairing', notice: error.message });
+      return;
+    }
+    camerasTokenId = null;
+    cameraNote.textContent =
+      error instanceof ApiError
+        ? `Caméras indisponibles : ${error.message}`
+        : 'Impossible de charger les caméras.';
+  } finally {
+    if (loadId === camerasLoadId) camerasLoading = false;
+  }
+}
 
 function countLabel(count: number, singular: string, pluralForm: string): string {
   return `${count} ${count > 1 ? pluralForm : singular}`;
@@ -128,9 +186,17 @@ updateLivePanel(store.getState());
 
 function render(next: ViewState): void {
   state = next;
-  if (next.kind !== 'session' && live) {
-    live.stop();
-    live = null;
+  if (next.kind !== 'session') {
+    if (live) {
+      live.stop();
+      live = null;
+    }
+    destroyCameraTiles();
+    camerasTokenId = null;
+    camerasLoadId += 1;
+    camerasLoading = false;
+    cameraHost.hidden = true;
+    cameraNote.textContent = '';
   }
   if (next.kind === 'loading') {
     main.replaceChildren(
@@ -163,6 +229,11 @@ function render(next: ViewState): void {
         },
       });
       live.start();
+    }
+    cameraHost.hidden = false;
+    if (camerasTokenId !== session.profile.tokenId) {
+      camerasTokenId = session.profile.tokenId;
+      void loadCameras(session.profile.role);
     }
     renderSession(
       main,
