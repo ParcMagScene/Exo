@@ -25,6 +25,11 @@ export interface PairResponse {
   expiresAt?: string;
 }
 
+export interface WsTicket {
+  ticket: string;
+  expiresIn: number;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -180,4 +185,23 @@ export function getInfo(token: string): Promise<InfoResponse> {
 
 export function pairDeviceRequest(payload: PairRequest): Promise<PairResponse> {
   return apiRequest<PairResponse>('/pair', { method: 'POST', body: payload });
+}
+
+export function createWsTicket(token: string): Promise<WsTicket> {
+  return apiRequest<WsTicket>('/ws-tickets', { method: 'POST', token }).then((response) => {
+    if (
+      !response ||
+      typeof response.ticket !== 'string' ||
+      response.ticket.length === 0 ||
+      typeof response.expiresIn !== 'number' ||
+      !Number.isFinite(response.expiresIn)
+    ) {
+      throw new ApiError({
+        status: 0,
+        code: 'invalid_response',
+        message: 'Réponse du serveur EXO invalide.',
+      });
+    }
+    return response;
+  });
 }

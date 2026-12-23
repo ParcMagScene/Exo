@@ -4,9 +4,25 @@
 # HTTP (port 80) redirige toujours vers HTTPS pour le meme nom (SC-01).
 # Certificat local : autorite interne Caddy (tls internal). Aucun nom public.
 # Aucun port n'est redirige sur la box : seul le reseau local ou Tailscale repond.
+
+# Retire le parametre ticket des WebSockets de tous les journaux Caddy.
+# Les journaux d'erreur (http.log.error) passent par le journal "default",
+# pas par le journal d'acces du site : les deux logs importent ce filtre.
+(filter_ticket) {
+	format filter {
+		wrap json
+		fields {
+			request>uri query {
+				delete ticket
+			}
+		}
+	}
+}
+
 {
 	admin 127.0.0.1:2019
 	log default {
+		import filter_ticket
 		output file D:/EXO/logs/caddy/caddy.log {
 			roll_size 10MiB
 			roll_keep 5
@@ -32,6 +48,7 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 	}
 
 	log {
+		import filter_ticket
 		output file D:/EXO/logs/caddy/access.log {
 			roll_size 10MiB
 			roll_keep 5

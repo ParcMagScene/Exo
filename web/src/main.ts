@@ -9,8 +9,11 @@ import {
 } from './api/auth';
 import { ApiError } from './api/http';
 import { VaultError } from './api/vault';
+import { LiveConnection } from './api/ws';
 import { setupServiceWorker } from './pwa/register-sw';
+import { createStateStore, type StoreState } from './store/state';
 import { el } from './ui/dom';
+import { createConnectionBanner } from './views/connection-banner';
 import { renderPairing } from './views/pairing';
 import { renderSession } from './views/session';
 
@@ -26,6 +29,9 @@ const REFRESH_INTERVAL_MS = 30000;
 const appRoot = document.querySelector<HTMLElement>('#app');
 if (!appRoot) throw new Error('Élément #app introuvable.');
 
+const store = createStateStore();
+let live: LiveConnection | null = null;
+
 const updateSlot = el('div', { class: 'header-actions' }, [
   el('span', { class: 'environment-chip' }, ['Local / Tailscale']),
 ]);
@@ -40,19 +46,92 @@ const header = el('header', { class: 'app-header' }, [
   updateSlot,
 ]);
 const main = el('main', { class: 'app-main', id: 'app-main' });
+const liveStatus = el('span', { class: 'live-status' });
+const liveSummary = el('p', { class: 'live-summary' });
+const livePanel = el('section', { class: 'live-panel', 'aria-label': 'État en direct' }, [
+  el('div', { class: 'live-panel-header' }, [
+    el('h2', { class: 'live-panel-title' }, ['État en direct']),
+    liveStatus,
+  ]),
+  liveSummary,
+]);
+const connectionBanner = createConnectionBanner(store, {
+  onRetry: () => live?.reconnectNow(),
+});
+const bannerHost = el('div', { class: 'connection-banner-host' }, [connectionBanner.element]);
 const footer = el('footer', { class: 'app-footer' }, [
   el('span', {}, [`EXO · Interface web v${__APP_VERSION__}`]),
   el('span', {}, ['Accès local ou Tailscale']),
 ]);
-appRoot.replaceChildren(el('div', { class: 'app-shell' }, [header, main, footer]));
+appRoot.replaceChildren(el('div', { class: 'app-shell' }, [header, bannerHost, main, footer]));
 
 setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
 let refreshInFlight = false;
 
+function countLabel(count: number, singular: string, pluralForm: string): string {
+  return `${count} ${count > 1 ? pluralForm : singular}`;
+}
+
+function setLiveStatus(status: string, label: string, summary: string): void {
+  liveStatus.textContent = label;
+  liveStatus.dataset.status = status;
+  liveSummary.textContent = summary;
+}
+
+function updateLivePanel(current: Readonly<StoreState>): void {
+  const { status, message } = current.connection;
+  main.dataset.connection = status;
+  if (status === 'online') {
+    const data = current.data;
+    const parts = [
+      countLabel(Object.keys(data.devices).length, 'appareil', 'appareils'),
+      countLabel(Object.keys(data.rooms).length, 'pièce', 'pièces'),
+      countLabel(Object.keys(data.scenes).length, 'scène', 'scènes'),
+    ];
+    if (data.layout?.name) parts.push(`Écran « ${data.layout.name} »`);
+    setLiveStatus(
+      'online',
+      'Connecté',
+      `Synchronisé (seq ${current.seq ?? '—'}) · ${parts.join(' · ')}`,
+    );
+    return;
+  }
+  if (status === 'reconnecting') {
+    setLiveStatus(
+      'reconnecting',
+      'Reconnexion en cours',
+      current.seq !== null
+        ? `Dernière séquence : ${current.seq}. État figé, commandes désactivées.`
+        : 'Établissement de la liaison en direct…',
+    );
+    return;
+  }
+  if (status === 'offline') {
+    setLiveStatus(
+      'offline',
+      'Hors ligne',
+      'Aucun état actif. Les commandes sont désactivées jusqu’à la prochaine synchronisation.',
+    );
+    return;
+  }
+  if (status === 'error') {
+    setLiveStatus('error', 'Indisponible', message || 'Connexion en direct indisponible.');
+    return;
+  }
+  setLiveStatus(status, 'Connexion…', 'Préparation de la liaison en direct…');
+}
+
+store.subscribe(updateLivePanel);
+updateLivePanel(store.getState());
+
 function render(next: ViewState): void {
   state = next;
+  if (next.kind !== 'session' && live) {
+    live.stop();
+    live = null;
+  }
   if (next.kind === 'loading') {
     main.replaceChildren(
       el('article', { class: 'card' }, [
@@ -76,10 +155,19 @@ function render(next: ViewState): void {
   }
   if (next.kind === 'session') {
     const session = next.session;
+    if (!live) {
+      live = new LiveConnection({
+        store,
+        onSessionExpired: (message) => {
+          render({ kind: 'pairing', notice: message });
+        },
+      });
+      live.start();
+    }
     renderSession(
       main,
       session,
-      { banner: next.banner },
+      { banner: next.banner, livePanel },
       {
         onRefresh: () => refreshCurrentSession(),
         onForget: () => forgetCurrentDevice(session),

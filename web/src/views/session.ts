@@ -4,6 +4,7 @@ import { el } from '../ui/dom';
 
 export interface SessionViewOptions {
   banner?: string;
+  livePanel?: HTMLElement;
 }
 
 export interface SessionViewHandlers {
@@ -123,9 +124,10 @@ export function renderSession(
       ]),
     ]),
     el('div', { class: 'status-row' }, [
-      el('span', { class: 'status-pill' }, ['Connecté']),
+      el('span', { class: 'chip' }, ['Appareil appairé']),
       el('span', { class: 'chip' }, [`Rôle ${ROLE_LABELS[session.profile.role]}`]),
     ]),
+    ...(options.livePanel ? [options.livePanel] : []),
     bannerBox,
     el('dl', { class: 'info-grid' }, [
       infoItem('Hôte EXO', info?.hostName ?? '—'),

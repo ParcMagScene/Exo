@@ -9,7 +9,7 @@ const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) a
 };
 const apiTarget = process.env.EXO_API_TARGET ?? 'https://exo.hal9000.local';
 const proxy = {
-  '/api': { target: apiTarget, changeOrigin: true, secure: false },
+  '/api': { target: apiTarget, changeOrigin: true, secure: false, ws: true },
   '/health': { target: apiTarget, changeOrigin: true, secure: false },
 };
 

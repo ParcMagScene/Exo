@@ -1,9 +1,11 @@
 import {
   ApiError,
+  createWsTicket,
   getInfo,
   pairDeviceRequest,
   type DeviceType,
   type InfoResponse,
+  type WsTicket,
 } from './http';
 import {
   assertVaultAvailable,
@@ -94,6 +96,19 @@ export async function refreshSession(): Promise<Session> {
   if (!currentCredential) throw new SessionExpiredError('Aucun appareil appairé.');
   try {
     return await fetchSession(currentCredential);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await clearLocalSession();
+      throw new SessionExpiredError();
+    }
+    throw error;
+  }
+}
+
+export async function requestWsTicket(): Promise<WsTicket> {
+  if (!currentCredential) throw new SessionExpiredError('Aucun appareil appairé.');
+  try {
+    return await createWsTicket(currentCredential.token);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       await clearLocalSession();
