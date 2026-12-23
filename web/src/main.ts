@@ -180,35 +180,32 @@ function commandOutcomeFromStore(command: unknown): CommandOutcome | null {
   return { status, error, results };
 }
 
-function waitForCommand(commandId: string, timeoutMs = 35000): Promise<CommandOutcome> {
+const pendingCommandWaits = new Set<() => void>();
+
+function waitForCommand(commandId: string): Promise<CommandOutcome> {
   const existing = commandOutcomeFromStore(store.getState().data.commands[commandId]);
   if (existing) return Promise.resolve(existing);
   return new Promise((resolve) => {
     let settled = false;
     let unsubscribe = () => {};
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancel = () => {};
     const finish = (outcome: CommandOutcome): void => {
       if (settled) return;
       settled = true;
       unsubscribe();
-      if (timer !== null) clearTimeout(timer);
+      pendingCommandWaits.delete(cancel);
       resolve(outcome);
     };
+    cancel = () =>
+      finish({
+        status: 'failed',
+        error: { code: 'widget_destroyed', message: 'Écran fermé.' },
+      });
+    pendingCommandWaits.add(cancel);
     unsubscribe = store.subscribe((current) => {
       const outcome = commandOutcomeFromStore(current.data.commands[commandId]);
       if (outcome) finish(outcome);
     });
-    timer = setTimeout(
-      () =>
-        finish({
-          status: 'timeout',
-          error: {
-            code: 'client_timeout',
-            message: 'Délai dépassé : aucun événement de commande reçu.',
-          },
-        }),
-      timeoutMs,
-    );
   });
 }
 
@@ -255,6 +252,7 @@ let widgetHandle: WidgetHandle | null = null;
 let widgetKey: string | null = null;
 
 function destroyWidgets(): void {
+  for (const cancel of [...pendingCommandWaits]) cancel();
   if (widgetHandle) {
     widgetHandle.destroy?.();
     widgetHandle = null;

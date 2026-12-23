@@ -104,8 +104,17 @@ function byClass(root, name) {
   return all(root, (node) => classes(node).includes(name));
 }
 
-function makeState({ devices = {}, scenes = {} } = {}) {
-  return { data: { devices, scenes, commands: {} } };
+function makeState({
+  devices = {},
+  scenes = {},
+  groups = {},
+  macros = {},
+  controlsEnabled = true,
+} = {}) {
+  return {
+    data: { devices, scenes, groups, macros, commands: {} },
+    connection: { controlsEnabled },
+  };
 }
 
 function makeContext(options = {}) {
@@ -141,6 +150,7 @@ function makeContext(options = {}) {
     emit: () => {
       for (const listener of listeners) listener();
     },
+    listenerCount: () => listeners.size,
   };
 }
 
@@ -414,10 +424,11 @@ test('action à risque : confirmation en deux temps obligatoire avant envoi', as
     ctx,
   );
   const mainButton = byClass(handle.element, 'widget-button')[0];
-  const confirmBox = byClass(handle.element, 'widget-confirm')[0];
-  assert.equal(confirmBox.hidden, true);
+  assert.equal(byClass(handle.element, 'widget-confirm').length, 0);
   mainButton.dispatch('click');
   assert.equal(calls.length, 0);
+  const confirmBox = byClass(handle.element, 'widget-confirm')[0];
+  assert.ok(confirmBox);
   assert.equal(confirmBox.hidden, false);
   assert.equal(mainButton.disabled, true);
 
@@ -514,4 +525,328 @@ test('rôle lecture : actions désactivées et aucune commande', async () => {
   button.dispatch('click');
   await settle();
   assert.equal(calls.length, 0);
+});
+
+test('renderer protège les types hérités et les entrées non valides', () => {
+  const { ctx } = makeContext();
+  for (const type of ['constructor', 'toString', '__proto__']) {
+    const handle = renderer.renderWidget({ id: 'x', type }, ctx);
+    const unknown = byClass(handle.element, 'widget-unknown');
+    assert.equal(unknown.length, 1, `type non ignoré : ${type}`);
+    assert.match(unknown[0].textContent, /ignoré/);
+  }
+  const empty = renderer.renderWidget(null, ctx);
+  assert.match(byClass(empty.element, 'widget-unknown')[0].textContent, /sans type/);
+});
+
+test('widgets invalides : contrôles désactivés et valeurs bornées', () => {
+  const state = makeState({
+    devices: {
+      volet: { deviceId: 'volet', state: { position: 200 } },
+    },
+  });
+  const { ctx } = makeContext({ state });
+  const sw = renderer.renderWidget({ type: 'switch' }, ctx);
+  assert.equal(byClass(sw.element, 'widget-switch-input')[0].disabled, true);
+  assert.match(byClass(sw.element, 'widget-status')[0].textContent, /invalide/);
+
+  const sl = renderer.renderWidget({ type: 'slider' }, ctx);
+  assert.equal(byClass(sl.element, 'widget-slider-input')[0].disabled, true);
+
+  const sel = renderer.renderWidget(
+    {
+      type: 'select',
+      deviceId: 'volet',
+      action: 'setMode',
+      options: [{ value: '', label: 'Vide' }, null],
+    },
+    ctx,
+  );
+  assert.equal(byClass(sel.element, 'widget-select-input')[0].disabled, true);
+  assert.match(byClass(sel.element, 'widget-status')[0].textContent, /invalide/);
+
+  const range = renderer.renderWidget(
+    {
+      id: 'range',
+      type: 'slider',
+      deviceId: 'volet',
+      action: 'setPosition',
+      minimum: 0,
+      maximum: 100,
+      step: 0,
+    },
+    ctx,
+  );
+  const input = byClass(range.element, 'widget-slider-input')[0];
+  assert.equal(input.getAttribute('step'), '1');
+  assert.equal(input.value, '100');
+  const lowState = makeState({
+    devices: { volet: { deviceId: 'volet', state: { position: -50 } } },
+  });
+  const lowCtx = makeContext({ state: lowState });
+  const low = renderer.renderWidget(
+    { id: 'low', type: 'slider', deviceId: 'volet', minimum: 0, maximum: 100 },
+    lowCtx.ctx,
+  );
+  assert.equal(byClass(low.element, 'widget-slider-input')[0].value, '0');
+
+  const group = renderer.renderWidget(
+    {
+      id: 'tg',
+      type: 'tile_group',
+      columns: 99,
+      items: [
+        null,
+        { type: 'bogus' },
+        { id: 'ok', type: 'button_action', label: 'OK', target: { kind: 'device', id: 'volet' } },
+      ],
+    },
+    ctx,
+  );
+  const grid = byClass(group.element, 'tile-group-grid')[0];
+  assert.equal(grid.style.getPropertyValue('--tile-columns'), '6');
+  assert.equal(grid.style.getPropertyValue('--tile-columns-mobile'), '2');
+  assert.equal(byClass(grid, 'widget-unknown').length, 2);
+  assert.equal(byClass(grid, 'widget-button').length, 1);
+});
+
+test('confirmation dynamique : scène à risque, groupe et macro à confirmer', async () => {
+  const state = makeState({
+    scenes: {},
+    groups: { g1: { groupId: 'g1', requiresConfirmation: true } },
+    macros: { m1: { macroId: 'm1', requiresConfirmation: true } },
+  });
+  const { ctx, calls, waits, emit } = makeContext({ state });
+  const sceneHandle = renderer.renderWidget(
+    { id: 'sc', type: 'scene_button', sceneId: 'risk', label: 'Scène risquée' },
+    ctx,
+  );
+  const sceneButton = byClass(sceneHandle.element, 'widget-button')[0];
+  state.data.scenes.risk = { sceneId: 'risk', requiresConfirmation: false, riskLevel: 'high' };
+  emit();
+  sceneButton.dispatch('click');
+  assert.equal(calls.length, 0);
+  const sceneConfirm = all(
+    byClass(sceneHandle.element, 'widget-confirm')[0],
+    (node) => node.tagName === 'BUTTON',
+  ).find((node) => node.textContent === 'Confirmer');
+  sceneConfirm.dispatch('click');
+  await settle();
+  assert.deepEqual(calls[0], { kind: 'scene', sceneId: 'risk', confirm: true });
+
+  const groupHandle = renderer.renderWidget(
+    {
+      id: 'g',
+      type: 'button_action',
+      label: 'Groupe risqué',
+      target: { kind: 'group', id: 'g1' },
+    },
+    ctx,
+  );
+  const groupButton = byClass(groupHandle.element, 'widget-button')[0];
+  groupButton.dispatch('click');
+  assert.equal(calls.length, 1);
+  const groupConfirm = all(
+    byClass(groupHandle.element, 'widget-confirm')[0],
+    (node) => node.tagName === 'BUTTON',
+  ).find((node) => node.textContent === 'Confirmer');
+  groupConfirm.dispatch('click');
+  await settle();
+  assert.deepEqual(calls[1], {
+    kind: 'group',
+    groupId: 'g1',
+    params: undefined,
+    confirm: true,
+  });
+
+  const macroHandle = renderer.renderWidget(
+    {
+      id: 'm',
+      type: 'button_action',
+      label: 'Macro risquée',
+      target: { kind: 'macro', id: 'm1' },
+    },
+    ctx,
+  );
+  const macroButton = byClass(macroHandle.element, 'widget-button')[0];
+  macroButton.dispatch('click');
+  const macroBox = byClass(macroHandle.element, 'widget-confirm')[0];
+  assert.equal(macroBox.hidden, false);
+  const cancel = all(macroBox, (node) => node.tagName === 'BUTTON').find(
+    (node) => node.textContent === 'Annuler',
+  );
+  cancel.dispatch('click');
+  assert.equal(macroBox.hidden, true);
+  assert.equal(macroButton.disabled, false);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(waits, ['cmd_1', 'cmd_2']);
+});
+
+test('hors ligne : contrôles désactivés, puis réactivés au retour en ligne', async () => {
+  const state = makeState({
+    devices: { d: { deviceId: 'd', state: { on: false, level: 10 } } },
+    controlsEnabled: false,
+  });
+  const { ctx, calls, emit } = makeContext({ state });
+  const buttonHandle = renderer.renderWidget(
+    { id: 'b', type: 'button_action', label: 'Action', target: { kind: 'device', id: 'd' } },
+    ctx,
+  );
+  const switchHandle = renderer.renderWidget(
+    { id: 's', type: 'switch', deviceId: 'd', label: 'Interrupteur' },
+    ctx,
+  );
+  const sliderHandle = renderer.renderWidget(
+    { id: 'sl', type: 'slider', deviceId: 'd', label: 'Niveau' },
+    ctx,
+  );
+  const selectHandle = renderer.renderWidget(
+    {
+      id: 'se',
+      type: 'select',
+      deviceId: 'd',
+      label: 'Mode',
+      action: 'setMode',
+      options: [{ value: 'confort', label: 'Confort' }],
+    },
+    ctx,
+  );
+  const button = byClass(buttonHandle.element, 'widget-button')[0];
+  const switchInput = byClass(switchHandle.element, 'widget-switch-input')[0];
+  const sliderInput = byClass(sliderHandle.element, 'widget-slider-input')[0];
+  const selectInput = byClass(selectHandle.element, 'widget-select-input')[0];
+  assert.equal(button.disabled, true);
+  assert.equal(switchInput.disabled, true);
+  assert.equal(sliderInput.disabled, true);
+  assert.equal(selectInput.disabled, true);
+  button.dispatch('click');
+  await settle();
+  assert.equal(calls.length, 0);
+  assert.match(byClass(buttonHandle.element, 'widget-status')[0].textContent, /Hors ligne/);
+
+  state.connection.controlsEnabled = true;
+  emit();
+  assert.equal(button.disabled, false);
+  assert.equal(switchInput.disabled, false);
+  assert.equal(sliderInput.disabled, false);
+  assert.equal(selectInput.disabled, false);
+  button.dispatch('click');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(byClass(buttonHandle.element, 'widget-status')[0].textContent, 'Commande terminée.');
+});
+
+test('échec d’une commande : l’interrupteur, le curseur et le sélecteur reviennent à l’état réel', async () => {
+  const state = makeState({
+    devices: {
+      sw: { deviceId: 'sw', state: { on: false } },
+      sl: { deviceId: 'sl', state: { position: 20 } },
+      se: { deviceId: 'se', state: { mode: 'confort' } },
+    },
+  });
+  const { ctx } = makeContext({
+    state,
+    waitOutcome: () => ({ status: 'failed', error: { message: 'Refusé' } }),
+  });
+  const sw = renderer.renderWidget({ id: 'sw', type: 'switch', deviceId: 'sw', label: 'SW' }, ctx);
+  const sl = renderer.renderWidget(
+    {
+      id: 'sl',
+      type: 'slider',
+      deviceId: 'sl',
+      label: 'SL',
+      action: 'setPosition',
+      minimum: 0,
+      maximum: 100,
+    },
+    ctx,
+  );
+  const se = renderer.renderWidget(
+    {
+      id: 'se',
+      type: 'select',
+      deviceId: 'se',
+      label: 'SE',
+      action: 'setMode',
+      options: [
+        { value: 'confort', label: 'Confort' },
+        { value: 'eco', label: 'Éco' },
+      ],
+    },
+    ctx,
+  );
+  const swInput = byClass(sw.element, 'widget-switch-input')[0];
+  const slInput = byClass(sl.element, 'widget-slider-input')[0];
+  const seInput = byClass(se.element, 'widget-select-input')[0];
+  swInput.checked = true;
+  swInput.dispatch('change');
+  slInput.value = '80';
+  slInput.dispatch('input');
+  slInput.dispatch('change');
+  seInput.value = 'eco';
+  seInput.dispatch('change');
+  await settle();
+  assert.equal(swInput.checked, false);
+  assert.equal(slInput.value, '20');
+  assert.equal(byClass(sl.element, 'widget-slider-value')[0].textContent, '20');
+  assert.equal(seInput.value, 'confort');
+  for (const handle of [sw, sl, se]) {
+    assert.equal(byClass(handle.element, 'widget-status')[0].textContent, 'Échec : Refusé');
+  }
+  assert.equal(swInput.disabled, false);
+  assert.equal(slInput.disabled, false);
+  assert.equal(seInput.disabled, false);
+});
+
+test('commande déjà terminée dans l’ACK : aucune attente d’événement', async () => {
+  const { ctx, calls, waits } = makeContext({
+    execute: async () => ({ commandId: 'cmd_now', status: 'done' }),
+  });
+  const handle = renderer.renderWidget(
+    { id: 'b', type: 'button_action', label: 'Action', target: { kind: 'device', id: 'd' } },
+    ctx,
+  );
+  byClass(handle.element, 'widget-button')[0].dispatch('click');
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+  assert.equal(byClass(handle.element, 'widget-status')[0].textContent, 'Commande terminée.');
+});
+
+test('formatage des résultats partiels', () => {
+  assert.deepEqual(
+    common.formatCommandOutcome({
+      status: 'partial',
+      results: [
+        { target: 'a', status: 'done' },
+        { target: 'b', status: 'failed' },
+      ],
+    }),
+    { message: 'Échec partiel : 1/2 (b).', state: 'error' },
+  );
+  assert.deepEqual(
+    common.formatCommandOutcome({ status: 'partial', results: [{ target: 'a', status: 'done' }] }),
+    { message: 'Commande terminée partiellement.', state: 'ok' },
+  );
+});
+
+test('destruction : les abonnements des widgets sont retirés', () => {
+  const { ctx, listenerCount } = makeContext();
+  const group = renderer.renderWidget(
+    {
+      id: 'tg',
+      type: 'tile_group',
+      items: [
+        { id: 'a', type: 'button_action', label: 'A', target: { kind: 'device', id: 'd' } },
+        { id: 'b', type: 'button_action', label: 'B', target: { kind: 'device', id: 'd' } },
+      ],
+    },
+    ctx,
+  );
+  const sw = renderer.renderWidget({ id: 'sw', type: 'switch', deviceId: 'd', label: 'SW' }, ctx);
+  assert.equal(listenerCount(), 3);
+  group.destroy();
+  assert.equal(listenerCount(), 1);
+  sw.destroy();
+  assert.equal(listenerCount(), 0);
 });

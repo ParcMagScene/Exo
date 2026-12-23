@@ -17,21 +17,21 @@ export type { CommandOutcome, WidgetContext, WidgetCommand, WidgetHandle } from 
 
 type WidgetRenderer = (widget: WidgetRecord, context: WidgetContext) => WidgetHandle;
 
-const RENDERERS: Record<string, WidgetRenderer> = {
-  button_action: renderButtonAction,
-  switch: renderSwitch,
-  slider: renderSlider,
-  select: renderSelect,
-  scene_button: renderSceneButton,
-  tile_group: renderTileGroup,
-};
+const RENDERERS = new Map<string, WidgetRenderer>([
+  ['button_action', renderButtonAction],
+  ['switch', renderSwitch],
+  ['slider', renderSlider],
+  ['select', renderSelect],
+  ['scene_button', renderSceneButton],
+  ['tile_group', renderTileGroup],
+]);
 
-export const SUPPORTED_WIDGET_TYPES = Object.keys(RENDERERS);
+export const SUPPORTED_WIDGET_TYPES = [...RENDERERS.keys()];
 
 export function renderWidget(widget: unknown, context: WidgetContext): WidgetHandle {
   if (!isRecord(widget)) return createUnknownWidget('');
   const type = typeof widget.type === 'string' ? widget.type : '';
-  const renderer = RENDERERS[type];
+  const renderer = RENDERERS.get(type);
   if (!renderer) return createUnknownWidget(type);
   return renderer(widget, context);
 }

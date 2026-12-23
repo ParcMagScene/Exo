@@ -2,6 +2,7 @@ import { el } from '../ui/dom';
 import {
   asString,
   commandForSwitchWidget,
+  commandsEnabled,
   runWidgetCommand,
   setWidgetStatus,
   widgetId,
@@ -36,7 +37,9 @@ export function renderSwitch(widget: WidgetRecord, context: WidgetContext): Widg
   let busy = false;
 
   const sync = () => {
-    if (!busy) input.checked = readOn();
+    if (busy) return;
+    input.checked = readOn();
+    input.disabled = !commandsEnabled(context.getState());
   };
   sync();
   const unsubscribe = context.subscribe(sync);
@@ -60,8 +63,8 @@ export function renderSwitch(widget: WidgetRecord, context: WidgetContext): Widg
     input.disabled = true;
     void runWidgetCommand(context, command, status).then((result) => {
       busy = false;
-      input.disabled = false;
       if (!result.ok) sync();
+      else input.disabled = !commandsEnabled(context.getState());
     });
   });
 

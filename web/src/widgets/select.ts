@@ -3,6 +3,7 @@ import {
   actionParamName,
   asString,
   commandForSelectWidget,
+  commandsEnabled,
   isRecord,
   runWidgetCommand,
   setWidgetStatus,
@@ -62,7 +63,9 @@ export function renderSelect(widget: WidgetRecord, context: WidgetContext): Widg
   let busy = false;
 
   const sync = () => {
-    if (!busy) select.value = readValue();
+    if (busy) return;
+    select.value = readValue();
+    select.disabled = !commandsEnabled(context.getState());
   };
   sync();
   const unsubscribe = context.subscribe(sync);
@@ -86,8 +89,8 @@ export function renderSelect(widget: WidgetRecord, context: WidgetContext): Widg
     select.disabled = true;
     void runWidgetCommand(context, command, status).then((result) => {
       busy = false;
-      select.disabled = false;
       if (!result.ok) sync();
+      else select.disabled = !commandsEnabled(context.getState());
     });
   });
 

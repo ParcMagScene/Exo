@@ -303,12 +303,17 @@ export function deleteCameraStreamRequest(
   ).then(() => undefined);
 }
 
+export interface CommandError {
+  code?: string;
+  message?: string;
+}
+
 export interface CommandAck {
   commandId: string;
   status?: string;
   target?: string;
   results?: unknown[];
-  [key: string]: unknown;
+  error?: CommandError;
 }
 
 export interface CommandOptions {

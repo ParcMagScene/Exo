@@ -1,20 +1,8 @@
-import type { Role } from '../api/http';
+import type { CommandAck, CommandError, Role } from '../api/http';
 import type { StoreState } from '../store/state';
 import { el } from '../ui/dom';
 
 export type WidgetRecord = Record<string, unknown>;
-
-export interface CommandAck {
-  commandId: string;
-  status?: string;
-  results?: unknown[];
-  [key: string]: unknown;
-}
-
-export interface CommandError {
-  code?: string;
-  message?: string;
-}
 
 export interface CommandOutcome {
   status: string;
@@ -63,6 +51,43 @@ export function asFiniteNumber(value: unknown): number | null {
 
 export function widgetId(widget: WidgetRecord): string {
   return asString(widget.id) ?? 'widget';
+}
+
+export function parseButtonSize(widget: WidgetRecord): 'small' | 'normal' | 'large' {
+  const size = asString(widget.size);
+  return size === 'small' || size === 'large' ? size : 'normal';
+}
+
+export function commandsEnabled(state: Readonly<StoreState>): boolean {
+  return state.connection?.controlsEnabled !== false;
+}
+
+function isRiskyScene(scene: unknown): boolean {
+  return isRecord(scene) && (scene.requiresConfirmation === true || scene.riskLevel === 'high');
+}
+
+export function sceneRequiresConfirmation(
+  context: WidgetContext,
+  sceneId: string | null,
+): boolean {
+  if (!sceneId) return false;
+  return isRiskyScene(context.getState().data.scenes[sceneId]);
+}
+
+export function buttonRequiresConfirmation(
+  widget: WidgetRecord,
+  context: WidgetContext,
+): boolean {
+  if (widget.requiresConfirmation === true) return true;
+  const target = isRecord(widget.target) ? widget.target : null;
+  const kind = target ? asString(target.kind) : null;
+  const id = target ? asString(target.id) : null;
+  if (!kind || !id) return false;
+  const data = context.getState().data;
+  if (kind === 'scene') return isRiskyScene(data.scenes[id]);
+  if (kind === 'group') return data.groups[id]?.requiresConfirmation === true;
+  if (kind === 'macro') return data.macros[id]?.requiresConfirmation === true;
+  return false;
 }
 
 export function actionParamName(action: string): string {
@@ -212,6 +237,18 @@ export function formatCommandOutcome(outcome: CommandOutcome): {
   };
 }
 
+const TERMINAL_STATUSES = new Set(['done', 'partial', 'failed', 'timeout']);
+
+function isDetached(node: HTMLElement): boolean {
+  return node.isConnected === false;
+}
+
+function outcomeFromAck(ack: CommandAck): CommandOutcome | null {
+  if (!ack.status || !TERMINAL_STATUSES.has(ack.status)) return null;
+  const results = Array.isArray(ack.results) ? ack.results.filter(isRecord) : undefined;
+  return { status: ack.status, error: ack.error, results };
+}
+
 export async function runWidgetCommand(
   context: WidgetContext,
   command: WidgetCommand,
@@ -221,15 +258,25 @@ export async function runWidgetCommand(
     setWidgetStatus(status, 'Rôle lecture : commande désactivée.', 'error');
     return { ok: false };
   }
+  if (!commandsEnabled(context.getState())) {
+    setWidgetStatus(status, 'Hors ligne : commande désactivée.', 'idle');
+    return { ok: false };
+  }
   setWidgetStatus(status, 'Envoi…', 'pending');
   try {
     const ack = await context.execute(command);
-    setWidgetStatus(status, 'En attente de l’événement…', 'pending');
-    const outcome = await context.waitForCommand(ack.commandId);
+    if (isDetached(status)) return { ok: false };
+    let outcome = outcomeFromAck(ack);
+    if (!outcome) {
+      setWidgetStatus(status, 'En attente de l’événement…', 'pending');
+      outcome = await context.waitForCommand(ack.commandId);
+      if (isDetached(status)) return { ok: false };
+    }
     const formatted = formatCommandOutcome(outcome);
     setWidgetStatus(status, formatted.message, formatted.state);
     return { ok: formatted.state !== 'error' };
   } catch (error) {
+    if (isDetached(status)) return { ok: false };
     const message =
       error instanceof Error && error.message ? error.message : 'Commande impossible.';
     setWidgetStatus(status, `Échec : ${message}`, 'error');
@@ -241,7 +288,7 @@ export interface CommandButtonOptions {
   id: string;
   label: string;
   command: WidgetCommand | null;
-  requiresConfirmation: boolean;
+  requiresConfirmation: () => boolean;
   size: 'small' | 'normal' | 'large';
   className: string;
   color?: string | null;
@@ -280,6 +327,8 @@ export function renderCommandButton(options: CommandButtonOptions): WidgetHandle
   }
 
   let busy = false;
+  let confirmOpen = false;
+  let confirmMounted = false;
   const confirmButton = el('button', { type: 'button', class: 'btn btn-danger' }, ['Confirmer']);
   const cancelButton = el('button', { type: 'button', class: 'btn btn-secondary' }, ['Annuler']);
   const confirmBox = el('div', { class: 'widget-confirm', role: 'group' }, [
@@ -288,6 +337,22 @@ export function renderCommandButton(options: CommandButtonOptions): WidgetHandle
   ]);
   confirmBox.hidden = true;
 
+  const setConfirmVisible = (visible: boolean) => {
+    if (visible && !confirmMounted) {
+      container.append(confirmBox);
+      confirmMounted = true;
+    }
+    confirmBox.hidden = !visible;
+    confirmOpen = visible;
+  };
+
+  const syncDisabled = () => {
+    if (busy) return;
+    const offline = !commandsEnabled(context.getState());
+    if (confirmOpen) confirmButton.disabled = offline;
+    else button.disabled = offline;
+  };
+
   const run = async (confirmed: boolean) => {
     if (busy) return;
     busy = true;
@@ -295,34 +360,35 @@ export function renderCommandButton(options: CommandButtonOptions): WidgetHandle
     confirmButton.disabled = true;
     cancelButton.disabled = true;
     await runWidgetCommand(context, confirmed ? { ...command, confirm: true } : command, status);
-    confirmBox.hidden = true;
     confirmButton.disabled = false;
     cancelButton.disabled = false;
-    button.disabled = false;
+    setConfirmVisible(false);
     busy = false;
+    syncDisabled();
   };
 
-  if (options.requiresConfirmation) {
-    container.append(confirmBox);
-    button.addEventListener('click', () => {
-      if (busy) return;
+  button.addEventListener('click', () => {
+    if (busy) return;
+    if (options.requiresConfirmation()) {
+      setConfirmVisible(true);
       button.disabled = true;
-      confirmBox.hidden = false;
+      confirmButton.disabled = !commandsEnabled(context.getState());
       confirmButton.focus();
-    });
-    cancelButton.addEventListener('click', () => {
-      if (busy) return;
-      confirmBox.hidden = true;
-      button.disabled = false;
-      button.focus();
-    });
-    confirmButton.addEventListener('click', () => {
-      void run(true);
-    });
-  } else {
-    button.addEventListener('click', () => {
-      void run(false);
-    });
-  }
-  return { element: container };
+      return;
+    }
+    void run(false);
+  });
+  cancelButton.addEventListener('click', () => {
+    if (busy || !confirmOpen) return;
+    setConfirmVisible(false);
+    button.disabled = !commandsEnabled(context.getState());
+    button.focus();
+  });
+  confirmButton.addEventListener('click', () => {
+    if (!busy) void run(true);
+  });
+
+  const unsubscribe = context.subscribe(syncDisabled);
+  syncDisabled();
+  return { element: container, destroy: unsubscribe };
 }

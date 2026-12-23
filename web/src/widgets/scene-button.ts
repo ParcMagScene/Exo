@@ -1,7 +1,9 @@
 import {
   asString,
   commandForSceneWidget,
+  parseButtonSize,
   renderCommandButton,
+  sceneRequiresConfirmation,
   widgetId,
   type WidgetContext,
   type WidgetHandle,
@@ -12,16 +14,13 @@ export function renderSceneButton(
   widget: WidgetRecord,
   context: WidgetContext,
 ): WidgetHandle {
-  const rawSize = asString(widget.size);
-  const size = rawSize === 'small' || rawSize === 'large' ? rawSize : 'normal';
   const sceneId = asString(widget.sceneId);
-  const scene = sceneId ? context.getState().data.scenes[sceneId] : undefined;
   return renderCommandButton({
     id: widgetId(widget),
     label: asString(widget.label) ?? 'Scène',
     command: commandForSceneWidget(widget),
-    requiresConfirmation: scene?.requiresConfirmation === true,
-    size,
+    requiresConfirmation: () => sceneRequiresConfirmation(context, sceneId),
+    size: parseButtonSize(widget),
     className: 'widget-button-scene',
     context,
   });

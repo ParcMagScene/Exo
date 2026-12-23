@@ -4,6 +4,7 @@ import {
   asFiniteNumber,
   asString,
   commandForSliderWidget,
+  commandsEnabled,
   runWidgetCommand,
   setWidgetStatus,
   widgetId,
@@ -62,6 +63,7 @@ export function renderSlider(widget: WidgetRecord, context: WidgetContext): Widg
     const value = readValue();
     input.value = String(value);
     output.textContent = String(value);
+    input.disabled = !commandsEnabled(context.getState());
   };
   sync();
   const unsubscribe = context.subscribe(sync);
@@ -94,8 +96,8 @@ export function renderSlider(widget: WidgetRecord, context: WidgetContext): Widg
     input.disabled = true;
     void runWidgetCommand(context, command, status).then((result) => {
       busy = false;
-      input.disabled = false;
       if (result.ok) {
+        input.disabled = !commandsEnabled(context.getState());
         output.textContent = String(value);
       } else {
         sync();
