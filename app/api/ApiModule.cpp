@@ -378,12 +378,13 @@ bool ApiModule::start(const QString &configPath)
                                       m_wsTicketStore.get());
     m_wsHub->setVoiceSessionManager(m_voiceSessionManager.get());
     m_wsHub->setVoiceWsHandler(m_voiceWsHandler.get());
-    m_wsHub->setLayoutResolver([this](const ApiAuth::Identity &identity) {
-        return m_layoutController
-            ? m_layoutController->resolveLayout(identity.deviceType, identity.role,
-                                                QString())
-            : QJsonObject();
-    });
+    m_wsHub->setLayoutResolver(
+        [this](const ApiAuth::Identity &identity, const QString &mode) {
+            return m_layoutController
+                ? m_layoutController->resolveLayout(identity.deviceType, identity.role,
+                                                    mode)
+                : QJsonObject();
+        });
     m_wsHub->setMaxStateSessions(loadedConfig.stateSessionsMax());
     m_wsHub->setTicketRateLimit(loadedConfig.wsTicketsPerMinutePerDevice());
     m_wsHub->registerRoutes(*m_router);
@@ -415,7 +416,8 @@ bool ApiModule::start(const QString &configPath)
     // cache de HouseAdapter. Aucune sonde réseau ici : le snapshot doit
     // rester immédiat et ne pas bloquer le battement de cœur.
     m_wsHub->setSnapshotProvider(
-        [this](const QStringList &topics, const ApiAuth::Identity &identity) {
+        [this](const QStringList &topics, const ApiAuth::Identity &identity,
+               const QString &mode) {
             QJsonObject data;
             for (const QString &topic : topics) {
                 if (topic == QLatin1String("house") && m_houseAdapter) {
@@ -442,7 +444,7 @@ bool ApiModule::start(const QString &configPath)
                     data.insert(topic, m_cameraAdapter->camera(topic.mid(7)));
                 } else if (topic == QLatin1String("ui.layout") && m_layoutController) {
                     data.insert(topic, m_layoutController->resolveLayout(
-                                           identity.deviceType, identity.role, QString()));
+                                           identity.deviceType, identity.role, mode));
                 } else if (topic == QLatin1String("groups") && m_groupStore) {
                     QJsonObject snapshot;
                     snapshot.insert(QStringLiteral("items"), m_groupStore->groupsJson());

@@ -755,6 +755,7 @@ STATE_CLIENT_SCHEMAS = {
             "type": {"const": "hello"},
             "since": {"type": "integer", "minimum": 0},
             "topics": arr({"type": "string"}),
+            "mode": {"type": "string", "maxLength": 32},
         },
     ),
     "subscribe": obj(

@@ -11,7 +11,8 @@
       "message": {
         "type": "hello",
         "since": 1400,
-        "topics": ["house", "device:salon-lampe-01", "status", "ui.layout"]
+        "topics": ["house", "device:salon-lampe-01", "status", "ui.layout"],
+        "mode": "normal"
       }
     },
     {

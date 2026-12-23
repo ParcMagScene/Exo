@@ -183,7 +183,7 @@ struct WsClient {
         return waitFor([this]() { return connected; }, 3000);
     }
 
-    void sendHello(const QStringList &topics)
+    void sendHello(const QStringList &topics, const QString &mode = QString())
     {
         QJsonArray array;
         for (const QString &topic : topics)
@@ -191,6 +191,8 @@ struct WsClient {
         QJsonObject hello;
         hello.insert(QStringLiteral("type"), QStringLiteral("hello"));
         hello.insert(QStringLiteral("topics"), array);
+        if (!mode.isEmpty())
+            hello.insert(QStringLiteral("mode"), mode);
         socket.sendTextMessage(
             QString::fromUtf8(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
     }
@@ -1163,17 +1165,18 @@ void TestApiLayouts::testUI09EvenementLayout()
 
     QJsonObject panelBody = platineBody();
     panelBody.insert(QStringLiteral("role"), QStringLiteral("pilotage"));
+    panelBody.insert(QStringLiteral("mode"), QStringLiteral("nuit"));
     const HttpResult panel =
         server.post(QStringLiteral("/api/v1/ui/layouts"), server.adminToken, panelBody);
     QCOMPARE(panel.status, 201);
     const QString panelId = panel.json.value(QStringLiteral("layoutId")).toString();
 
-    // Session platine pilotage et session PC administration connectées.
+    // Session platine pilotage en mode nuit et session PC administration.
     WsClient platine;
     const QString platineTicket = server.wsTicket(server.pilotageToken);
     QVERIFY(!platineTicket.isEmpty());
     QVERIFY(platine.open(server.port, platineTicket));
-    platine.sendHello({ QStringLiteral("ui.layout") });
+    platine.sendHello({ QStringLiteral("ui.layout") }, QStringLiteral("nuit"));
     QVERIFY(waitFor([&platine]() { return platine.countOfType(QStringLiteral("snapshot")) > 0; }));
     const QJsonObject platineSnapshot = platine.firstOfType(QStringLiteral("snapshot"));
     const QJsonObject snapshotLayout =
@@ -1182,6 +1185,23 @@ void TestApiLayouts::testUI09EvenementLayout()
             .value(QStringLiteral("ui.layout"))
             .toObject();
     QCOMPARE(snapshotLayout.value(QStringLiteral("layoutId")).toString(), panelId);
+
+    // Même jeton sans mode : l'écran de mode ne s'applique pas, repli défaut.
+    WsClient platineSansMode;
+    const QString sansModeTicket = server.wsTicket(server.pilotageToken);
+    QVERIFY(!sansModeTicket.isEmpty());
+    QVERIFY(platineSansMode.open(server.port, sansModeTicket));
+    platineSansMode.sendHello({ QStringLiteral("ui.layout") });
+    QVERIFY(waitFor([&platineSansMode]() {
+        return platineSansMode.countOfType(QStringLiteral("snapshot")) > 0;
+    }));
+    const QJsonObject sansModeLayout =
+        platineSansMode.firstOfType(QStringLiteral("snapshot"))
+            .value(QStringLiteral("data"))
+            .toObject()
+            .value(QStringLiteral("ui.layout"))
+            .toObject();
+    QCOMPARE(sansModeLayout.value(QStringLiteral("layoutId")).toString(), defaultId);
 
     WsClient bureau;
     const QString bureauTicket = server.wsTicket(server.adminToken);
@@ -1229,10 +1249,13 @@ void TestApiLayouts::testUI09EvenementLayout()
     QCOMPARE(pushedLayout.value(QStringLiteral("revision")).toInt(), 2);
     QVERIFY(isIsoDate(event.value(QStringLiteral("ts")).toString()));
 
-    // Le PC administration garde son écran par défaut : aucun ui.layout.
+    // Les sessions sans le mode nuit gardent l'écran par défaut : aucun
+    // ui.layout. La session du même jeton mais sans mode ne reçoit rien.
     QTest::qWait(100);
     QCOMPARE(bureau.countOfType(QStringLiteral("ui.layout")), 0);
+    QCOMPARE(platineSansMode.countOfType(QStringLiteral("ui.layout")), 0);
     QVERIFY(bureau.countOfType(QStringLiteral("ui.layouts.updated")) >= 1);
+    QVERIFY(platineSansMode.countOfType(QStringLiteral("ui.layouts.updated")) >= 1);
 
     // Suppression de l'écran de la platine : retour à l'écran par défaut.
     QCOMPARE(server.del(layoutPath(panelId), server.adminToken).status, 204);
@@ -1256,6 +1279,7 @@ void TestApiLayouts::testUI09EvenementLayout()
                  .toBool(),
              true);
     platine.socket.close();
+    platineSansMode.socket.close();
     bureau.socket.close();
 }
 

@@ -47,6 +47,7 @@ reçoit la fermeture `4403`.
 |---|---|
 | `since` | Dernier `seq` reçu (facultatif). Absent = snapshot complet seulement |
 | `topics` | Filtres demandés. Absent ou vide = sujets autorisés par défaut : `house`, `status`, `commands`, `ui.layout` |
+| `mode` | Mode actif demandé par la session (facultatif, 32 caractères maximum). Sert à résoudre `ui.layout` dans le snapshot et les événements. Absent = aucun mode |
 
 Sujets possibles :
 
@@ -190,9 +191,9 @@ une commande précise. Le sujet `commands` donne tous les changements.
 | `ui.layout` | `ui.layout` | `{ "layout": Layout }` pour l'appareil connecté |
 | `ui.layouts.updated` | `ui.layout` | `{ "layoutId": "...", "revision": 8, "deleted": false }` |
 
-Le serveur résout `ui.layout` selon l'appareil de la session. Un écran mis à
-jour provoque le rechargement de l'affichage. Si l'écran devient invalide,
-le client revient à l'écran par défaut.
+Le serveur résout `ui.layout` selon l'appareil, le rôle et le mode de la
+session. Un écran mis à jour provoque le rechargement de l'affichage. Si
+l'écran devient invalide, le client revient à l'écran par défaut.
 
 ### Assistant
 | `type` | Sujet | `data` |

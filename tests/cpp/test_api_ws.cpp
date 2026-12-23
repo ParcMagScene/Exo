@@ -832,7 +832,7 @@ void TestApiWs::testWs07ResyncEtatSur()
 
     bool lampOn = false;
     server.module.wsHub()->setSnapshotProvider(
-        [&lampOn](const QStringList &topics, const ApiAuth::Identity &) {
+        [&lampOn](const QStringList &topics, const ApiAuth::Identity &, const QString &) {
             QJsonObject data;
             for (const QString &topic : topics) {
                 if (topic == QLatin1String("house")) {

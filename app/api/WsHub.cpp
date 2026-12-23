@@ -102,6 +102,12 @@ QString layoutKey(const QJsonObject &layout)
         + QString::number(layout.value(QStringLiteral("revision")).toInt());
 }
 
+// Clé de livraison ciblée d'un écran : jeton et mode de la session.
+QString layoutTargetKey(const QString &tokenId, const QString &mode)
+{
+    return tokenId + QLatin1Char('\n') + mode;
+}
+
 } // namespace
 
 struct WsHub::Session {
@@ -115,6 +121,8 @@ struct WsHub::Session {
     bool flushScheduled = false;
     int invalidMessages = 0;
     bool closing = false;
+    // Mode déclaré dans hello (vide si absent).
+    QString mode;
     // Dernier écran reçu par la session (layoutId:revision).
     QString lastLayoutKey;
 };
@@ -672,7 +680,25 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
         return;
     }
 
+    QString mode;
+    if (message.contains(QStringLiteral("mode"))
+        && !message.value(QStringLiteral("mode")).isNull()) {
+        const QJsonValue value = message.value(QStringLiteral("mode"));
+        if (!value.isString()) {
+            invalidMessage(session, QStringLiteral("mode invalide : chaîne attendue"));
+            return;
+        }
+        mode = value.toString().trimmed();
+        if (mode.size() > 32) {
+            invalidMessage(session,
+                          QStringLiteral("mode invalide : 32 caractères maximum"));
+            return;
+        }
+    }
+
     session.topics = topics;
+    session.mode = mode;
+    session.lastLayoutKey.clear();
     session.outbox.clear();
     session.helloDone = true;
     session.lastPong = now();
@@ -705,8 +731,9 @@ void WsHub::handleHello(Session &session, const QJsonObject &message)
     const EventBus::ReplayResult replay = m_eventBus->replaySince(since);
     if (replay.complete) {
         for (const EventBus::Event &event : replay.events) {
-            if (!event.targetTokenId.isEmpty()
-                && event.targetTokenId != session.identity.tokenId)
+            if (!event.targetKey.isEmpty()
+                && event.targetKey
+                    != layoutTargetKey(session.identity.tokenId, session.mode))
                 continue;
             if (!TopicFilter::matches(session.topics, event))
                 continue;
@@ -783,8 +810,9 @@ void WsHub::onEventPublished(const EventBus::Event &event)
         Session *session = sessionFor(socket);
         if (!session || session->closing || !session->helloDone)
             continue;
-        if (!event.targetTokenId.isEmpty()
-            && event.targetTokenId != session->identity.tokenId)
+        if (!event.targetKey.isEmpty()
+            && event.targetKey
+                != layoutTargetKey(session->identity.tokenId, session->mode))
             continue;
         if (!validateToken(*session, true))
             continue;
@@ -814,15 +842,18 @@ void WsHub::pushResolvedLayouts()
             continue;
         if (!session->topics.contains(QStringLiteral("ui.layout")))
             continue;
-        const QString tokenId = session->identity.tokenId;
-        if (!resolved.contains(tokenId))
-            resolved.insert(tokenId, m_layoutResolver(session->identity));
-        const QJsonObject layout = resolved.value(tokenId);
+        const QString targetKey =
+            layoutTargetKey(session->identity.tokenId, session->mode);
+        if (!resolved.contains(targetKey)) {
+            resolved.insert(targetKey,
+                            m_layoutResolver(session->identity, session->mode));
+        }
+        const QJsonObject layout = resolved.value(targetKey);
         const QString key = layoutKey(layout);
         if (key.isEmpty())
             continue;
         if (session->lastLayoutKey != key)
-            changed.insert(tokenId);
+            changed.insert(targetKey);
     }
     for (auto it = resolved.constBegin(); it != resolved.constEnd(); ++it) {
         if (!changed.contains(it.key()) || it.value().isEmpty())
@@ -856,10 +887,11 @@ void WsHub::heartbeat(Session &session)
 }
 
 QJsonObject WsHub::buildSnapshotData(const QStringList &topics,
-                                     const ApiAuth::Identity &identity) const
+                                     const ApiAuth::Identity &identity,
+                                     const QString &mode) const
 {
     if (m_snapshotProvider)
-        return m_snapshotProvider(topics, identity);
+        return m_snapshotProvider(topics, identity, mode);
 
     QJsonObject data;
     for (const QString &topic : topics) {
@@ -892,7 +924,8 @@ void WsHub::sendSnapshot(Session &session)
     for (const QString &topic : session.topics)
         topics.append(topic);
     snapshot.insert(QStringLiteral("topics"), topics);
-    const QJsonObject data = buildSnapshotData(session.topics, session.identity);
+    const QJsonObject data =
+        buildSnapshotData(session.topics, session.identity, session.mode);
     snapshot.insert(QStringLiteral("data"), data);
     if (session.topics.contains(QStringLiteral("ui.layout"))) {
         session.lastLayoutKey =

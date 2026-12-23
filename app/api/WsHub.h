@@ -67,12 +67,16 @@ public:
     static constexpr int kCloseHeartbeatTimeout = 4408;
     static constexpr int kCloseTooMany = 4429;
 
-    // Fournit les données de snapshot pour les sujets demandés.
+    // Fournit les données de snapshot pour les sujets demandés, avec le
+    // mode déclaré par la session (facultatif).
     using SnapshotProvider =
-        std::function<QJsonObject(const QStringList &topics, const ApiAuth::Identity &identity)>;
+        std::function<QJsonObject(const QStringList &topics,
+                                  const ApiAuth::Identity &identity,
+                                  const QString &mode)>;
     // Résout l'écran d'un appareil pour pousser ui.layout (T-37).
     using LayoutResolver =
-        std::function<QJsonObject(const ApiAuth::Identity &identity)>;
+        std::function<QJsonObject(const ApiAuth::Identity &identity,
+                                  const QString &mode)>;
 
     explicit WsHub(EventBus *eventBus = nullptr,
                    TokenStore *tokenStore = nullptr,
@@ -138,7 +142,8 @@ private:
     void sendSnapshot(Session &session);
     void sendResyncRequired(Session &session, quint64 seq);
     QJsonObject buildSnapshotData(const QStringList &topics,
-                                  const ApiAuth::Identity &identity) const;
+                                  const ApiAuth::Identity &identity,
+                                  const QString &mode) const;
     void sendText(Session &session, const QString &text);
     void sendJson(Session &session, const QJsonObject &json);
     void sendError(Session &session, const QString &code, const QString &message);
