@@ -168,5 +168,25 @@
     "startup_timeout_ms": 15000,
     "readiness_timeout_ms": 15000,
     "dependencies": []
+  },
+  {
+    "name": "Samsung",
+    "port": 8787,
+    "venv": ".venv",
+    "script": "python/domotique/samsung_service.py",
+    "args": [],
+    "startup_timeout_ms": 15000,
+    "readiness_timeout_ms": 15000,
+    "dependencies": []
+  },
+  {
+    "name": "Echo",
+    "port": 8789,
+    "venv": ".venv",
+    "script": "python/domotique/echo_service.py",
+    "args": [],
+    "startup_timeout_ms": 15000,
+    "readiness_timeout_ms": 15000,
+    "dependencies": []
   }
 ]

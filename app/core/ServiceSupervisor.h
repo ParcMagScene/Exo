@@ -79,6 +79,7 @@ private:
     void retryOrFail(const QString &name);
     void markReady(const QString &name);
     void advanceToNext();
+    void killStaleListenersOnPort(int port);
 
     // ── Utilitaires ──
     void setCurrentAction(const QString &action);

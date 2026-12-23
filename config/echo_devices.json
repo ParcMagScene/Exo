@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {
+      "id": "88:29:BF:0F:38:C4",
+      "name": "Echo Salon",
+      "ip": "192.168.1.12"
+    },
+    {
+      "id": "C0:95:CF:CE:74:6B",
+      "name": "Echo Cuisine",
+      "ip": "192.168.1.13"
+    },
+    {
+      "id": "68:DB:F5:46:62:5F",
+      "name": "Echo Chambre",
+      "ip": "192.168.1.14"
+    }
+  ]
+}

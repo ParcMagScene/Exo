@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QThread>
 #include <algorithm>
 
 // ── Constantes de timing (ms) ────────────────────────
@@ -91,6 +93,65 @@ void ServiceSupervisor::startNext()
     launchService(name);
 }
 
+// ── Arrêt des anciens processus Samsung / Echo ──────────
+
+#ifdef _WIN32
+// PID des processus en écoute sur le port (IPv4 et IPv6).
+static QList<qint64> listeningPids(int port)
+{
+    QProcess netstat;
+    netstat.start(QStringLiteral("netstat"), {QStringLiteral("-ano")});
+    if (!netstat.waitForFinished(3000))
+        return {};
+
+    const QString portSuffix = QStringLiteral(":%1").arg(port);
+    const QStringList lines = QString::fromLocal8Bit(netstat.readAllStandardOutput())
+                                  .split(QChar('\n'), Qt::SkipEmptyParts);
+    QList<qint64> pids;
+    for (const QString &rawLine : lines) {
+        // Proto  Adresse locale  Adresse distante  État  PID
+        const QStringList parts = rawLine.simplified().split(QChar(' '), Qt::SkipEmptyParts);
+        if (parts.size() < 5 || parts.at(3) != QLatin1String("LISTENING"))
+            continue;
+        // Le port doit terminer l'adresse locale (:80 ne doit pas matcher :8080)
+        if (!parts.at(1).endsWith(portSuffix))
+            continue;
+        bool ok = false;
+        const qint64 pid = parts.last().toLongLong(&ok);
+        if (ok && pid > 0 && !pids.contains(pid))
+            pids.append(pid);
+    }
+    return pids;
+}
+#endif
+
+void ServiceSupervisor::killStaleListenersOnPort(int port)
+{
+#ifdef _WIN32
+    if (port <= 0)
+        return;
+
+    const QList<qint64> pids = listeningPids(port);
+    for (qint64 pid : pids) {
+        hLog() << "[Superviseur] Ancien processus sur le port" << port
+               << "(PID" << pid << ") — arrêt avant relance";
+        QProcess taskkill;
+        taskkill.start(QStringLiteral("taskkill"),
+                       {QStringLiteral("/PID"), QString::number(pid),
+                        QStringLiteral("/T"), QStringLiteral("/F")});
+        taskkill.waitForFinished(3000);
+    }
+
+    // Attendre la libération effective du port (max 2 s)
+    if (!pids.isEmpty()) {
+        for (int i = 0; i < 20 && !listeningPids(port).isEmpty(); ++i)
+            QThread::msleep(100);
+    }
+#else
+    Q_UNUSED(port)
+#endif
+}
+
 // ── Lancement d'un service ──────────────────────────────
 
 void ServiceSupervisor::launchService(const QString &name)
@@ -101,6 +162,15 @@ void ServiceSupervisor::launchService(const QString &name)
     setCurrentAction(QStringLiteral("Lancement de %1…").arg(name));
     m_registry.setState(name, Exo::ServiceState::Starting);
     emit progressChanged();
+
+    // Samsung et Echo doivent toujours repartir avec le code et la configuration
+    // courants. Un arret force de la tache EXO laisse leurs anciens processus
+    // Python orphelins sur le port : on les arrete avant la relance.
+    if (name == QLatin1String("samsung") || name == QLatin1String("echo")) {
+        killStaleListenersOnPort(desc.port);
+        doLaunchProcess(name);
+        return;
+    }
 
     // Vérifier d'abord si le service tourne déjà (probe rapide)
     auto *quickProbe = new WebSocketClient(QStringLiteral("QuickProbe-") + name, this);

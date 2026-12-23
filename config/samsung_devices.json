@@ -1,0 +1,14 @@
+{
+  "devices": [
+    {
+      "entity_id": "media_player.tele_tq65qe1dauxxc",
+      "name": "Télé (TQ65QE1DAUXXC)",
+      "type": "tv"
+    },
+    {
+      "entity_id": "media_player.q_series_soundbar",
+      "name": "Q-Series Soundbar",
+      "type": "soundbar"
+    }
+  ]
+}

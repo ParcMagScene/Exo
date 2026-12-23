@@ -395,6 +395,114 @@ class TestSamsungService:
         devices = await self.svc.list_devices()
         assert isinstance(devices, list)
 
+    @pytest.mark.asyncio
+    async def test_home_assistant_fallback(self, monkeypatch, tmp_path):
+        import domotique.samsung_service as samsung_module
+
+        cfg = tmp_path / "samsung_devices.json"
+        cfg.write_text(json.dumps({"devices": [
+            {"entity_id": "media_player.tv1",
+             "name": "TV Salon", "type": "tv"},
+            {"entity_id": "media_player.bar1",
+             "name": "Barre Salon", "type": "soundbar"},
+        ]}), encoding="utf-8")
+        monkeypatch.setattr(samsung_module, "SAMSUNG_DEVICES_FILE", cfg)
+        monkeypatch.setenv("EXO_HA_URL", "http://ha.test:8123")
+        monkeypatch.setenv("EXO_HA_TOKEN", "test-token")
+        monkeypatch.delenv("EXO_SMARTTHINGS_TOKEN", raising=False)
+        monkeypatch.delenv("HA_URL", raising=False)
+        monkeypatch.delenv("HA_TOKEN", raising=False)
+
+        svc = SamsungService()
+        assert svc.configured is True
+        assert svc.backend == "home_assistant"
+
+        tv_state = {
+            "entity_id": "media_player.tv1",
+            "state": "on",
+            "attributes": {
+                "volume_level": 0.35,
+                "is_volume_muted": False,
+                "source": "HDMI1",
+            },
+        }
+        bar_state = {
+            "entity_id": "media_player.bar1",
+            "state": "unavailable",
+            "attributes": {},
+        }
+        responses = {"states": [tv_state, bar_state], "single": tv_state}
+        calls = []
+
+        async def fake_request(method, endpoint, data=None):
+            calls.append((method, endpoint, data))
+            if method == "GET" and endpoint == "states":
+                return responses["states"]
+            if method == "GET" and endpoint == "states/media_player.tv1":
+                return responses["single"]
+            if method == "POST":
+                return []
+            return None
+
+        monkeypatch.setattr(svc, "_ha_request", fake_request)
+
+        devices = await svc.list_devices()
+        assert len(devices) == 2
+        tv = next(d for d in devices if d["id_origin"] == "samsung:tv1")
+        assert tv["source"] == "samsung"
+        assert tv["type"] == "tv"
+        assert tv["online"] is True
+        assert tv["state"] == {
+            "on": True, "volume": 35, "mute": False, "source": "HDMI1",
+        }
+
+        bar = next(d for d in devices if d["id_origin"] == "samsung:bar1")
+        assert bar["type"] == "soundbar"
+        assert bar["online"] is False
+
+        state = await svc.get_state("samsung:tv1")
+        assert state["id_origin"] == "samsung:tv1"
+        assert state["state"]["on"] is True
+        assert await svc.get_state("samsung:inconnu") is None
+
+        calls.clear()
+        result = await svc.set_state("samsung:tv1", {"on": False, "volume": 50})
+        assert result["ok"] is True
+        assert calls == [
+            ("POST", "services/media_player/turn_off",
+             {"entity_id": "media_player.tv1"}),
+            ("POST", "services/media_player/volume_set",
+             {"entity_id": "media_player.tv1", "volume_level": 0.5}),
+        ]
+
+        calls.clear()
+        result = await svc.set_state("samsung:tv1", {"volume": "bad"})
+        assert result["ok"] is False
+        assert calls == []
+
+        result = await svc.set_state("samsung:inconnu", {"on": True})
+        assert result["ok"] is False
+
+        # Entite absente de HA : retires de la liste et du compteur.
+        responses["states"] = [tv_state]
+        devices = await svc.list_devices()
+        assert [d["id_origin"] for d in devices] == ["samsung:tv1"]
+        assert svc.metadata()["devices_count"] == 1
+
+        # HA indisponible : on conserve le dernier etat connu.
+        responses["states"] = None
+        devices = await svc.list_devices()
+        assert [d["id_origin"] for d in devices] == ["samsung:tv1"]
+
+        # Attribut volume invalide : ignore sans planter.
+        responses["states"] = [{
+            "entity_id": "media_player.tv1",
+            "state": "off",
+            "attributes": {"volume_level": "bad"},
+        }]
+        devices = await svc.list_devices()
+        assert devices[0]["state"] == {"on": False}
+
 
 # ═══════════════════════════════════════════════════════
 #  Tests EchoService
