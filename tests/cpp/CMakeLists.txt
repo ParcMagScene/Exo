@@ -2298,4 +2298,45 @@ set_tests_properties(test_api_voice_backend PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )
 
+# -- Voix sur Pi, étape 5 (T-35) : VX-01 à VX-09, VX-11 à VX-13, RL-09, RL-10
+#    avec le vrai ApiModule et le vrai backend de parole (faux serveurs).
+get_target_property(_voice_t35_base_sources test_api_stream_sessions SOURCES)
+set(_voice_t35_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_api_voice.cpp
+)
+foreach(_source IN LISTS _voice_t35_base_sources)
+    if(NOT _source MATCHES "test_api_stream_sessions\.cpp$"
+       AND NOT _source MATCHES "/app/core/(LogManager|ServiceRegistry)\.(cpp|h)$"
+       AND NOT _source MATCHES "/app/floorplan/FloorPlan(Item|Model|Serializer|Controller)\.(cpp|h)$")
+        list(APPEND _voice_t35_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_voice ${_voice_t35_sources})
+target_compile_definitions(test_api_voice PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_voice PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_sources(test_api_voice PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSpeechBackend.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceSpeechBackend.h
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.h
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioProfiler.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAnomalyDetector.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAutoCorrector.cpp
+)
+if(ENABLE_RTAUDIO)
+    target_sources(test_api_voice PRIVATE ${CMAKE_SOURCE_DIR}/app/audio/TTSAudioSinkRtAudio.cpp)
+endif()
+target_link_libraries(test_api_voice PRIVATE exo_testlib Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_voice COMMAND test_api_voice)
+set_tests_properties(test_api_voice PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
 # -- Commandes du plan 2D (T-25, CM-14 à CM-16) : FloorplanCommandController --

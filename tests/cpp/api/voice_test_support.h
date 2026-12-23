@@ -95,6 +95,7 @@ public:
     QByteArray receivedPcm;
     QVector<int> endedPcmSizes;
     QString finalText = QStringLiteral("allume la lumière du salon");
+    QString partialText;
     bool errorOnEnd = false;
     int failOnConnection = -1;
     int closeOnStartConnection = 0;
@@ -116,6 +117,7 @@ private:
         if (type == QLatin1String("start")) {
             ++startCount;
             m_pcmBySocket[socket].clear();
+            m_partialSent[socket] = false;
             if (closeOnStartConnection > 0
                 && m_connectionIndex.value(socket) == closeOnStartConnection) {
                 QTimer::singleShot(10, socket, [socket]() {
@@ -153,11 +155,19 @@ private:
         const QByteArray pcm(message.constData() + 4, message.size() - 4);
         receivedPcm.append(pcm);
         m_pcmBySocket[socket].append(pcm);
+        if (!partialText.isEmpty() && !m_partialSent.value(socket)) {
+            m_partialSent[socket] = true;
+            sendJson(socket, QJsonObject{
+                { QStringLiteral("type"), QStringLiteral("partial") },
+                { QStringLiteral("text"), partialText },
+            });
+        }
     }
 
     QWebSocketServer *m_server = nullptr;
     QHash<QWebSocket *, QByteArray> m_pcmBySocket;
     QHash<QWebSocket *, int> m_connectionIndex;
+    QHash<QWebSocket *, bool> m_partialSent;
 };
 
 // Faux serveur TTS : protocole de services/xtts/server_ws.py.
