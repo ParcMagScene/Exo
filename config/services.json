@@ -158,5 +158,15 @@
     "startup_timeout_ms": 15000,
     "readiness_timeout_ms": 15000,
     "dependencies": []
+  },
+  {
+    "name": "HaGuard",
+    "port": 8792,
+    "venv": ".venv",
+    "script": "python/domotique/ha_guard.py",
+    "args": ["--host", "127.0.0.1", "--port", "8792"],
+    "startup_timeout_ms": 15000,
+    "readiness_timeout_ms": 15000,
+    "dependencies": []
   }
 ]

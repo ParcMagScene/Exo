@@ -525,6 +525,9 @@ function Start-EXO {
         -Script 'python/news/news_server.py'           -Port 8774 -HealthTimeoutSeconds 0
     Start-EXOService -Name 'Knowledge' -Python $pythonVenv `
         -Script 'python/knowledge/knowledge_server.py' -Port 8775 -HealthTimeoutSeconds 0
+    # HaGuard : lance Home Assistant s'il n'ecoute pas, et le relance s'il tombe.
+    Start-EXOService -Name 'HaGuard'    -Python $pythonVenv `
+        -Script 'python/domotique/ha_guard.py'         -Port 8792 -HealthTimeoutSeconds 0
     # Connecteurs domotique optionnels, avant HomeGraph qui les interroge.
     # Sans cles (.env) ni fichier d'appareils (echo), ils restent inertes :
     # 0 appareil, aucun appel reseau.
