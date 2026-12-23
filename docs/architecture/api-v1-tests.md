@@ -172,7 +172,7 @@ et reconnexion, `ID` idempotence, `CM` commandes, `VD` vidéo, `VX` voix,
 | VD-07 | P0 | Auto | Ouvrir 3 sessions sur la même caméra depuis le même appareil | Les 2 premières sont acceptées, la 3e renvoie `429 stream_limit_reached` |
 | VD-08 | P0 | Auto | Fermer la tuile vidéo | `DELETE` appelé, session fermée, ressources libérées |
 | VD-09 | P0 | Auto | Passer l'onglet en arrière-plan | Flux coupé, session arrêtée |
-| VD-10 | P1 | Auto | Attendre l'expiration de la session (60 s) | Session refusée après expiration ; le client renouvelle |
+| VD-10 | P1 | Auto + Manuel | Attendre l'expiration de la session (60 s) | Serveur : session refusée après expiration et nouvelle session possible (`test_api_stream_sessions`). PWA : renouvellement automatique vers 50 s avant l'expiration, puis reprise du flux ; vérifié dans le navigateur avec le TTL réel de 60 s. Échec vérifié avec une session raccourcie et une réponse 503 simulée : message « Renouvellement du flux vidéo impossible : ... » et bouton « Réessayer ». |
 | VD-11 | P1 | Auto | Capture unique `POST /snapshot` | `200`, image JPEG valide |
 | VD-12 | P1 | Auto | Caméra hors ligne : flux et capture | `503 device_offline`, pas de blocage interface |
 | VD-13 | P1 | Auto | Vérifier l'audit après ouverture de flux | Entrée d'audit avec cible `camera:<id>`, sans `playUrl` ni identifiant de session |
@@ -315,6 +315,12 @@ Cas associés : `VD-01` à `VD-13`, `RL-07`, `RL-08`.
 - Les sessions expirent et se ferment proprement (onglet caché, tuile
   fermée). La limite est de 2 sessions par caméra et par appareil (1 en
   mode kiosque).
+- VD-10 : la PWA renouvelle automatiquement la session avant son expiration
+  (vers 50 s pour un TTL de 60 s, ou à mi-vie pour une session plus courte).
+  Vérifié dans le navigateur avec le TTL réel de 60 s : ancienne session
+  fermée, nouvelle session ouverte et flux repris. En cas d'échec (vérifié
+  avec une session raccourcie et une réponse 503 simulée), un message clair et
+  le bouton « Réessayer » sont affichés.
 - La charge de 3 flux simultanés est mesurée et ne dégrade pas le cœur EXO.
 - `VD-14` est vérifié à l'étape 7, `VD-15` à l'étape 6.
 
