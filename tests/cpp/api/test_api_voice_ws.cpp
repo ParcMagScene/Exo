@@ -335,6 +335,18 @@ struct SimulatedSpeech {
     {
     }
 
+    void scheduleFailure(const QString &voiceSessionId)
+    {
+        if (failureScheduled || failureMode == FailureMode::None)
+            return;
+        failureScheduled = true;
+        QTimer::singleShot(10, bridge, [this, voiceSessionId]() {
+            emit bridge->errorOccurred(voiceSessionId,
+                                       QStringLiteral("subsystem_unavailable"),
+                                       failureMessage);
+        });
+    }
+
     SpeechBridge::Backend backend()
     {
         SpeechBridge::Backend b;
@@ -342,30 +354,14 @@ struct SimulatedSpeech {
             ++startCalls;
             frames.clear();
             failureScheduled = false;
-            if (failureMode == FailureMode::UnavailableOnStart) {
-                failureScheduled = true;
-                QTimer::singleShot(10, bridge,
-                                   [this, voiceSessionId]() {
-                                       emit bridge->errorOccurred(
-                                           voiceSessionId,
-                                           QStringLiteral("subsystem_unavailable"),
-                                           failureMessage);
-                                   });
-            }
+            if (failureMode == FailureMode::UnavailableOnStart)
+                scheduleFailure(voiceSessionId);
             return true;
         };
         b.pushAudio = [this](const QString &voiceSessionId, const QByteArray &frame) {
             frames.append(frame);
-            if (failureMode == FailureMode::CutDuringCapture && !failureScheduled) {
-                failureScheduled = true;
-                QTimer::singleShot(10, bridge,
-                                   [this, voiceSessionId]() {
-                                       emit bridge->errorOccurred(
-                                           voiceSessionId,
-                                           QStringLiteral("subsystem_unavailable"),
-                                           failureMessage);
-                                   });
-            }
+            if (failureMode == FailureMode::CutDuringCapture)
+                scheduleFailure(voiceSessionId);
             if (frames.size() == 2) {
                 const QString partial = transcript.left(12) + QStringLiteral("...");
                 QTimer::singleShot(10, bridge,
@@ -1135,40 +1131,45 @@ void TestApiVoiceWs::testSttFailureEndsSessionCleanly()
             ? result.json.value(QStringLiteral("state")).toString()
             : QString();
     };
+    auto checkFailedTurn = [&](WsClient &client, const SessionInfo &session,
+                               const QString &token) {
+        QVERIFY(waitFor([&client]() {
+            return client.countOfType(QStringLiteral("voice.error")) == 1
+                && client.countOfType(QStringLiteral("voice.ended")) == 1;
+        }));
+        QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 1);
+        QCOMPARE(client.countOfType(QStringLiteral("voice.partial")), 0);
+        QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 0);
+        QCOMPARE(client.countOfType(QStringLiteral("voice.reply")), 0);
+        QCOMPARE(client.countOfType(QStringLiteral("voice.audio")), 0);
+        const QJsonObject error = client.messageOfType(QStringLiteral("voice.error"))
+                                      .value(QStringLiteral("data")).toObject();
+        QCOMPARE(error.value(QStringLiteral("code")).toString(),
+                 QStringLiteral("subsystem_unavailable"));
+        QCOMPARE(error.value(QStringLiteral("message")).toString(),
+                 sim.failureMessage);
+        QCOMPARE(client.messageOfType(QStringLiteral("voice.ended"))
+                     .value(QStringLiteral("data")).toObject()
+                     .value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("error"));
+        QCOMPARE(sessionState(session, token), QStringLiteral("idle"));
+        QVERIFY(!client.disconnected);
+    };
 
-    // 1. STT indisponible : le backend refuse la connexion pendant la capture.
+    // 1. STT indisponible au démarrage de la capture.
     SessionInfo session;
     QVERIFY(env.openSession(&session, env.server.panelToken));
     WsClient client;
     QVERIFY(env.openVoice(session, client));
+    const int cancelBeforeStart = sim.cancelCalls;
     sim.failureMode = SimulatedSpeech::FailureMode::UnavailableOnStart;
     startVoice(client);
-    QVERIFY(waitFor([&client]() {
-        return client.countOfType(QStringLiteral("voice.error")) == 1
-            && client.countOfType(QStringLiteral("voice.ended")) == 1;
-    }));
-    QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 1);
-    QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 0);
-    QCOMPARE(client.countOfType(QStringLiteral("voice.reply")), 0);
-    QCOMPARE(client.countOfType(QStringLiteral("voice.audio")), 0);
-    QVERIFY(client.countOfType(QStringLiteral("voice.partial")) == 0);
-    const QJsonObject startError = client.messageOfType(QStringLiteral("voice.error"))
-                                       .value(QStringLiteral("data")).toObject();
-    QCOMPARE(startError.value(QStringLiteral("code")).toString(),
-             QStringLiteral("subsystem_unavailable"));
-    QCOMPARE(startError.value(QStringLiteral("message")).toString(),
-             sim.failureMessage);
-    QCOMPARE(client.messageOfType(QStringLiteral("voice.ended"))
-                 .value(QStringLiteral("data")).toObject()
-                 .value(QStringLiteral("reason")).toString(),
-             QStringLiteral("error"));
-    QCOMPARE(sessionState(session, env.server.panelToken), QStringLiteral("idle"));
-    QVERIFY(sim.cancelCalls >= 1);
+    checkFailedTurn(client, session, env.server.panelToken);
+    QCOMPARE(sim.cancelCalls, cancelBeforeStart + 1);
     QCOMPARE(sim.askCalls, 0);
     QCOMPARE(sim.synthCalls, 0);
-    QVERIFY(!client.disconnected);
 
-    // La session et le WebSocket restent utilisables après l'erreur.
+    // Après l'erreur, la session et le WebSocket restent utilisables.
     sim.failureMode = SimulatedSpeech::FailureMode::None;
     QVERIFY(runSimulatedTurn(client));
     QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 1);
@@ -1182,38 +1183,21 @@ void TestApiVoiceWs::testSttFailureEndsSessionCleanly()
     QVERIFY(env.openSession(&cutSession, env.server.otherPanelToken));
     WsClient cutClient;
     QVERIFY(env.openVoice(cutSession, cutClient));
-    const int cancelBefore = sim.cancelCalls;
-    const int stopBefore = sim.stopCalls;
+    const int cancelBeforeCut = sim.cancelCalls;
+    const int stopBeforeCut = sim.stopCalls;
+    const int askBeforeCut = sim.askCalls;
+    const int synthBeforeCut = sim.synthCalls;
     sim.failureMode = SimulatedSpeech::FailureMode::CutDuringCapture;
     startVoice(cutClient);
     QVERIFY(waitFor([&cutClient]() {
         return cutClient.countOfType(QStringLiteral("voice.started")) == 1;
     }));
     cutClient.sendBinary(QByteArrayLiteral("opus-cut"));
-    QVERIFY(waitFor([&cutClient]() {
-        return cutClient.countOfType(QStringLiteral("voice.error")) == 1
-            && cutClient.countOfType(QStringLiteral("voice.ended")) == 1;
-    }));
-    QCOMPARE(cutClient.countOfType(QStringLiteral("voice.final")), 0);
-    QCOMPARE(cutClient.countOfType(QStringLiteral("voice.reply")), 0);
-    QCOMPARE(cutClient.countOfType(QStringLiteral("voice.audio")), 0);
-    const QJsonObject cutError = cutClient.messageOfType(QStringLiteral("voice.error"))
-                                     .value(QStringLiteral("data")).toObject();
-    QCOMPARE(cutError.value(QStringLiteral("code")).toString(),
-             QStringLiteral("subsystem_unavailable"));
-    QCOMPARE(cutError.value(QStringLiteral("message")).toString(),
-             sim.failureMessage);
-    QCOMPARE(cutClient.messageOfType(QStringLiteral("voice.ended"))
-                 .value(QStringLiteral("data")).toObject()
-                 .value(QStringLiteral("reason")).toString(),
-             QStringLiteral("error"));
-    QCOMPARE(sessionState(cutSession, env.server.otherPanelToken),
-             QStringLiteral("idle"));
-    QCOMPARE(sim.cancelCalls, cancelBefore + 1);
-    QCOMPARE(sim.stopCalls, stopBefore);
-    QCOMPARE(sim.askCalls, 1);
-    QCOMPARE(sim.synthCalls, 1);
-    QVERIFY(!cutClient.disconnected);
+    checkFailedTurn(cutClient, cutSession, env.server.otherPanelToken);
+    QCOMPARE(sim.cancelCalls, cancelBeforeCut + 1);
+    QCOMPARE(sim.stopCalls, stopBeforeCut);
+    QCOMPARE(sim.askCalls, askBeforeCut);
+    QCOMPARE(sim.synthCalls, synthBeforeCut);
 }
 
 void TestApiVoiceWs::testEndToEndSpeechReconnectAndExpiry()
