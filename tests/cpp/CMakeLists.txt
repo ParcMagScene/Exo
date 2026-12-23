@@ -267,6 +267,12 @@ add_executable(test_api_health
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -395,6 +401,12 @@ add_executable(test_api_requests
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -502,6 +514,12 @@ add_executable(test_api_token_routes
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -609,6 +627,12 @@ add_executable(test_api_audit
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -712,6 +736,12 @@ add_executable(test_api_socle
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -830,6 +860,12 @@ add_executable(test_api_ws_hub
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -955,6 +991,12 @@ add_executable(test_api_ws
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1057,6 +1099,12 @@ add_executable(test_api_house
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1160,6 +1208,12 @@ add_executable(test_api_plan_reseau_cameras
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1264,6 +1318,12 @@ add_executable(test_api_action_registry
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1368,6 +1428,12 @@ add_executable(test_api_commands
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1472,6 +1538,12 @@ add_executable(test_api_idempotency
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1576,6 +1648,12 @@ add_executable(test_api_scenes
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1679,6 +1757,12 @@ add_executable(test_api_groups
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1782,6 +1866,12 @@ add_executable(test_api_macros
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1886,6 +1976,12 @@ add_executable(test_api_floorplan_commands
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -1989,6 +2085,12 @@ add_executable(test_api_assistant
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -2093,6 +2195,12 @@ add_executable(test_api_actions
     ${CMAKE_SOURCE_DIR}/app/api/SceneExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutValidator.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/LayoutController.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.cpp
     ${CMAKE_SOURCE_DIR}/app/api/GroupExecutor.h
     ${CMAKE_SOURCE_DIR}/app/api/GroupController.cpp
@@ -2335,6 +2443,43 @@ endif()
 target_link_libraries(test_api_voice PRIVATE exo_testlib Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_voice COMMAND test_api_voice)
 set_tests_properties(test_api_voice PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- Écrans configurables, étape 6 (T-36) : UI-01, UI-02, UI-04 à UI-08,
+#    UI-25 avec le vrai ApiModule.
+get_target_property(_layouts_t36_base_sources test_api_stream_sessions SOURCES)
+set(_layouts_t36_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_api_layouts.cpp
+)
+foreach(_source IN LISTS _layouts_t36_base_sources)
+    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$"
+       AND NOT _source MATCHES "/app/core/(LogManager|ServiceRegistry)\\.(cpp|h)$"
+       AND NOT _source MATCHES "/app/floorplan/FloorPlan(Item|Model|Serializer|Controller)\\.(cpp|h)$")
+        list(APPEND _layouts_t36_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_layouts ${_layouts_t36_sources})
+target_compile_definitions(test_api_layouts PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_layouts PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_sources(test_api_layouts PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioProfiler.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAnomalyDetector.cpp
+    ${CMAKE_SOURCE_DIR}/app/audio/AudioAutoCorrector.cpp
+)
+if(ENABLE_RTAUDIO)
+    target_sources(test_api_layouts PRIVATE ${CMAKE_SOURCE_DIR}/app/audio/TTSAudioSinkRtAudio.cpp)
+endif()
+target_link_libraries(test_api_layouts PRIVATE exo_testlib Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_layouts COMMAND test_api_layouts)
+set_tests_properties(test_api_layouts PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

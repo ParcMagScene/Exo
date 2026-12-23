@@ -32,6 +32,8 @@ class HealthAdapter;
 class HealthController;
 class HouseAdapter;
 class HouseController;
+class LayoutController;
+class LayoutStore;
 class FloorplanAdapter;
 class FloorplanCommandController;
 class FloorplanController;
@@ -152,6 +154,8 @@ public:
     MacroStore *macroStore() const;
     MacroExecutor *macroExecutor() const;
     MacroController *macroController() const;
+    LayoutStore *layoutStore() const;
+    LayoutController *layoutController() const;
     AssistantController *assistantController() const;
 
 signals:
@@ -200,6 +204,8 @@ private:
     std::unique_ptr<MacroStore> m_macroStore;
     std::unique_ptr<MacroExecutor> m_macroExecutor;
     std::unique_ptr<MacroController> m_macroController;
+    std::unique_ptr<LayoutStore> m_layoutStore;
+    std::unique_ptr<LayoutController> m_layoutController;
     std::unique_ptr<AssistantController> m_assistantController;
     ApiConfig m_config;
     QString m_configPath;

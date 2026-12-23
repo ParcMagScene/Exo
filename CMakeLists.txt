@@ -83,6 +83,9 @@ set(SOURCES
     app/api/MacroStore.cpp
     app/api/MacroExecutor.cpp
     app/api/MacroController.cpp
+    app/api/LayoutValidator.cpp
+    app/api/LayoutStore.cpp
+    app/api/LayoutController.cpp
     app/core/AssistantManager.cpp
     app/core/AssistantMessageRouter.cpp
     app/core/AssistantErrorManager.cpp
@@ -207,6 +210,9 @@ set(HEADERS
     app/api/MacroStore.h
     app/api/MacroExecutor.h
     app/api/MacroController.h
+    app/api/LayoutValidator.h
+    app/api/LayoutStore.h
+    app/api/LayoutController.h
     app/core/AssistantManager.h
     app/core/AssistantComponentFactory.h
     app/core/AssistantConnectionBinder.h

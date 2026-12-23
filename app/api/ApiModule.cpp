@@ -23,6 +23,8 @@
 #include "HealthController.h"
 #include "HouseAdapter.h"
 #include "HouseController.h"
+#include "LayoutController.h"
+#include "LayoutStore.h"
 #include "MediaGatewayClient.h"
 #include "NetworkAdapter.h"
 #include "NetworkController.h"
@@ -334,6 +336,17 @@ bool ApiModule::start(const QString &configPath)
         m_commandController->idempotencyStore());
     m_macroController->setAuditLog(m_auditLog.get());
     m_macroController->registerRoutes(*m_router);
+
+    // Écrans configurables (T-36) : stockage persistant config/api/layouts.json.
+    m_layoutStore = std::make_unique<LayoutStore>(loadedConfig.layoutsFile());
+    QString layoutsError;
+    if (!m_layoutStore->load(&layoutsError) && !layoutsError.isEmpty())
+        qCWarning(lcApiModule) << "Écrans non chargés :" << layoutsError;
+    m_layoutController = std::make_unique<LayoutController>(
+        m_layoutStore.get(), m_eventBus.get(),
+        m_commandController->idempotencyStore());
+    m_layoutController->setAuditLog(m_auditLog.get());
+    m_layoutController->registerRoutes(*m_router);
 
     // Commandes du plan 2D (T-25) : création, modification, suppression
     // d'éléments et application de scène, avec contrôle de version.
@@ -734,6 +747,16 @@ MacroExecutor *ApiModule::macroExecutor() const
 MacroController *ApiModule::macroController() const
 {
     return m_macroController.get();
+}
+
+LayoutStore *ApiModule::layoutStore() const
+{
+    return m_layoutStore.get();
+}
+
+LayoutController *ApiModule::layoutController() const
+{
+    return m_layoutController.get();
 }
 
 AssistantController *ApiModule::assistantController() const

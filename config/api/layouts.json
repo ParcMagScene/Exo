@@ -1,0 +1,30 @@
+{
+  "layouts": [
+    {
+      "layoutId": "layout_accueil",
+      "name": "Écran par défaut",
+      "description": "Écran affiché quand aucun écran spécifique ne correspond.",
+      "device": "any",
+      "revision": 1,
+      "widgets": [
+        {
+          "id": "parler",
+          "type": "push_to_talk",
+          "label": "Parler"
+        },
+        {
+          "id": "appareils",
+          "type": "list_filter",
+          "title": "Appareils",
+          "source": "devices",
+          "allowFilterChange": true,
+          "sort": "name"
+        }
+      ],
+      "isDefault": true,
+      "locked": false,
+      "createdAt": "2026-12-23T00:00:00Z",
+      "updatedAt": "2026-12-23T00:00:00Z"
+    }
+  ]
+}
