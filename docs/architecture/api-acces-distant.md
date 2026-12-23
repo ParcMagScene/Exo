@@ -120,7 +120,8 @@ ouverte.
 ## 4. Configuration Caddy pour l'accès distant
 
 Le fichier `D:/EXO/deploy/caddy/Caddyfile` sert les deux noms dans le même
-bloc HTTPS :
+bloc HTTPS. Il sert la PWA compilée dans `D:/EXO/web/dist` et passe `/api/*`
+et `/health/*` à l'API sur `127.0.0.1:8642` :
 
 ```caddyfile
 http://exo.hal9000.local {
@@ -133,8 +134,24 @@ http://hal9000.tail8691de.ts.net {
 
 https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 	tls internal
-	reverse_proxy 127.0.0.1:8642 {
-		header_up X-Real-IP {remote_host}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	@backend path /api/* /health/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:8642 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		root * D:/EXO/web/dist
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
 	}
 }
 ```
@@ -144,8 +161,15 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 - La redirection HTTP garde le nom demandé : `http://hal9000.tail8691de.ts.net/...`
   redirige vers `https://hal9000.tail8691de.ts.net/...` (pas vers le nom
   local).
-- La cible reste `127.0.0.1:8642`. Caddy écoute sur 443 et 80 (réseau local
-  et interface Tailscale).
+- Les chemins `/api/*` et `/health/*` vont vers `127.0.0.1:8642`. Les autres
+  chemins servent les fichiers de `D:/EXO/web/dist` (repli sur `index.html`
+  pour la PWA) avec `Cache-Control: no-cache` pour que le service worker
+  voie vite les mises à jour. Caddy écoute sur 443 et 80 (réseau local et
+  interface Tailscale).
+- Les réponses portent `X-Content-Type-Options: nosniff` et
+  `Referrer-Policy: no-referrer`.
+- Après un changement du code de la PWA, lancer `npm run build` dans
+  `D:/EXO/web` pour mettre à jour `D:/EXO/web/dist`.
 - Si le nom de machine Tailscale ou le tailnet change, remplacer
   `hal9000.tail8691de.ts.net` dans les trois blocs (deux blocs HTTP et le
   bloc HTTPS), puis recharger Caddy. Le script d'installation avertit si le
@@ -372,6 +396,8 @@ du service `Tailscale` ; `tailscale status --json` pour l'état détaillé.
 | MagicDNS `hal9000.tail8691de.ts.net` → `100.117.111.30` | OK |
 | Caddyfile valide, `tls internal` pour les deux noms | OK |
 | `https://exo.hal9000.local/health/ready` → 200 | OK |
+| `https://exo.hal9000.local/` : PWA servie par Caddy (`web/dist`), proxy `/api` et `/health` | OK |
+| Appairage dans Chrome sur `https://exo.hal9000.local/`, coffre chiffré, révocation et retour à l'appairage | OK |
 | `https://hal9000.tail8691de.ts.net/health/ready` → 200 (certificat local Caddy) | OK |
 | Redirection HTTP → HTTPS conservant le nom | OK |
 | API 8642 en écoute sur `127.0.0.1` seulement | OK |

@@ -1,0 +1,89 @@
+:root {
+  color-scheme: dark;
+  --bg: #070c12;
+  --surface: #0f1822;
+  --surface-raised: #142230;
+  --surface-soft: #1a2b3b;
+  --border: #263a4c;
+  --border-strong: #36526a;
+  --text: #e9f2f9;
+  --text-muted: #9db2c4;
+  --text-faint: #6f8799;
+  --accent: #3dd6c6;
+  --accent-strong: #1eb7a7;
+  --accent-ink: #04201d;
+  --danger: #ff7b7b;
+  --danger-bg: rgba(255, 92, 92, 0.12);
+  --warning: #f5c16c;
+  --warning-bg: rgba(245, 193, 108, 0.12);
+  --ok: #59e0a2;
+  --ok-bg: rgba(89, 224, 162, 0.12);
+  --info-bg: rgba(61, 214, 198, 0.1);
+  --radius: 18px;
+  --radius-small: 10px;
+  --touch: 48px;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--text);
+  font-family: var(--font);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(circle at 12% -10%, rgba(61, 214, 198, 0.18), transparent 42rem),
+    radial-gradient(circle at 100% 0%, rgba(54, 82, 106, 0.35), transparent 36rem),
+    var(--bg);
+}
+
+h1,
+h2,
+p,
+dl,
+dd,
+dt {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}

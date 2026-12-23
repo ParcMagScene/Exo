@@ -1,6 +1,6 @@
-# Proxy TLS local et distant de l'API EXO v1 (T-11, T-48).
-# Local : https://exo.hal9000.local -> reverse proxy vers 127.0.0.1:8642.
-# Distant (Tailscale) : https://hal9000.tail8691de.ts.net -> 127.0.0.1:8642.
+# Proxy TLS local et distant de l'API EXO v1 et de la PWA (T-11, T-38, T-48).
+# Local : https://exo.hal9000.local -> PWA dans web/dist, API via /api et /health.
+# Distant (Tailscale) : https://hal9000.tail8691de.ts.net -> meme service.
 # HTTP (port 80) redirige toujours vers HTTPS pour le meme nom (SC-01).
 # Certificat local : autorite interne Caddy (tls internal). Aucun nom public.
 # Aucun port n'est redirige sur la box : seul le reseau local ou Tailscale repond.
@@ -26,6 +26,11 @@ http://hal9000.tail8691de.ts.net {
 https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 	tls internal
 
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
 	log {
 		output file D:/EXO/logs/caddy/access.log {
 			roll_size 10MiB
@@ -33,7 +38,17 @@ https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
 		}
 	}
 
-	reverse_proxy 127.0.0.1:8642 {
-		header_up X-Real-IP {remote_host}
+	@backend path /api/* /health/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:8642 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		root * D:/EXO/web/dist
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
 	}
 }
