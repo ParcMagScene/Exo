@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-    install-services.ps1 - Installation T-11/T-28 sur HAL9000 (Windows 11).
+    install-services.ps1 - Installation T-11/T-28/T-48 sur HAL9000 (Windows 11).
 
     Installe :
       - la tache planifiee "EXO" (coeur + API dans RaspberryAssistant.exe) ;
@@ -21,8 +21,9 @@
     ni les services Python (dont le service camera). La configuration vivante
     de go2rtc reste dans cache/go2rtc/go2rtc.yaml, hors Git.
 
-    Option -FirewallOnly : cree uniquement les regles de pare-feu manquantes.
-    Ne lit ni ne modifie hosts, taches, services ou regles existantes.
+    Option -FirewallOnly : cree les regles de pare-feu manquantes et restreint
+    les regles EXO existantes au reseau local et a Tailscale.
+    Ne modifie ni hosts, ni taches, ni services.
 #>
 [CmdletBinding()]
 param(
@@ -61,40 +62,82 @@ function Write-Step {
     Write-Host "[install] $Message"
 }
 
-function Ensure-Tailscale {
-    $exe = 'C:\Program Files\Tailscale\tailscale.exe'
-    if (-not (Test-Path -LiteralPath $exe)) {
-        $msi = ''
-        if ($TailscaleMsiSource) {
-            if (-not (Test-Path -LiteralPath $TailscaleMsiSource)) {
-                throw "Paquet Tailscale introuvable : $TailscaleMsiSource"
+function Invoke-Capture {
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments
+    )
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = (& $FilePath @Arguments 2>&1 | Out-String).Trim()
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    return @{ Output = $output; Code = $code }
+}
+
+function Wait-HttpOk {
+    param(
+        [string]$Url,
+        [int]$TimeoutSeconds,
+        [int]$RequestTimeoutSeconds = 4,
+        [int]$IntervalSeconds = 2
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastMessage = ''
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $RequestTimeoutSeconds
+            if ($response.StatusCode -eq 200) {
+                return @{ Ok = $true; Content = $response.Content; LastMessage = '' }
             }
-            $msi = $TailscaleMsiSource
-        } else {
-            $dir = Join-Path $env:TEMP 'exo-tailscale'
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            $msi = Join-Path $dir 'tailscale-setup.msi'
-            Write-Step "Tailscale : telechargement du paquet officiel ($TailscaleInstallUrl)."
-            Invoke-WebRequest -Uri $TailscaleInstallUrl -OutFile $msi -UseBasicParsing
+            $lastMessage = "HTTP $($response.StatusCode)"
+        } catch {
+            $lastMessage = $_.Exception.Message
         }
-        $sig = Get-AuthenticodeSignature -LiteralPath $msi
-        if ($sig.Status -ne 'Valid') {
-            throw "Signature du paquet Tailscale invalide ($($sig.Status))."
-        }
-        Write-Step 'Tailscale : installation silencieuse (msiexec).'
-        $log = Join-Path $env:TEMP 'exo-tailscale-install.log'
-        $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/L*v', "`"$log`"") -Wait -PassThru
-        if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
-            throw "Installation Tailscale impossible (code $($proc.ExitCode)). Journal : $log"
+        Start-Sleep -Seconds $IntervalSeconds
+    }
+    return @{ Ok = $false; Content = ''; LastMessage = $lastMessage }
+}
+
+function Ensure-Tailscale {
+    $exe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+    if (-not (Test-Path -LiteralPath $exe)) {
+        $msi = $TailscaleMsiSource
+        $tempMsi = $null
+        try {
+            if ($msi) {
+                if (-not (Test-Path -LiteralPath $msi)) {
+                    throw "Paquet Tailscale introuvable : $msi"
+                }
+            } else {
+                $tempMsi = Join-Path $env:TEMP 'exo-tailscale-setup.msi'
+                $msi = $tempMsi
+                Write-Step "Tailscale : telechargement du paquet officiel ($TailscaleInstallUrl)."
+                Invoke-WebRequest -Uri $TailscaleInstallUrl -OutFile $msi -UseBasicParsing
+            }
+            $sig = Get-AuthenticodeSignature -LiteralPath $msi
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*O=Tailscale Inc.*') {
+                throw "Signature du paquet Tailscale invalide ou editeur inattendu ($($sig.Status))."
+            }
+            Write-Step 'Tailscale : installation silencieuse (msiexec).'
+            $log = Join-Path $env:TEMP 'exo-tailscale-install.log'
+            $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/L*v', "`"$log`"") -Wait -PassThru
+            if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+                throw "Installation Tailscale impossible (code $($proc.ExitCode)). Journal : $log"
+            }
+        } finally {
+            if ($tempMsi) {
+                Remove-Item -LiteralPath $tempMsi -Force -ErrorAction SilentlyContinue
+            }
         }
         for ($i = 0; $i -lt 30 -and -not (Test-Path -LiteralPath $exe); $i++) {
             Start-Sleep -Seconds 1
         }
         if (-not (Test-Path -LiteralPath $exe)) {
             throw "tailscale.exe introuvable apres installation : $exe"
-        }
-        if (-not $TailscaleMsiSource) {
-            Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
         }
     } else {
         Write-Step "Tailscale : binaire deja present ($exe)."
@@ -113,16 +156,13 @@ function Ensure-Tailscale {
     Write-Step 'Tailscale : service Windows actif (demarrage automatique).'
 
     # Mode unattended : Tailscale reste connecte sans session utilisateur.
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & $exe set --unattended 2>&1 | Out-Null
-        $json = (& $exe status --json 2>$null | Out-String)
-    } finally {
-        $ErrorActionPreference = $previousPreference
+    $setResult = Invoke-Capture -FilePath $exe -Arguments @('set', '--unattended')
+    if ($setResult.Code -ne 0) {
+        Write-Warning "Tailscale : mode unattended non applique (code $($setResult.Code))."
     }
+    $statusResult = Invoke-Capture -FilePath $exe -Arguments @('status', '--json')
     $state = $null
-    try { $state = $json | ConvertFrom-Json } catch { $state = $null }
+    try { $state = $statusResult.Output | ConvertFrom-Json } catch { $state = $null }
     if (-not $state) {
         Write-Warning 'Tailscale : etat illisible (tailscale status --json).'
         return ''
@@ -151,6 +191,7 @@ function Assert-Admin {
 }
 
 function Ensure-FirewallRules {
+    $remote = @('LocalSubnet', '100.64.0.0/10')
     $rules = @(
         @{ Name = 'EXO - Caddy HTTPS 443'; Protocol = 'TCP'; LocalPort = 443; Description = 'Proxy TLS local EXO (https://exo.hal9000.local)' },
         @{ Name = 'EXO - go2rtc WebRTC 8555 TCP'; Protocol = 'TCP'; LocalPort = 8555; Description = 'Passerelle video locale EXO (go2rtc WebRTC TCP 8555)' },
@@ -159,12 +200,19 @@ function Ensure-FirewallRules {
     foreach ($rule in $rules) {
         $existing = Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($existing) {
-            Write-Step "Pare-feu : regle '$($rule.Name)' deja presente (non modifiee)."
+            $currentRemote = @(($existing | Get-NetFirewallAddressFilter).RemoteAddress)
+            $restricted = ((@($remote | Where-Object { $currentRemote -notcontains $_ })).Count -eq 0)
+            if ($restricted) {
+                Write-Step "Pare-feu : regle '$($rule.Name)' deja presente et restreinte."
+                continue
+            }
+            Set-NetFirewallRule -DisplayName $rule.Name -RemoteAddress $remote | Out-Null
+            Write-Step "Pare-feu : regle '$($rule.Name)' restreinte au reseau local et Tailscale."
             continue
         }
         New-NetFirewallRule -DisplayName $rule.Name -Direction Inbound -Action Allow `
             -Protocol $rule.Protocol -LocalPort $rule.LocalPort -Profile Any `
-            -Description $rule.Description | Out-Null
+            -RemoteAddress $remote -Description $rule.Description | Out-Null
         Write-Step "Pare-feu : regle entrante $($rule.Protocol) $($rule.LocalPort) '$($rule.Name)' creee."
     }
 }
@@ -175,6 +223,9 @@ function Register-XmlTask {
         [string]$XmlContent,
         [string]$TempPrefix
     )
+    if ($XmlContent -match '__[A-Z0-9_]+__') {
+        throw "Placeholder non remplace dans la tache $Name."
+    }
     # Le Planificateur attend un XML Unicode : on remplace la declaration.
     $xml = [regex]::Replace($XmlContent, '^<\?xml[^>]*\?>', '<?xml version="1.0" encoding="UTF-16"?>')
     $tempFile = Join-Path $env:TEMP ($TempPrefix + '-' + [Guid]::NewGuid().ToString('N') + '.xml')
@@ -289,11 +340,7 @@ function Get-Go2rtcTaskXml {
     $safeExe = [System.Security.SecurityElement]::Escape($Executable)
     $safeConfig = [System.Security.SecurityElement]::Escape($ConfigPath)
     $safeRoot = [System.Security.SecurityElement]::Escape($Root)
-    $xml = $raw.Replace('__EXO_USER__', $safeUser).Replace('__GO2RTC_EXE__', $safeExe).Replace('__GO2RTC_CONFIG__', $safeConfig).Replace('__EXO_REPO__', $safeRoot)
-    if ($xml -match '__[A-Z0-9_]+__') {
-        throw "Placeholder non remplace dans le modele de tache go2rtc : $Go2rtcTaskXml"
-    }
-    return $xml
+    return $raw.Replace('__EXO_USER__', $safeUser).Replace('__GO2RTC_EXE__', $safeExe).Replace('__GO2RTC_CONFIG__', $safeConfig).Replace('__EXO_REPO__', $safeRoot)
 }
 
 Assert-Admin
@@ -303,7 +350,7 @@ if ($FirewallOnly -and $SkipFirewall) {
 }
 if ($FirewallOnly) {
     Ensure-FirewallRules
-    Write-Step 'Mode pare-feu uniquement : termine. Aucun service ni regle existante modifie.'
+    Write-Step 'Mode pare-feu uniquement : termine. Aucun service modifie.'
     exit 0
 }
 
@@ -385,7 +432,10 @@ if (-not $SkipFirewall) {
 $caddyExe = Join-Path $CaddyDir 'caddy.exe'
 if (-not (Test-Path -LiteralPath $caddyExe)) {
     New-Item -ItemType Directory -Path $CaddyDir -Force | Out-Null
-    if ($CaddySource -and (Test-Path -LiteralPath $CaddySource)) {
+    if ($CaddySource) {
+        if (-not (Test-Path -LiteralPath $CaddySource)) {
+            throw "Source Caddy introuvable : $CaddySource"
+        }
         Write-Step "Caddy : copie depuis $CaddySource."
         Copy-Item -LiteralPath $CaddySource -Destination $caddyExe -Force
     } else {
@@ -401,26 +451,19 @@ if (-not (Test-Path -LiteralPath $caddyExe)) {
 } else {
     Write-Step "Caddy : binaire deja present ($caddyExe)."
 }
-$caddyVersion = (& $caddyExe version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0) {
-    throw "Caddy inutilisable : $caddyExe ($caddyVersion)"
+$caddyVersionResult = Invoke-Capture -FilePath $caddyExe -Arguments @('version')
+if ($caddyVersionResult.Code -ne 0) {
+    throw "Caddy inutilisable : $caddyExe ($($caddyVersionResult.Output))"
 }
-Write-Step "Caddy : $caddyVersion"
+Write-Step "Caddy : $($caddyVersionResult.Output)"
 
-$previousPreference = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-try {
-    & $caddyExe validate --config $CaddyConfig --adapter caddyfile 2>&1 | Out-Null
-    $validateCode = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $previousPreference
-}
-if ($validateCode -ne 0) {
+$validateResult = Invoke-Capture -FilePath $caddyExe -Arguments @('validate', '--config', $CaddyConfig, '--adapter', 'caddyfile')
+if ($validateResult.Code -ne 0) {
     throw "Caddyfile invalide : $CaddyConfig"
 }
 Write-Step 'Caddyfile valide.'
 if ($tailscaleDnsName) {
-    if ((Get-Content -LiteralPath $CaddyConfig -Raw) -notmatch [regex]::Escape($tailscaleDnsName)) {
+    if ((Get-Content -LiteralPath $CaddyConfig -Raw) -notmatch [regex]::Escape("https://$tailscaleDnsName")) {
         Write-Warning "Caddyfile sans le nom MagicDNS Tailscale '$tailscaleDnsName' : HTTPS distant invalide."
     } else {
         Write-Step "Caddyfile : nom Tailscale present ($tailscaleDnsName)."
@@ -431,7 +474,10 @@ if ($tailscaleDnsName) {
 $go2rtcExe = Join-Path $Go2rtcDir 'go2rtc.exe'
 if (-not (Test-Path -LiteralPath $go2rtcExe)) {
     New-Item -ItemType Directory -Path $Go2rtcDir -Force | Out-Null
-    if ($Go2rtcSource -and (Test-Path -LiteralPath $Go2rtcSource)) {
+    if ($Go2rtcSource) {
+        if (-not (Test-Path -LiteralPath $Go2rtcSource)) {
+            throw "Source go2rtc introuvable : $Go2rtcSource"
+        }
         Write-Step "go2rtc : copie depuis $Go2rtcSource."
         Copy-Item -LiteralPath $Go2rtcSource -Destination $go2rtcExe -Force
     } else {
@@ -456,15 +502,11 @@ if (-not (Test-Path -LiteralPath $go2rtcExe)) {
 } else {
     Write-Step "go2rtc : binaire deja present ($go2rtcExe)."
 }
-$previousPreference = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-$go2rtcVersion = (& $go2rtcExe -version 2>&1 | Out-String).Trim()
-$go2rtcVersionCode = $LASTEXITCODE
-$ErrorActionPreference = $previousPreference
-if ($go2rtcVersionCode -ne 0) {
-    throw "go2rtc inutilisable : $go2rtcExe ($go2rtcVersion)"
+$go2rtcVersionResult = Invoke-Capture -FilePath $go2rtcExe -Arguments @('-version')
+if ($go2rtcVersionResult.Code -ne 0) {
+    throw "go2rtc inutilisable : $go2rtcExe ($($go2rtcVersionResult.Output))"
 }
-Write-Step "go2rtc : $go2rtcVersion"
+Write-Step "go2rtc : $($go2rtcVersionResult.Output)"
 if (-not (Test-Path -LiteralPath $Go2rtcConfig)) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $Go2rtcConfig) -Force | Out-Null
     Copy-Item -LiteralPath $Go2rtcConfigTemplate -Destination $Go2rtcConfig -Force
@@ -523,34 +565,26 @@ if (-not $SkipTrust -and -not $SkipStart) {
     while ((Get-Date) -lt $deadline) {
         $rootCa = Join-Path $env:APPDATA 'Caddy\pki\authorities\local\root.crt'
         if (Test-Path -LiteralPath $rootCa) { break }
-        $previousPreference = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        & curl.exe -sk --max-time 2 https://exo.hal9000.local/health/live 2>&1 | Out-Null
-        $ErrorActionPreference = $previousPreference
+        $null = Invoke-Capture -FilePath 'curl.exe' -Arguments @('-sk', '--max-time', '2', 'https://exo.hal9000.local/health/live')
         Start-Sleep -Milliseconds 700
     }
     $rootCa = Join-Path $env:APPDATA 'Caddy\pki\authorities\local\root.crt'
     if (Test-Path -LiteralPath $rootCa) {
         $exportRoot = Join-Path $RepoRoot 'cache\caddy\root.crt'
         Copy-Item -LiteralPath $rootCa -Destination $exportRoot -Force
-        $previousPreference = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        & $caddyExe trust 2>&1 | Out-Null
-        $trustCode = $LASTEXITCODE
+        $trustCode = (Invoke-Capture -FilePath $caddyExe -Arguments @('trust')).Code
         if ($trustCode -eq 0) {
             Write-Step 'Certificat racine local Caddy approuve (caddy trust).'
         } else {
             # Repli : caddy trust echoue si keytool.exe (Java) est dans le PATH.
             Write-Warning "caddy trust a echoue (code $trustCode) : repli avec certutil."
-            & certutil.exe -addstore -f Root $exportRoot 2>&1 | Out-Null
-            $trustCode = $LASTEXITCODE
+            $trustCode = (Invoke-Capture -FilePath 'certutil.exe' -Arguments @('-addstore', '-f', 'Root', $exportRoot)).Code
             if ($trustCode -eq 0) {
                 Write-Step 'Certificat racine local Caddy approuve (certutil).'
             } else {
                 Write-Warning "certutil -addstore a echoue (code $trustCode)."
             }
         }
-        $ErrorActionPreference = $previousPreference
         Write-Step "Racine Caddy pour les clients : $exportRoot"
     } else {
         Write-Warning "CA locale Caddy introuvable : $rootCa"
@@ -564,47 +598,19 @@ if (-not $SkipTrust -and -not $SkipStart) {
 # 8. Controle de sante : proxy TLS local et API go2rtc.
 $url = 'https://exo.hal9000.local/health/ready'
 if (-not $SkipStart -and $WaitReadySeconds -gt 0) {
-    $deadline = (Get-Date).AddSeconds($WaitReadySeconds)
-    $ok = $false
-    $lastMessage = ''
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 4
-            if ($response.StatusCode -eq 200) {
-                Write-Step "GET $url -> HTTP 200 $($response.Content)"
-                $ok = $true
-                break
-            }
-            $lastMessage = "HTTP $($response.StatusCode)"
-        } catch {
-            $lastMessage = $_.Exception.Message
-        }
-        Start-Sleep -Seconds 2
-    }
-    if (-not $ok) {
-        Write-Warning "GET $url pas encore pret ($lastMessage). Voir D:\EXO\logs."
+    $apiResult = Wait-HttpOk -Url $url -TimeoutSeconds $WaitReadySeconds -RequestTimeoutSeconds 4 -IntervalSeconds 2
+    if ($apiResult.Ok) {
+        Write-Step "GET $url -> HTTP 200 $($apiResult.Content)"
+    } else {
+        Write-Warning "GET $url pas encore pret ($($apiResult.LastMessage)). Voir D:\EXO\logs."
     }
 
     $go2rtcUrl = 'http://127.0.0.1:1984/api'
-    $deadline = (Get-Date).AddSeconds($WaitReadySeconds)
-    $go2rtcOk = $false
-    $go2rtcLastMessage = ''
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $go2rtcResponse = Invoke-WebRequest -Uri $go2rtcUrl -UseBasicParsing -TimeoutSec 3
-            if ($go2rtcResponse.StatusCode -eq 200) {
-                Write-Step "GET $go2rtcUrl -> HTTP 200 $($go2rtcResponse.Content)"
-                $go2rtcOk = $true
-                break
-            }
-            $go2rtcLastMessage = "HTTP $($go2rtcResponse.StatusCode)"
-        } catch {
-            $go2rtcLastMessage = $_.Exception.Message
-        }
-        Start-Sleep -Seconds 1
-    }
-    if (-not $go2rtcOk) {
-        Write-Warning "GET $go2rtcUrl pas encore pret ($go2rtcLastMessage)."
+    $go2rtcResult = Wait-HttpOk -Url $go2rtcUrl -TimeoutSeconds $WaitReadySeconds -RequestTimeoutSeconds 3 -IntervalSeconds 1
+    if ($go2rtcResult.Ok) {
+        Write-Step "GET $go2rtcUrl -> HTTP 200 $($go2rtcResult.Content)"
+    } else {
+        Write-Warning "GET $go2rtcUrl pas encore pret ($($go2rtcResult.LastMessage))."
     }
 
     if ($tailscaleDnsName) {

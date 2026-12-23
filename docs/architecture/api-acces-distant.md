@@ -124,11 +124,11 @@ bloc HTTPS :
 
 ```caddyfile
 http://exo.hal9000.local {
-	redir https://exo.hal9000.local{uri} permanent
+	redir https://exo.hal9000.local{uri} 308
 }
 
 http://hal9000.tail8691de.ts.net {
-	redir https://hal9000.tail8691de.ts.net{uri} permanent
+	redir https://hal9000.tail8691de.ts.net{uri} 308
 }
 
 https://exo.hal9000.local, https://hal9000.tail8691de.ts.net {
@@ -325,9 +325,9 @@ puis supprimer l'appareil du tailnet dans la console Tailscale.
 
 - Tailscale établit le tunnel par une connexion sortante ; aucune redirection
   de port ni règle entrante WAN n'est créée sur la box.
-- La règle Windows `EXO - Caddy HTTPS 443` et les règles `go2rtc` ne doivent
-  être joignables que depuis le réseau local ou Tailscale. Ne pas créer de
-  règle WAN/DMZ sur la box.
+- Le script d'installation restreint les règles Windows `EXO - Caddy HTTPS 443`
+  et `go2rtc` aux adresses `LocalSubnet` et `100.64.0.0/10` (Tailscale). Ne pas
+  créer de règle WAN/DMZ sur la box.
 - Vérifier dans l'interface de la box (192.168.1.1) que la section NAT /
   redirection de ports / DMZ / UPnP ne contient aucune redirection vers
   HAL9000 (443, 80, 8642, 8555).
