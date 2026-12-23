@@ -1,15 +1,23 @@
 import {
   ApiError,
   createCameraStreamRequest,
+  createCommandRequest,
   createWsTicket,
   deleteCameraStreamRequest,
   getInfo,
   listCamerasRequest,
   pairDeviceRequest,
+  runGroupRequest,
+  runMacroRequest,
+  runSceneRequest,
   type Camera,
+  type CommandAck,
+  type CommandOptions,
+  type DeviceCommandBody,
   type DeviceType,
   type InfoResponse,
   type StreamSession,
+  type TargetRunOptions,
   type WsTicket,
 } from './http';
 import {
@@ -137,6 +145,39 @@ export function openCameraStream(cameraId: string): Promise<StreamSession> {
 
 export function closeCameraStream(cameraId: string, sessionId: string): Promise<void> {
   return withCredential((token) => deleteCameraStreamRequest(token, cameraId, sessionId));
+}
+
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cmd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function commandOptions(options: CommandOptions = {}): CommandOptions {
+  return {
+    idempotencyKey: options.idempotencyKey ?? newIdempotencyKey(),
+    confirm: options.confirm === true,
+  };
+}
+
+export function sendDeviceCommand(
+  body: DeviceCommandBody,
+  options: CommandOptions = {},
+): Promise<CommandAck> {
+  return withCredential((token) => createCommandRequest(token, body, commandOptions(options)));
+}
+
+export function runScene(sceneId: string, options: TargetRunOptions = {}): Promise<CommandAck> {
+  return withCredential((token) => runSceneRequest(token, sceneId, commandOptions(options)));
+}
+
+export function runGroup(groupId: string, options: TargetRunOptions = {}): Promise<CommandAck> {
+  return withCredential((token) => runGroupRequest(token, groupId, commandOptions(options)));
+}
+
+export function runMacro(macroId: string, options: TargetRunOptions = {}): Promise<CommandAck> {
+  return withCredential((token) => runMacroRequest(token, macroId, commandOptions(options)));
 }
 
 export async function forgetDevice(): Promise<void> {

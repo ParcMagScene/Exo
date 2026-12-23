@@ -5,6 +5,7 @@ import { el } from '../ui/dom';
 export interface SessionViewOptions {
   banner?: string;
   livePanel?: HTMLElement;
+  widgetPanel?: HTMLElement;
 }
 
 export interface SessionViewHandlers {
@@ -127,6 +128,7 @@ export function renderSession(
       el('span', { class: 'chip' }, ['Appareil appairé']),
       el('span', { class: 'chip' }, [`Rôle ${ROLE_LABELS[session.profile.role]}`]),
     ]),
+    ...(options.widgetPanel ? [options.widgetPanel] : []),
     ...(options.livePanel ? [options.livePanel] : []),
     bannerBox,
     el('dl', { class: 'info-grid' }, [

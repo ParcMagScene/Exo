@@ -80,6 +80,8 @@ interface RequestOptions {
   token?: string;
   body?: unknown;
   timeoutMs?: number;
+  idempotencyKey?: string;
+  confirm?: boolean;
 }
 
 const API_BASE = '/api/v1';
@@ -174,6 +176,8 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  if (options.confirm) headers['X-Confirm'] = 'true';
   let body: string | undefined;
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -297,4 +301,91 @@ export function deleteCameraStreamRequest(
     `/cameras/${encodeURIComponent(cameraId)}/stream/${encodeURIComponent(sessionId)}`,
     { method: 'DELETE', token },
   ).then(() => undefined);
+}
+
+export interface CommandAck {
+  commandId: string;
+  status?: string;
+  target?: string;
+  results?: unknown[];
+  [key: string]: unknown;
+}
+
+export interface CommandOptions {
+  idempotencyKey?: string;
+  confirm?: boolean;
+}
+
+export interface DeviceCommandBody {
+  deviceId: string;
+  action: string;
+  params?: Record<string, unknown>;
+  timeoutMs?: number;
+}
+
+export interface TargetRunOptions extends CommandOptions {
+  params?: Record<string, unknown>;
+}
+
+function parseCommandAck(raw: unknown): CommandAck {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw invalidResponseError();
+  }
+  const ack = raw as Partial<CommandAck>;
+  if (typeof ack.commandId !== 'string' || ack.commandId.length === 0) {
+    throw invalidResponseError();
+  }
+  return ack as CommandAck;
+}
+
+export function createCommandRequest(
+  token: string,
+  body: DeviceCommandBody,
+  options: CommandOptions = {},
+): Promise<CommandAck> {
+  return apiRequest<unknown>('/commands', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey: options.idempotencyKey,
+    confirm: options.confirm,
+  }).then(parseCommandAck);
+}
+
+function runTargetRequest(
+  token: string,
+  path: string,
+  options: TargetRunOptions = {},
+): Promise<CommandAck> {
+  return apiRequest<unknown>(path, {
+    method: 'POST',
+    token,
+    body: options.params ? { params: options.params } : undefined,
+    idempotencyKey: options.idempotencyKey,
+    confirm: options.confirm,
+  }).then(parseCommandAck);
+}
+
+export function runSceneRequest(
+  token: string,
+  sceneId: string,
+  options: TargetRunOptions = {},
+): Promise<CommandAck> {
+  return runTargetRequest(token, `/scenes/${encodeURIComponent(sceneId)}/run`, options);
+}
+
+export function runGroupRequest(
+  token: string,
+  groupId: string,
+  options: TargetRunOptions = {},
+): Promise<CommandAck> {
+  return runTargetRequest(token, `/groups/${encodeURIComponent(groupId)}/run`, options);
+}
+
+export function runMacroRequest(
+  token: string,
+  macroId: string,
+  options: TargetRunOptions = {},
+): Promise<CommandAck> {
+  return runTargetRequest(token, `/macros/${encodeURIComponent(macroId)}/run`, options);
 }

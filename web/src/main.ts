@@ -5,6 +5,10 @@ import {
   listCameras,
   refreshSession,
   restoreSession,
+  runGroup,
+  runMacro,
+  runScene,
+  sendDeviceCommand,
   SessionExpiredError,
   type Session,
 } from './api/auth';
@@ -15,6 +19,13 @@ import { setupServiceWorker } from './pwa/register-sw';
 import { createStateStore, type StoreState } from './store/state';
 import { el } from './ui/dom';
 import { createConnectionBanner } from './views/connection-banner';
+import {
+  renderLayoutWidgets,
+  type CommandOutcome,
+  type WidgetCommand,
+  type WidgetContext,
+  type WidgetHandle,
+} from './widgets/renderer';
 import { createCameraTile, type CameraTileHandle } from './widgets/camera-tile';
 import { renderPairing } from './views/pairing';
 import { renderSession } from './views/session';
@@ -70,6 +81,13 @@ const cameraPanel = el('section', { class: 'camera-panel', 'aria-label': 'Camér
 ]);
 const cameraHost = el('div', { class: 'camera-panel-host' }, [cameraPanel]);
 cameraHost.hidden = true;
+const widgetTitle = el('h2', { class: 'widget-panel-title' });
+const widgetBody = el('div', { class: 'widget-panel-body' });
+const widgetPanel = el('section', { class: 'widget-panel', 'aria-label': 'Écran actif' }, [
+  widgetTitle,
+  widgetBody,
+]);
+widgetPanel.hidden = true;
 const footer = el('footer', { class: 'app-footer' }, [
   el('span', {}, [`EXO · Interface web v${__APP_VERSION__}`]),
   el('span', {}, ['Accès local ou Tailscale']),
@@ -138,6 +156,133 @@ function setLiveStatus(status: string, label: string, summary: string): void {
   liveSummary.textContent = summary;
 }
 
+function commandOutcomeFromStore(command: unknown): CommandOutcome | null {
+  if (!command || typeof command !== 'object' || Array.isArray(command)) return null;
+  const record = command as Record<string, unknown>;
+  const status = typeof record.status === 'string' ? record.status : '';
+  if (!status || status === 'pending' || status === 'running') return null;
+  const rawError =
+    record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const error = rawError
+    ? {
+        code: typeof rawError.code === 'string' ? rawError.code : undefined,
+        message: typeof rawError.message === 'string' ? rawError.message : undefined,
+      }
+    : undefined;
+  const results = Array.isArray(record.results)
+    ? record.results.filter(
+        (item): item is Record<string, unknown> =>
+          !!item && typeof item === 'object' && !Array.isArray(item),
+      )
+    : undefined;
+  return { status, error, results };
+}
+
+function waitForCommand(commandId: string, timeoutMs = 35000): Promise<CommandOutcome> {
+  const existing = commandOutcomeFromStore(store.getState().data.commands[commandId]);
+  if (existing) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    let unsubscribe = () => {};
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (outcome: CommandOutcome): void => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+      resolve(outcome);
+    };
+    unsubscribe = store.subscribe((current) => {
+      const outcome = commandOutcomeFromStore(current.data.commands[commandId]);
+      if (outcome) finish(outcome);
+    });
+    timer = setTimeout(
+      () =>
+        finish({
+          status: 'timeout',
+          error: {
+            code: 'client_timeout',
+            message: 'Délai dépassé : aucun événement de commande reçu.',
+          },
+        }),
+      timeoutMs,
+    );
+  });
+}
+
+function executeWidgetCommand(command: WidgetCommand) {
+  switch (command.kind) {
+    case 'device':
+      return sendDeviceCommand(
+        {
+          deviceId: command.deviceId,
+          action: command.action,
+          params: command.params,
+        },
+        { confirm: command.confirm },
+      );
+    case 'scene':
+      return runScene(command.sceneId, { params: command.params, confirm: command.confirm });
+    case 'group':
+      return runGroup(command.groupId, { params: command.params, confirm: command.confirm });
+    case 'macro':
+      return runMacro(command.macroId, { params: command.params, confirm: command.confirm });
+  }
+}
+
+function createWidgetContext(role: Role): WidgetContext {
+  return {
+    role,
+    getState: () => store.getState(),
+    subscribe: (listener) => store.subscribe(() => listener()),
+    execute: async (command) => {
+      try {
+        return await executeWidgetCommand(command);
+      } catch (error) {
+        if (error instanceof SessionExpiredError) {
+          render({ kind: 'pairing', notice: error.message });
+        }
+        throw error;
+      }
+    },
+    waitForCommand: (commandId) => waitForCommand(commandId),
+  };
+}
+
+let widgetHandle: WidgetHandle | null = null;
+let widgetKey: string | null = null;
+
+function destroyWidgets(): void {
+  if (widgetHandle) {
+    widgetHandle.destroy?.();
+    widgetHandle = null;
+  }
+  widgetBody.replaceChildren();
+  widgetKey = null;
+}
+
+function updateWidgetPanel(current: Readonly<StoreState>): void {
+  if (state.kind !== 'session') return;
+  const layout = current.data.layout;
+  const widgets = layout && Array.isArray(layout.widgets) ? layout.widgets : [];
+  if (!layout || widgets.length === 0) {
+    destroyWidgets();
+    widgetPanel.hidden = true;
+    return;
+  }
+  const role = state.session.profile.role;
+  const key = `${layout.layoutId}:${layout.revision ?? 1}:${role}`;
+  if (key === widgetKey) return;
+  destroyWidgets();
+  widgetKey = key;
+  widgetTitle.textContent = layout.name || 'Écran';
+  widgetHandle = renderLayoutWidgets(layout, createWidgetContext(role));
+  widgetBody.replaceChildren(widgetHandle.element);
+  widgetPanel.hidden = false;
+}
+
 function updateLivePanel(current: Readonly<StoreState>): void {
   const { status, message } = current.connection;
   main.dataset.connection = status;
@@ -182,6 +327,7 @@ function updateLivePanel(current: Readonly<StoreState>): void {
 }
 
 store.subscribe(updateLivePanel);
+store.subscribe(updateWidgetPanel);
 updateLivePanel(store.getState());
 
 function render(next: ViewState): void {
@@ -197,6 +343,8 @@ function render(next: ViewState): void {
     camerasLoading = false;
     cameraHost.hidden = true;
     cameraNote.textContent = '';
+    destroyWidgets();
+    widgetPanel.hidden = true;
   }
   if (next.kind === 'loading') {
     main.replaceChildren(
@@ -238,12 +386,13 @@ function render(next: ViewState): void {
     renderSession(
       main,
       session,
-      { banner: next.banner, livePanel },
+      { banner: next.banner, livePanel, widgetPanel },
       {
         onRefresh: () => refreshCurrentSession(),
         onForget: () => forgetCurrentDevice(session),
       },
     );
+    updateWidgetPanel(store.getState());
     return;
   }
   if (next.kind === 'error') {
