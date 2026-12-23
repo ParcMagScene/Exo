@@ -2227,7 +2227,9 @@ set(_voice_ws_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_voice_ws.cpp
 )
 foreach(_source IN LISTS _voice_ws_base_sources)
-    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$")
+    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$"
+       AND NOT _source MATCHES "/app/core/(LogManager|ServiceRegistry)\\.(cpp|h)$"
+       AND NOT _source MATCHES "/app/floorplan/FloorPlan(Item|Model|Serializer|Controller)\\.(cpp|h)$")
         list(APPEND _voice_ws_sources ${_source})
     endif()
 endforeach()
@@ -2236,9 +2238,7 @@ target_compile_definitions(test_api_voice_ws PRIVATE EXO_SOURCE_DIR="${CMAKE_SOU
 target_include_directories(test_api_voice_ws PRIVATE
     ${CMAKE_SOURCE_DIR}/app/api
     ${CMAKE_SOURCE_DIR}/app/core
-    ${CMAKE_SOURCE_DIR}/app/audio
     ${CMAKE_SOURCE_DIR}/app/floorplan
-    ${CMAKE_SOURCE_DIR}/app/utils
     ${CMAKE_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/api
 )
@@ -2247,34 +2247,14 @@ target_sources(test_api_voice_ws PRIVATE
     ${CMAKE_SOURCE_DIR}/app/api/VoiceSpeechBackend.h
     ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.cpp
     ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioCodec.h
-    ${CMAKE_SOURCE_DIR}/app/core/PipelineEvent.cpp
-    ${CMAKE_SOURCE_DIR}/app/core/WebSocketClient.cpp
-    ${CMAKE_SOURCE_DIR}/app/core/LatencyMetrics.cpp
-    ${CMAKE_SOURCE_DIR}/app/core/MetricsManager.cpp
-    ${CMAKE_SOURCE_DIR}/app/core/TraceManager.cpp
-    ${CMAKE_SOURCE_DIR}/app/audio/VoicePipeline.cpp
-    ${CMAKE_SOURCE_DIR}/app/audio/TTSManager.cpp
-    ${CMAKE_SOURCE_DIR}/app/audio/TTSBackend.h
-    ${CMAKE_SOURCE_DIR}/app/audio/TTSBackendQt.cpp
-    ${CMAKE_SOURCE_DIR}/app/audio/AudioInput.h
-    ${CMAKE_SOURCE_DIR}/app/audio/AudioInputQt.cpp
-    ${CMAKE_SOURCE_DIR}/app/audio/AudioDeviceManager.cpp
     ${CMAKE_SOURCE_DIR}/app/audio/AudioProfiler.cpp
     ${CMAKE_SOURCE_DIR}/app/audio/AudioAnomalyDetector.cpp
     ${CMAKE_SOURCE_DIR}/app/audio/AudioAutoCorrector.cpp
 )
 if(ENABLE_RTAUDIO)
-    target_compile_definitions(test_api_voice_ws PRIVATE ENABLE_RTAUDIO)
-    target_sources(test_api_voice_ws PRIVATE
-        ${CMAKE_SOURCE_DIR}/app/audio/AudioInputRtAudio.cpp
-        ${CMAKE_SOURCE_DIR}/app/audio/TTSAudioSinkRtAudio.cpp
-    )
-    target_include_directories(test_api_voice_ws PRIVATE ${CMAKE_SOURCE_DIR}/rtaudio)
+    target_sources(test_api_voice_ws PRIVATE ${CMAKE_SOURCE_DIR}/app/audio/TTSAudioSinkRtAudio.cpp)
 endif()
-target_link_libraries(test_api_voice_ws PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml Qt6::Multimedia Qt6::TextToSpeech)
-if(ENABLE_RTAUDIO)
-    target_link_libraries(test_api_voice_ws PRIVATE rtaudio)
-endif()
+target_link_libraries(test_api_voice_ws PRIVATE exo_testlib Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_voice_ws COMMAND test_api_voice_ws)
 set_tests_properties(test_api_voice_ws PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

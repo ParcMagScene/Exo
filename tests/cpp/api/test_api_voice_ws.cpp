@@ -1178,7 +1178,6 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
     AssistantBackend assistant;
     VoiceSpeechBackend voiceBackend(&assistant, env.server.module.speechBridge());
     voiceBackend.setSttUrl(stt.url());
-    voiceBackend.setTtsUrl(QUrl(QStringLiteral("ws://127.0.0.1:1")));
     voiceBackend.start();
 
     SessionInfo session;
@@ -1220,7 +1219,6 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
     QCOMPARE(state.json.value(QStringLiteral("state")).toString(),
              QStringLiteral("idle"));
     QVERIFY(!client.disconnected);
-    voiceBackend.stop();
 }
 
 // STT indisponible au démarrage puis coupé pendant une capture : la session
