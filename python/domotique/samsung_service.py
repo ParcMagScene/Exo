@@ -200,12 +200,7 @@ class SamsungService:
 
     async def _ha_set_state(self, did: str, payload: dict) -> dict:
         entity_id = self._entity_map[did]["entity_id"]
-        calls: list[tuple[str, dict]] = []
-        if "on" in payload:
-            calls.append((
-                f"media_player/turn_{'on' if payload['on'] else 'off'}",
-                {"entity_id": entity_id},
-            ))
+        volume = None
         if "volume" in payload:
             raw_volume = payload["volume"]
             try:
@@ -214,6 +209,31 @@ class SamsungService:
                 return {"ok": False, "error": "Volume invalide"}
             if isinstance(raw_volume, bool) or not math.isfinite(volume):
                 return {"ok": False, "error": "Volume invalide"}
+        if not any(key in payload for key in ("on", "volume", "mute", "source")):
+            return {"ok": False, "error": "Aucune commande valide"}
+
+        raw = await self._ha_get_entity(entity_id)
+        if raw is None:
+            return {"ok": False, "error": "Appareil injoignable"}
+        state_name = str(raw.get("state") or "unavailable")
+        if state_name in ("unavailable", "unknown"):
+            return {"ok": False, "error": "Appareil injoignable"}
+        try:
+            features = int((raw.get("attributes") or {}).get("supported_features") or 0)
+        except (TypeError, ValueError):
+            features = 0
+
+        calls: list[tuple[str, dict]] = []
+        if "on" in payload:
+            if payload["on"] and not features & 128:
+                return {"ok": False, "error": "Allumage non supporté par l'appareil"}
+            calls.append((
+                f"media_player/turn_{'on' if payload['on'] else 'off'}",
+                {"entity_id": entity_id},
+            ))
+        if state_name == "off" and any(key in payload for key in ("volume", "mute", "source")):
+            return {"ok": False, "error": "Appareil éteint"}
+        if volume is not None:
             calls.append((
                 "media_player/volume_set",
                 {
@@ -231,8 +251,6 @@ class SamsungService:
                 "media_player/select_source",
                 {"entity_id": entity_id, "source": payload["source"]},
             ))
-        if not calls:
-            return {"ok": False, "error": "Aucune commande valide"}
         for service, data in calls:
             if await self._ha_request("POST", f"services/{service}", data) is None:
                 return {"ok": False, "error": "Commande échouée"}

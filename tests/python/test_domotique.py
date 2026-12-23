@@ -469,6 +469,7 @@ class TestSamsungService:
         result = await svc.set_state("samsung:tv1", {"on": False, "volume": 50})
         assert result["ok"] is True
         assert calls == [
+            ("GET", "states/media_player.tv1", None),
             ("POST", "services/media_player/turn_off",
              {"entity_id": "media_player.tv1"}),
             ("POST", "services/media_player/volume_set",
@@ -482,6 +483,39 @@ class TestSamsungService:
 
         result = await svc.set_state("samsung:inconnu", {"on": True})
         assert result["ok"] is False
+
+        # TV sans support de turn_on : erreur claire, aucune commande envoyee.
+        responses["single"] = {
+            "entity_id": "media_player.tv1",
+            "state": "off",
+            "attributes": {"supported_features": 24381},
+        }
+        calls.clear()
+        result = await svc.set_state("samsung:tv1", {"on": True})
+        assert result == {
+            "ok": False, "error": "Allumage non supporté par l'appareil",
+        }
+        assert [c for c in calls if c[0] == "POST"] == []
+
+        # TV eteinte : volume refuse au lieu de repondre ok.
+        calls.clear()
+        result = await svc.set_state("samsung:tv1", {"volume": 30})
+        assert result == {"ok": False, "error": "Appareil éteint"}
+        assert [c for c in calls if c[0] == "POST"] == []
+
+        # Entite indisponible : commande refusee.
+        responses["single"] = bar_state
+        calls.clear()
+        result = await svc.set_state("samsung:tv1", {"on": False})
+        assert result == {"ok": False, "error": "Appareil injoignable"}
+        assert [c for c in calls if c[0] == "POST"] == []
+
+        # HA ne repond pas : commande refusee.
+        responses["single"] = None
+        result = await svc.set_state("samsung:tv1", {"on": False})
+        assert result == {"ok": False, "error": "Appareil injoignable"}
+
+        responses["single"] = tv_state
 
         # Entite absente de HA : retires de la liste et du compteur.
         responses["states"] = [tv_state]
