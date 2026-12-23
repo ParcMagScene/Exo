@@ -3,6 +3,7 @@ import {
   asString,
   buttonRequiresConfirmation,
   isRecord,
+  recordById,
   renderCommandButton,
   sceneRequiresConfirmation,
   type WidgetCommand,
@@ -46,13 +47,8 @@ const CAPABILITY_ACTIONS: Record<string, CapabilityAction> = {
   stop: { action: 'stop', label: 'Arrêter' },
 };
 
-function asRecordMap(value: unknown): Record<string, WidgetRecord> {
-  if (!isRecord(value)) return {};
-  const result: Record<string, WidgetRecord> = {};
-  for (const [key, raw] of Object.entries(value)) {
-    if (isRecord(raw)) result[key] = raw;
-  }
-  return result;
+function recordsOf(value: unknown): WidgetRecord[] {
+  return isRecord(value) ? Object.values(value).filter(isRecord) : [];
 }
 
 function deviceActions(device: WidgetRecord): CapabilityAction[] {
@@ -120,52 +116,66 @@ function renderDevicePanel(
   context: WidgetContext,
   onClose: () => void,
 ): PlanViewHandle {
-  const state = context.getState();
-  const data = state.data;
-  const devices = asRecordMap(data.devices);
-  const rooms = asRecordMap(data.rooms);
-  const device = devices[deviceId] ?? null;
+  const data = context.getState().data;
+  const device = recordById(data.devices, deviceId);
   const title = asString(device?.name) ?? deviceId;
   const body = el('div', { class: 'plan-view-body' });
   const handles: WidgetHandle[] = [];
 
   if (!device) {
     body.append(el('p', { class: 'plan-view-note' }, ['Appareil introuvable.']));
-  } else {
-    const roomId = asString(device.roomId);
-    const roomLabel = roomId ? asString(rooms[roomId]?.name) ?? roomId : '';
-    const subtitleParts: string[] = [];
-    if (roomLabel) subtitleParts.push(roomLabel);
-    if (device.online === false) subtitleParts.push('Hors ligne');
-    else if (device.online === true) subtitleParts.push('En ligne');
-    if (subtitleParts.length > 0) {
-      body.append(el('p', { class: 'plan-view-subtitle' }, [subtitleParts.join(' · ')]));
-    }
-    const summary = deviceStateSummary(device);
-    if (summary) body.append(el('p', { class: 'plan-view-state' }, [summary]));
-
-    const actions = deviceActions(device);
-    if (actions.length === 0) {
-      body.append(el('p', { class: 'plan-view-note' }, ['Aucune commande disponible.']));
-    } else {
-      const commands = el('div', { class: 'plan-view-commands' });
-      for (const action of actions) {
-        const handle = renderCommandButton({
-          id: `plan-${deviceId}-${action.action}`,
-          label: action.label,
-          command: { kind: 'device', deviceId, action: action.action },
-          requiresConfirmation: () => false,
-          size: 'normal',
-          className: 'widget-button-action',
-          context,
-        });
-        handles.push(handle);
-        commands.append(handle.element);
-      }
-      body.append(commands);
-    }
+    return wrapPanel(title, body, 'device', onClose, handles);
   }
-  return wrapPanel(title, body, 'device', onClose, handles);
+
+  const subtitle = el('p', { class: 'plan-view-subtitle' });
+  const stateLine = el('p', { class: 'plan-view-state' });
+  body.append(subtitle, stateLine);
+  const updateInfo = (): void => {
+    const currentData = context.getState().data;
+    const currentDevice = recordById(currentData.devices, deviceId);
+    if (!currentDevice) {
+      subtitle.textContent = '';
+      subtitle.hidden = true;
+      stateLine.textContent = '';
+      stateLine.hidden = true;
+      return;
+    }
+    const roomId = asString(currentDevice.roomId);
+    const room = roomId ? recordById(currentData.rooms, roomId) : null;
+    const parts: string[] = [];
+    if (roomId) parts.push(asString(room?.name) ?? roomId);
+    if (currentDevice.online === false) parts.push('Hors ligne');
+    else if (currentDevice.online === true) parts.push('En ligne');
+    subtitle.textContent = parts.join(' · ');
+    subtitle.hidden = parts.length === 0;
+    const summary = deviceStateSummary(currentDevice);
+    stateLine.textContent = summary;
+    stateLine.hidden = !summary;
+  };
+  updateInfo();
+
+  const actions = deviceActions(device);
+  if (actions.length === 0) {
+    body.append(el('p', { class: 'plan-view-note' }, ['Aucune commande disponible.']));
+  } else {
+    const commands = el('div', { class: 'plan-view-commands' });
+    for (const action of actions) {
+      const handle = renderCommandButton({
+        id: `plan-${deviceId}-${action.action}`,
+        label: action.label,
+        command: { kind: 'device', deviceId, action: action.action },
+        requiresConfirmation: () => false,
+        size: 'normal',
+        className: 'widget-button-action',
+        context,
+      });
+      handles.push(handle);
+      commands.append(handle.element);
+    }
+    body.append(commands);
+  }
+  const unsubscribe = context.subscribe(updateInfo);
+  return wrapPanel(title, body, 'device', onClose, handles, unsubscribe);
 }
 
 function renderRoomPanel(
@@ -173,17 +183,15 @@ function renderRoomPanel(
   options: PlanViewOptions,
 ): PlanViewHandle {
   const { context, onClose, onOpenTarget } = options;
-  const data = context.getState().data;
-  const rooms = asRecordMap(data.rooms);
-  const title = asString(rooms[roomId]?.name) ?? roomId;
+  const room = recordById(context.getState().data.rooms, roomId);
+  const title = asString(room?.name) ?? roomId;
   const body = el('div', { class: 'plan-view-body' });
   const count = el('p', { class: 'plan-view-subtitle' });
   const list = el('div', { class: 'plan-view-list' });
   body.append(count, list);
 
   const renderList = (): void => {
-    const devices = asRecordMap(context.getState().data.devices);
-    const items = Object.values(devices)
+    const items = recordsOf(context.getState().data.devices)
       .filter((device) => asString(device.roomId) === roomId)
       .sort((a, b) =>
         (asString(a.name) ?? asString(a.deviceId) ?? '').localeCompare(
@@ -228,20 +236,15 @@ function renderTargetPanel(
   onClose: () => void,
 ): PlanViewHandle {
   const data = context.getState().data;
-  const collection =
-    kind === 'scene'
-      ? asRecordMap(data.scenes)
-      : kind === 'group'
-        ? asRecordMap(data.groups)
-        : asRecordMap(data.macros);
-  const record = collection[id] ?? null;
+  const collection = kind === 'scene' ? data.scenes : kind === 'group' ? data.groups : data.macros;
+  const record = recordById(collection, id);
   const title = asString(record?.name) ?? id;
   const body = el('div', { class: 'plan-view-body' });
   const handles: WidgetHandle[] = [];
   const labels = {
-    scene: { missing: 'Scène introuvable.', launch: 'Lancer la scène', command: 'scene' },
-    group: { missing: 'Groupe introuvable.', launch: 'Lancer le groupe', command: 'group' },
-    macro: { missing: 'Macro introuvable.', launch: 'Lancer la macro', command: 'macro' },
+    scene: { missing: 'Scène introuvable.', launch: 'Lancer la scène' },
+    group: { missing: 'Groupe introuvable.', launch: 'Lancer le groupe' },
+    macro: { missing: 'Macro introuvable.', launch: 'Lancer la macro' },
   } as const;
   const info = labels[kind];
 
@@ -279,8 +282,7 @@ function renderActionPanel(
   context: WidgetContext,
   onClose: () => void,
 ): PlanViewHandle {
-  const actions = asRecordMap(context.getState().data.actions);
-  const action = actions[actionId] ?? null;
+  const action = recordById(context.getState().data.actions, actionId);
   const title = asString(action?.label) ?? actionId;
   const body = el('div', { class: 'plan-view-body' });
   if (!action) {
@@ -308,8 +310,7 @@ function renderCameraPanel(
   context: WidgetContext,
   onClose: () => void,
 ): PlanViewHandle {
-  const cameras = asRecordMap(context.getState().data.cameras);
-  const camera = cameras[cameraId] ?? null;
+  const camera = recordById(context.getState().data.cameras, cameraId);
   const title = asString(camera?.name) ?? cameraId;
   const body = el('div', { class: 'plan-view-body' });
   if (!camera) {

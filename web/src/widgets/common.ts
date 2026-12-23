@@ -44,6 +44,12 @@ export function isRecord(value: unknown): value is WidgetRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function recordById(value: unknown, id: string): WidgetRecord | null {
+  if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, id)) return null;
+  const raw = value[id];
+  return isRecord(raw) ? raw : null;
+}
+
 export function asString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }

@@ -4,6 +4,7 @@ import {
   asFiniteNumber,
   asString,
   isRecord,
+  recordById,
   setWidgetStatus,
   widgetId,
   type WidgetContext,
@@ -14,6 +15,10 @@ import {
 function isDetached(node: HTMLElement): boolean {
   return node.isConnected === false;
 }
+
+// Demi-taille des marqueurs d'appareil, alignee sur .plan-item-device.
+const DEVICE_HALF_WIDTH = '44px';
+const DEVICE_HALF_HEIGHT = '16px';
 
 function asArray(value: unknown): WidgetRecord[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
@@ -59,8 +64,14 @@ function placeDevice(
   const y = asFiniteNumber(record.y) ?? 0;
   const itemWidth = Math.max(0, asFiniteNumber(record.width) ?? 0);
   const itemHeight = Math.max(0, asFiniteNumber(record.height) ?? 0);
-  node.style.setProperty('left', percent(x + itemWidth / 2, width));
-  node.style.setProperty('top', percent(y + itemHeight / 2, height));
+  node.style.setProperty(
+    'left',
+    `clamp(${DEVICE_HALF_WIDTH}, ${percent(x + itemWidth / 2, width)}, calc(100% - ${DEVICE_HALF_WIDTH}))`,
+  );
+  node.style.setProperty(
+    'top',
+    `clamp(${DEVICE_HALF_HEIGHT}, ${percent(y + itemHeight / 2, height)}, calc(100% - ${DEVICE_HALF_HEIGHT}))`,
+  );
   node.style.setProperty('width', percent(itemWidth, width));
   node.style.setProperty('height', percent(itemHeight, height));
   const rotation = asFiniteNumber(record.rotation) ?? 0;
@@ -104,6 +115,7 @@ export function renderPlanWidget(widget: WidgetRecord, context: WidgetContext): 
     panelHost.replaceChildren();
   };
   const openPanel = (target: PlanTargetView): void => {
+    setWidgetStatus(status, '', 'idle');
     closePanel();
     panelHandle = renderPlanTargetView(target, {
       context,
@@ -155,6 +167,12 @@ export function renderPlanWidget(widget: WidgetRecord, context: WidgetContext): 
       );
       return;
     }
+    const roomsInPlan = asArray(plan.rooms);
+    const itemsInPlan = asArray(plan.items);
+    if (roomsInPlan.length === 0 && itemsInPlan.length === 0) {
+      stageHost.append(el('p', { class: 'plan-empty' }, ['Plan vide.']));
+      return;
+    }
     const width = positive(plan.width, 1);
     const height = positive(plan.height, 1);
     const stage = el('div', {
@@ -163,12 +181,12 @@ export function renderPlanWidget(widget: WidgetRecord, context: WidgetContext): 
       'aria-label': `Plan ${asString(plan.name) ?? floor}`,
     });
     stage.style.setProperty('aspect-ratio', `${width} / ${height}`);
-    const rooms = asRecordMapOf(data.rooms);
 
-    for (const room of asArray(plan.rooms)) {
+    for (const room of roomsInPlan) {
       const roomId = asString(room.roomId);
       if (!roomId) continue;
-      const name = asString(room.name) ?? asString(rooms[roomId]?.name) ?? roomId;
+      const houseRoom = recordById(data.rooms, roomId);
+      const name = asString(room.name) ?? asString(houseRoom?.name) ?? roomId;
       const button = el(
         'button',
         {
@@ -187,7 +205,7 @@ export function renderPlanWidget(widget: WidgetRecord, context: WidgetContext): 
       stage.append(button);
     }
 
-    for (const item of asArray(plan.items)) {
+    for (const item of itemsInPlan) {
       const itemType = asString(item.type) ?? 'item';
       const deviceId = asString(item.deviceId);
       const name = asString(item.name) ?? deviceId ?? itemType;
@@ -235,11 +253,3 @@ export function renderPlanWidget(widget: WidgetRecord, context: WidgetContext): 
   };
 }
 
-function asRecordMapOf(value: unknown): Record<string, WidgetRecord> {
-  if (!isRecord(value)) return {};
-  const result: Record<string, WidgetRecord> = {};
-  for (const [key, raw] of Object.entries(value)) {
-    if (isRecord(raw)) result[key] = raw;
-  }
-  return result;
-}

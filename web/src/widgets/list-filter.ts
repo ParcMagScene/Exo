@@ -9,10 +9,14 @@ import {
   type FilterOption,
   type FilterSource,
 } from '../store/filters';
-import { renderPlanTargetView, type PlanTargetView, type PlanViewHandle } from '../views/plan-view';
+import {
+  deviceStateSummary,
+  renderPlanTargetView,
+  type PlanTargetView,
+  type PlanViewHandle,
+} from '../views/plan-view';
 import {
   asString,
-  isRecord,
   widgetId,
   type WidgetContext,
   type WidgetHandle,
@@ -28,7 +32,7 @@ const DEFAULT_TITLES: Record<FilterSource, string> = {
   cameras: 'Caméras',
 };
 
-function targetForItem(source: FilterSource, itemId: string): PlanTargetView | null {
+function targetForItem(source: FilterSource, itemId: string): PlanTargetView {
   switch (source) {
     case 'devices':
       return { kind: 'device', deviceId: itemId };
@@ -42,27 +46,11 @@ function targetForItem(source: FilterSource, itemId: string): PlanTargetView | n
       return { kind: 'macro', macroId: itemId };
     case 'cameras':
       return { kind: 'camera', cameraId: itemId };
-    default:
-      return null;
   }
 }
 
-function supportsRooms(source: FilterSource): boolean {
-  return source === 'devices' || source === 'cameras';
-}
-
-function supportsTypes(source: FilterSource): boolean {
-  return source === 'devices' || source === 'actions' || source === 'cameras';
-}
-
-function supportsStates(source: FilterSource): boolean {
-  return source === 'devices' || source === 'cameras';
-}
-
-function createSelect(label: string, allLabel: string): HTMLSelectElement {
-  const select = el('select', { class: 'select list-filter-select', 'aria-label': label });
-  select.setAttribute('data-all-label', allLabel);
-  return select;
+function createSelect(label: string): HTMLSelectElement {
+  return el('select', { class: 'select list-filter-select', 'aria-label': label });
 }
 
 function fillSelect(
@@ -82,6 +70,19 @@ function fillSelect(
   select.value = selected;
 }
 
+function syncSelect(
+  select: HTMLSelectElement,
+  allLabel: string,
+  options: FilterOption[],
+  selected: string,
+  previousKey: string | null,
+): string {
+  const key = JSON.stringify(options);
+  if (key !== previousKey) fillSelect(select, allLabel, options, selected);
+  else if (select.value !== selected) select.value = selected;
+  return key;
+}
+
 export function renderListFilter(widget: WidgetRecord, context: WidgetContext): WidgetHandle {
   const id = widgetId(widget);
   const rawSource = asString(widget.source);
@@ -95,6 +96,9 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
     };
   }
   const source: FilterSource = rawSource;
+  const showsRooms = source === 'devices' || source === 'cameras';
+  const showsTypes = showsRooms || source === 'actions';
+  const showsStates = showsRooms;
   const title = asString(widget.title) ?? DEFAULT_TITLES[source];
   const allowFilterChange = widget.allowFilterChange !== false;
   const rawSort = asString(widget.sort);
@@ -112,6 +116,9 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
   let roomSelect: HTMLSelectElement | null = null;
   let typeSelect: HTMLSelectElement | null = null;
   let stateSelect: HTMLSelectElement | null = null;
+  let roomOptionsKey: string | null = null;
+  let typeOptionsKey: string | null = null;
+  let stateOptionsKey: string | null = null;
 
   if (allowFilterChange) {
     const initial = filterStore.get();
@@ -133,22 +140,22 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
     });
     controls.append(field('Rechercher', 'list-filter-field-search', searchInput));
 
-    if (supportsRooms(source)) {
-      roomSelect = createSelect('Pièce', 'Toutes les pièces');
+    if (showsRooms) {
+      roomSelect = createSelect('Pièce');
       roomSelect.addEventListener('change', () => {
         filterStore.set({ roomId: roomSelect?.value ?? '' });
       });
       controls.append(field('Pièce', 'list-filter-field-room', roomSelect));
     }
-    if (supportsTypes(source)) {
-      typeSelect = createSelect('Type', 'Tous les types');
+    if (showsTypes) {
+      typeSelect = createSelect('Type');
       typeSelect.addEventListener('change', () => {
         filterStore.set({ type: typeSelect?.value ?? '' });
       });
       controls.append(field('Type', 'list-filter-field-type', typeSelect));
     }
-    if (supportsStates(source)) {
-      stateSelect = createSelect('État', 'Tous les états');
+    if (showsStates) {
+      stateSelect = createSelect('État');
       stateSelect.addEventListener('change', () => {
         filterStore.set({ state: stateSelect?.value ?? '' });
       });
@@ -182,11 +189,36 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
   };
 
   const updateSelects = (): void => {
+    if (!roomSelect && !typeSelect && !stateSelect) return;
     const options = filterOptions(context.getState().data, source);
     const current = filterStore.get();
-    if (roomSelect) fillSelect(roomSelect, 'Toutes les pièces', options.rooms, current.roomId);
-    if (typeSelect) fillSelect(typeSelect, 'Tous les types', options.types, current.type);
-    if (stateSelect) fillSelect(stateSelect, 'Tous les états', options.states, current.state);
+    if (roomSelect) {
+      roomOptionsKey = syncSelect(
+        roomSelect,
+        'Toutes les pièces',
+        options.rooms,
+        current.roomId,
+        roomOptionsKey,
+      );
+    }
+    if (typeSelect) {
+      typeOptionsKey = syncSelect(
+        typeSelect,
+        'Tous les types',
+        options.types,
+        current.type,
+        typeOptionsKey,
+      );
+    }
+    if (stateSelect) {
+      stateOptionsKey = syncSelect(
+        stateSelect,
+        'Tous les états',
+        options.states,
+        current.state,
+        stateOptionsKey,
+      );
+    }
   };
 
   const renderItems = (): void => {
@@ -206,8 +238,8 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
       if (item.type) metaParts.push(item.type);
       if (item.roomName) metaParts.push(item.roomName);
       if (source === 'devices') {
-        const rawState = isRecord(item.raw.state) ? item.raw.state : {};
-        if (typeof rawState.on === 'boolean') metaParts.push(rawState.on ? 'Allumé' : 'Éteint');
+        const summary = deviceStateSummary(item.raw);
+        if (summary) metaParts.push(summary);
         if (item.online === false) metaParts.push('Hors ligne');
       } else if (item.online !== null) {
         metaParts.push(item.online ? 'En ligne' : 'Hors ligne');
@@ -229,23 +261,22 @@ export function renderListFilter(widget: WidgetRecord, context: WidgetContext): 
         ],
       );
       button.addEventListener('click', () => {
-        const target = targetForItem(source, item.id);
-        if (target) openPanel(target);
+        openPanel(targetForItem(source, item.id));
       });
       list.append(el('li', { class: 'list-filter-item-row' }, [button]));
     }
   };
 
-  const refresh = (): void => {
-    updateSelects();
-    renderItems();
-  };
   const unsubscribeFilters = filterStore.subscribe(() => {
     closePanel();
-    refresh();
+    renderItems();
   });
-  const unsubscribeContext = context.subscribe(refresh);
-  refresh();
+  const unsubscribeContext = context.subscribe(() => {
+    updateSelects();
+    renderItems();
+  });
+  updateSelects();
+  renderItems();
 
   return {
     element,

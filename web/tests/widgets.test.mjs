@@ -1032,7 +1032,7 @@ test('preset de boutons : chaque bouton lance la bonne action (UI-12)', async ()
 
 test('plan : clic sur un appareil ouvre sa commande (UI-13)', async () => {
   const state = makeNavigationState();
-  const { ctx, calls, waits, listenerCount } = makeContext({ state });
+  const { ctx, calls, waits, emit, listenerCount } = makeContext({ state });
   const handle = renderer.renderWidget(
     { id: 'plan-1', type: 'plan', floor: '0', title: 'Rez-de-chaussée' },
     ctx,
@@ -1067,6 +1067,12 @@ test('plan : clic sur un appareil ouvre sa commande (UI-13)', async () => {
   assert.equal(calls[0].action, 'on');
   assert.deepEqual(waits, ['cmd_1']);
   assert.match(panel.textContent, /Commande terminée/);
+
+  state.data.devices['salon-lampe-01'].state.on = false;
+  emit();
+  assert.match(panel.textContent, /Éteint/);
+  assert.doesNotMatch(panel.textContent, /Allumé/);
+  assert.equal(byClass(panel, 'widget-button').length, 3);
 
   const close = all(panel, (node) => node.tagName === 'BUTTON' && node.textContent === 'Fermer')[0];
   assert.ok(close);
@@ -1115,6 +1121,7 @@ test('plan : clic appareil ouvre l’écran cible en mode layout (UI-13)', async
   await settle();
   assert.deepEqual(navigations, [{ kind: 'layout', layoutId: 'salon-detail' }]);
   assert.equal(byClass(handle.element, 'plan-view').length, 0);
+  assert.equal(byClass(handle.element, 'widget-status')[0].textContent, '');
 
   const missing = renderer.renderWidget(
     { id: 'plan-sans-cible', type: 'plan', floor: '0', onDeviceClick: 'layout' },
@@ -1147,9 +1154,25 @@ test('plan : clic appareil ouvre l’écran cible en mode layout (UI-13)', async
     byClass(rejected.element, 'widget-status')[0].textContent,
     /Écran cible indisponible : Écran introuvable/,
   );
+  const noNavigate = makeContext({ state });
+  delete noNavigate.ctx.navigate;
+  const unavailable = renderer.renderWidget(
+    {
+      id: 'plan-sans-navigation',
+      type: 'plan',
+      floor: '0',
+      onDeviceClick: 'layout',
+      targetLayoutId: 'salon-detail',
+    },
+    noNavigate.ctx,
+  );
+  byClass(unavailable.element, 'plan-item-device')[0].dispatch('click');
+  await settle();
+  assert.match(byClass(unavailable.element, 'widget-status')[0].textContent, /Navigation indisponible/);
   handle.destroy?.();
   missing.destroy?.();
   rejected.destroy?.();
+  unavailable.destroy?.();
 });
 
 test('plan : données absentes, mise à jour dynamique et destruction', () => {
@@ -1169,6 +1192,43 @@ test('plan : données absentes, mise à jour dynamique et destruction', () => {
   emit();
   assert.equal(byClass(handle.element, 'plan-room').length, 1);
   assert.equal(byClass(handle.element, 'plan-room')[0].style.getPropertyValue('width'), '50.00%');
+
+  state.data.floorplans['0'] = { floorId: '0', width: 10, height: 8, rooms: [], items: [] };
+  emit();
+  assert.match(byClass(handle.element, 'plan-empty')[0].textContent, /Plan vide/);
+
+  state.data.floorplans['0'] = {
+    floorId: '0',
+    width: 10,
+    height: 8,
+    rooms: [],
+    items: [
+      {
+        id: 'bord',
+        type: 'device',
+        deviceId: 'salon-lampe-01',
+        name: 'Lampe',
+        x: 0,
+        y: 0,
+        width: 0.6,
+        height: 0.6,
+      },
+    ],
+  };
+  emit();
+  const borderDevice = byClass(handle.element, 'plan-item-device')[0];
+  assert.match(borderDevice.style.getPropertyValue('left'), /^clamp\(44px, 3\.00%, calc\(100% - 44px\)\)$/);
+  assert.match(borderDevice.style.getPropertyValue('top'), /^clamp\(16px, 3\.75%, calc\(100% - 16px\)\)$/);
+
+  state.data.floorplans['0'] = {
+    floorId: '0',
+    width: 0,
+    height: -2,
+    rooms: [{ roomId: 'salon', name: 'Salon', x: 0, y: 0, width: 5, height: 5 }],
+    items: [],
+  };
+  emit();
+  assert.equal(byClass(handle.element, 'plan-stage')[0].style.getPropertyValue('aspect-ratio'), '1 / 1');
   handle.destroy?.();
   assert.equal(listenerCount(), 0);
 
@@ -1351,6 +1411,36 @@ test('liste : clic appareil, scène avec confirmation, action et caméra', async
   cameras.destroy?.();
 });
 
+test('liste : DOM stable quand les options ne changent pas', () => {
+  const state = makeNavigationState();
+  const { ctx, emit } = makeContext({ state });
+  const handle = renderer.renderWidget(
+    { id: 'liste-stable', type: 'list_filter', source: 'devices' },
+    ctx,
+  );
+  const room = byAria(handle.element, 'SELECT', 'Pièce');
+  const type = byAria(handle.element, 'SELECT', 'Type');
+  const roomFirst = room.children[0];
+  const typeFirst = type.children[0];
+  const search = byClass(handle.element, 'list-filter-search')[0];
+
+  search.value = 'lampe';
+  search.dispatch('input');
+  assert.equal(room.children[0], roomFirst);
+  assert.equal(type.children[0], typeFirst);
+
+  emit();
+  assert.equal(room.children[0], roomFirst);
+  assert.equal(type.children[0], typeFirst);
+  assert.equal(room.value, '');
+
+  state.data.rooms['garage'] = { roomId: 'garage', name: 'Garage' };
+  emit();
+  assert.ok(room.children.some((child) => child.getAttribute('value') === 'garage'));
+  assert.notEqual(room.children[0], roomFirst);
+  handle.destroy?.();
+});
+
 test('nouvel appareil simulé et nouvelle action apparaissent sans modifier le code (UI-23)', () => {
   const state = makeNavigationState();
   const { ctx, emit, listenerCount } = makeContext({ state });
@@ -1454,6 +1544,11 @@ test('filtres : magasin local, sources et états', () => {
     cameras.map((item) => item.id),
     ['cam-salon'],
   );
+  data.groups['grp-risque'] = {
+    groupId: 'grp-risque',
+    name: 'Groupe risque',
+    requiresConfirmation: true,
+  };
   const groups = filters.filterSourceItems(
     data,
     'groups',
@@ -1463,5 +1558,25 @@ test('filtres : magasin local, sources et états', () => {
   assert.deepEqual(
     groups.map((item) => item.id),
     ['grp-salon'],
+  );
+  const riskyGroups = filters.filterSourceItems(
+    data,
+    'groups',
+    { roomId: '', type: '', state: 'confirmation', q: '' },
+    'name',
+  );
+  assert.deepEqual(
+    riskyGroups.map((item) => item.id),
+    ['grp-risque'],
+  );
+  const riskyScenes = filters.filterSourceItems(
+    data,
+    'scenes',
+    { roomId: '', type: '', state: 'high', q: 'risque' },
+    'name',
+  );
+  assert.deepEqual(
+    riskyScenes.map((item) => item.id),
+    ['scene-risque'],
   );
 });

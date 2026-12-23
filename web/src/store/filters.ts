@@ -135,6 +135,13 @@ function roomName(rooms: UnknownRecord, roomId: string): string {
   return asText(room.name) || roomId;
 }
 
+function targetStateTokens(risk: string, confirmation: boolean): string[] {
+  const tokens: string[] = [];
+  if (risk) tokens.push(risk);
+  tokens.push(confirmation ? 'confirmation' : 'ready');
+  return tokens;
+}
+
 function buildItems(data: LiveData, source: FilterSource): FilterItem[] {
   const rooms = asRecord(data.rooms);
   const result: FilterItem[] = [];
@@ -222,7 +229,7 @@ function buildItems(data: LiveData, source: FilterSource): FilterItem[] {
         description: asText(record.description) || (confirmation ? 'Confirmation requise' : ''),
         online: null,
         recent: parseTime(record.updatedAt ?? record.createdAt),
-        stateTokens: confirmation ? ['confirmation', ...(risk ? [risk] : [])] : risk ? [risk] : [],
+        stateTokens: targetStateTokens(risk, confirmation),
         raw: record,
       });
     }
@@ -245,7 +252,7 @@ function buildItems(data: LiveData, source: FilterSource): FilterItem[] {
       description: asText(record.description) || (confirmation ? 'Confirmation requise' : ''),
       online: null,
       recent: parseTime(record.updatedAt ?? record.createdAt),
-      stateTokens: confirmation ? ['confirmation', 'ready'] : ['ready'],
+      stateTokens: targetStateTokens('', confirmation),
       raw: record,
     });
   }
@@ -347,13 +354,9 @@ export function filterOptions(data: LiveData, source: FilterSource): FilterOptio
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => fold(a.label).localeCompare(fold(b.label), 'fr'));
 
-  const typeMap = new Map<string, string>();
-  for (const item of items) {
-    if (item.type && !typeMap.has(item.type)) typeMap.set(item.type, item.type);
-  }
-  const types = [...typeMap.entries()]
-    .map(([value, label]) => ({ value, label }))
-    .sort((a, b) => fold(a.label).localeCompare(fold(b.label), 'fr'));
+  const types = [...new Set(items.map((item) => item.type).filter(Boolean))]
+    .sort((a, b) => fold(a).localeCompare(fold(b), 'fr'))
+    .map((value) => ({ value, label: value }));
 
   let states: FilterOption[] = [];
   if (source === 'devices') {

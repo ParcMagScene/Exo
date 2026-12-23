@@ -105,6 +105,7 @@ setupServiceWorker(updateSlot);
 
 let state: ViewState = { kind: 'loading' };
 let layoutOverride: { layout: Layout; tokenId: string } | null = null;
+let layoutNavigationId = 0;
 let refreshInFlight = false;
 let cameraTiles: CameraTileHandle[] = [];
 let camerasTokenId: string | null = null;
@@ -238,14 +239,20 @@ function executeWidgetCommand(command: WidgetCommand) {
 async function navigateToLayout(layoutId: string): Promise<void> {
   if (state.kind !== 'session') throw new Error('Session expirée.');
   const tokenId = state.session.profile.tokenId;
+  const navigationId = ++layoutNavigationId;
   try {
     const layout = await fetchLayout(layoutId);
-    if (state.kind !== 'session' || state.session.profile.tokenId !== tokenId) {
-      throw new Error('Session expirée.');
+    if (
+      navigationId !== layoutNavigationId ||
+      state.kind !== 'session' ||
+      state.session.profile.tokenId !== tokenId
+    ) {
+      return;
     }
     layoutOverride = { layout, tokenId };
     updateWidgetPanel(store.getState(), true);
   } catch (error) {
+    if (navigationId !== layoutNavigationId) return;
     if (error instanceof SessionExpiredError) {
       render({ kind: 'pairing', notice: error.message });
     }
@@ -293,20 +300,8 @@ function updateWidgetPanel(current: Readonly<StoreState>, force = false): void {
       ? layoutOverride.layout
       : null;
   const layout = override ?? current.data.layout;
-  const widgets = layout && Array.isArray(layout.widgets) ? layout.widgets : [];
-  if (!layout || widgets.length === 0) {
+  if (!layout) {
     destroyWidgets();
-    if (override && layout) {
-      const role = state.session.profile.role;
-      widgetKey = `${layout.layoutId}:${layout.revision ?? 1}:${role}:override`;
-      widgetTitle.textContent = layout.name || 'Écran cible';
-      widgetBack.hidden = false;
-      widgetBody.replaceChildren(
-        el('p', { class: 'widget-status' }, ['Cet écran ne contient aucun widget.']),
-      );
-      widgetPanel.hidden = false;
-      return;
-    }
     widgetBack.hidden = true;
     widgetPanel.hidden = true;
     return;
@@ -314,6 +309,23 @@ function updateWidgetPanel(current: Readonly<StoreState>, force = false): void {
   const role = state.session.profile.role;
   const key = `${layout.layoutId}:${layout.revision ?? 1}:${role}:${override ? 'override' : 'auto'}`;
   if (!force && key === widgetKey) return;
+  const widgets = Array.isArray(layout.widgets) ? layout.widgets : [];
+  if (widgets.length === 0) {
+    destroyWidgets();
+    if (!override) {
+      widgetBack.hidden = true;
+      widgetPanel.hidden = true;
+      return;
+    }
+    widgetKey = key;
+    widgetTitle.textContent = layout.name || 'Écran cible';
+    widgetBack.hidden = false;
+    widgetBody.replaceChildren(
+      el('p', { class: 'widget-status' }, ['Cet écran ne contient aucun widget.']),
+    );
+    widgetPanel.hidden = false;
+    return;
+  }
   destroyWidgets();
   widgetKey = key;
   widgetTitle.textContent = layout.name || (override ? 'Écran cible' : 'Écran');
@@ -324,6 +336,7 @@ function updateWidgetPanel(current: Readonly<StoreState>, force = false): void {
 }
 
 widgetBack.addEventListener('click', () => {
+  layoutNavigationId += 1;
   layoutOverride = null;
   if (state.kind === 'session') updateWidgetPanel(store.getState(), true);
 });
@@ -378,6 +391,7 @@ updateLivePanel(store.getState());
 function render(next: ViewState): void {
   state = next;
   if (next.kind !== 'session') {
+    layoutNavigationId += 1;
     layoutOverride = null;
     widgetBack.hidden = true;
     if (live) {
@@ -417,6 +431,7 @@ function render(next: ViewState): void {
   if (next.kind === 'session') {
     const session = next.session;
     if (layoutOverride && layoutOverride.tokenId !== session.profile.tokenId) {
+      layoutNavigationId += 1;
       layoutOverride = null;
     }
     if (!live) {
