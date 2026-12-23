@@ -15,6 +15,7 @@
 #include <QUrl>
 #include <QVector>
 #include <QWebSocket>
+#include <QWebSocketProtocol>
 #include <QWebSocketServer>
 
 // ═══════════════════════════════════════════════════════
@@ -111,6 +112,15 @@ public:
     QUrl url() const
     {
         return QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(m_server->serverPort()));
+    }
+
+    void closeClients()
+    {
+        const QList<QWebSocket *> sockets = m_connectionIndex.keys();
+        for (QWebSocket *socket : sockets) {
+            socket->close(QWebSocketProtocol::CloseCodeGoingAway,
+                          QStringLiteral("coupure test"));
+        }
     }
 
     int connectionCount = 0;
@@ -346,6 +356,7 @@ private slots:
     void testMultipleSimultaneousCaptures();
     void testSttErrorIsolatedToCapture();
     void testSttUnavailableError();
+    void testSttDisconnectedDuringCapture();
 };
 
 void TestApiVoiceBackend::testOpusDecodeAssistantAndTtsWav()
@@ -645,6 +656,49 @@ void TestApiVoiceBackend::testSttUnavailableError()
     QCOMPARE(errorSpy.at(0).at(2).toString(),
              QStringLiteral("Service de reconnaissance vocale indisponible"));
     QVERIFY(finalSpy.isEmpty());
+}
+
+// Le faux serveur STT ferme réellement la connexion pendant une capture
+// active : erreur subsystem_unavailable, capture supprimée, puis nouvelle
+// capture réussie.
+void TestApiVoiceBackend::testSttDisconnectedDuringCapture()
+{
+    VoiceBackendEnv env;
+    QVERIFY(env.start());
+
+    QSignalSpy finalSpy(&env.bridge, &SpeechBridge::finalText);
+    QSignalSpy errorSpy(&env.bridge, &SpeechBridge::errorOccurred);
+    const QVector<QByteArray> packets = realOpusPackets();
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-cut")));
+    QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-cut"), packets.first()));
+    QVERIFY(waitFor([&]() {
+        return env.stt.connectionCount == 1 && env.stt.startCount == 1;
+    }));
+
+    env.stt.closeClients();
+    QVERIFY(waitFor([&]() { return errorSpy.count() == 1; }));
+    QCOMPARE(errorSpy.at(0).at(0).toString(), QStringLiteral("vs-cut"));
+    QCOMPARE(errorSpy.at(0).at(1).toString(), QStringLiteral("subsystem_unavailable"));
+    QCOMPARE(errorSpy.at(0).at(2).toString(),
+             QStringLiteral("Service de reconnaissance vocale indisponible"));
+    QVERIFY(finalSpy.isEmpty());
+
+    // La capture est supprimée : aucune trame ni fin acceptée après l'erreur.
+    QVERIFY(!env.bridge.pushAudio(QStringLiteral("vs-cut"), packets.at(1)));
+    QVERIFY(!env.bridge.stopListening(QStringLiteral("vs-cut")));
+    QCOMPARE(env.stt.endCount, 0);
+
+    // Une nouvelle capture se connecte et réussit après la coupure.
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-after-cut")));
+    for (const QByteArray &packet : packets)
+        QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-after-cut"), packet));
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-after-cut")));
+    QVERIFY(waitFor([&]() { return finalSpy.count() == 1; }, 8000));
+    QCOMPARE(finalSpy.at(0).at(0).toString(), QStringLiteral("vs-after-cut"));
+    QCOMPARE(finalSpy.at(0).at(1).toString(), env.stt.finalText);
+    QCOMPARE(errorSpy.count(), 1);
+    QCOMPARE(env.stt.connectionCount, 2);
+    QCOMPARE(env.stt.endCount, 1);
 }
 
 QTEST_MAIN(TestApiVoiceBackend)
