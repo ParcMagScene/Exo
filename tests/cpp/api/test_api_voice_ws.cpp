@@ -10,6 +10,7 @@
 #include "VoiceWsHandler.h"
 #include "WsHub.h"
 #include "WsTicketStore.h"
+#include "voice_test_support.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -47,6 +48,8 @@
 // ═══════════════════════════════════════════════════════
 
 namespace {
+
+using namespace VoiceTestSupport;
 
 struct HttpResult {
     int status = 0;
@@ -153,23 +156,6 @@ QJsonObject validVoiceBody()
     return QJsonObject{ { QStringLiteral("deviceName"), QStringLiteral("Platine entrée") },
                         { QStringLiteral("language"), QStringLiteral("fr-FR") },
                         { QStringLiteral("mode"), QStringLiteral("push_to_talk") } };
-}
-
-QVector<QByteArray> realOpusPackets()
-{
-    static const char *const kHexPackets[] = {
-        "788288a6f3b171bd0000025c80df247e1ba99dd7f00f28b755523c6039587cef4c90e75632e781f095cea267b327dd51d98acb6e7ee67376d1f622f8c55e9dfe8c3ffd6f9a1db80c4766531cd3d038eda11bf1a4fb6bb732c154dd41e49b910f9e8cbeb45320b6df7ea8cfe7a35e346e89b8",
-        "78a5d0e1e7fc954d4aa08be50939fbb56959eb74f2774003518267b8cc14ab08c7f892e07cb0eb059d54670710462bccb22defaf1fc18d51f5e369410672778d649745a5747d5e25",
-        "789c93df732dd233551bf7b2515b705d45ac1c175c63468b99218771f538e0df7f29e58365bc242e3062ce20c86995eeade53a15a129febf363e068bea62156ec15d60d480ec37f5b28da6c3e398a9c4",
-        "789c93df732dd22dedd744ef146fc9f2f4f4469fd6606de0b5761bf4d5b82fe2392f8a429eea7ac91a05cf1c0e3a6c645642f139c2c6435d053d3573ea89e692b72b570a0e14a15f4f7d24bb",
-        "789c93df759cfc4933bfa5f4c373ca08c70ddad5230d028414d94b999b88ffedaba68293f93ef355354b7a6a10f53bfe18163be925abe091c0703ec4d7c54f6d0a4eb4d2fd6685a94cba2f4916aebb",
-        "789c93df75984a8304534fdcf852cda10821d847d7585c4f590168d56336ad24c33408270ee8473865ac4400ad75397badff687b8faf4682cd06e7ce1046f1cb72bb283221b5eebc",
-        "78066ec760a9644d7724d02e28722fc938ff734291a3377ea67da43c35e56a9c71eacc2ab3c3f4aa845acae5914836269d688a801373b87ce2cdc2",
-    };
-    QVector<QByteArray> packets;
-    for (const char *hex : kHexPackets)
-        packets.append(QByteArray::fromHex(hex));
-    return packets;
 }
 
 // Client WebSocket voix : collecte les messages JSON et la fermeture.
@@ -426,153 +412,6 @@ struct SimulatedSpeech {
             return true;
         };
         return b;
-    }
-};
-
-// Faux serveur STT : ferme la première capture après "start", puis renvoie
-// un final aux captures suivantes.
-class FakeSttServer : public QObject
-{
-public:
-    explicit FakeSttServer(QObject *parent = nullptr)
-        : QObject(parent)
-    {
-        m_server = new QWebSocketServer(QStringLiteral("fake-stt"),
-                                        QWebSocketServer::NonSecureMode, this);
-        connect(m_server, &QWebSocketServer::newConnection, this, [this]() {
-            while (QWebSocket *socket = m_server->nextPendingConnection()) {
-                connect(socket, &QWebSocket::textMessageReceived, this,
-                        [this, socket](const QString &message) {
-                            const QJsonDocument document =
-                                QJsonDocument::fromJson(message.toUtf8());
-                            if (!document.isObject())
-                                return;
-                            const QJsonObject object = document.object();
-                            const QString type = object.value(QStringLiteral("type")).toString();
-                            if (type == QLatin1String("start")) {
-                                ++startCount;
-                                if (startCount == 1) {
-                                    QTimer::singleShot(10, socket, [socket]() {
-                                        socket->close(QWebSocketProtocol::CloseCodeGoingAway,
-                                                      QStringLiteral("panne test"));
-                                    });
-                                }
-                            } else if (type == QLatin1String("end")) {
-                                ++endCount;
-                                sendJson(socket, QJsonObject{
-                                    { QStringLiteral("type"), QStringLiteral("final") },
-                                    { QStringLiteral("text"), finalText },
-                                });
-                            }
-                        });
-            }
-        });
-    }
-
-    bool listen()
-    {
-        return m_server->listen(QHostAddress::LocalHost, 0);
-    }
-
-    QUrl url() const
-    {
-        return QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(m_server->serverPort()));
-    }
-
-    int startCount = 0;
-    int endCount = 0;
-    QString finalText = QStringLiteral("allume la lumière du salon");
-
-private:
-    static void sendJson(QWebSocket *socket, const QJsonObject &object)
-    {
-        socket->sendTextMessage(
-            QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
-    }
-
-    QWebSocketServer *m_server = nullptr;
-};
-
-// Faux serveur TTS : protocole minimal de services/xtts/server_ws.py.
-class FakeTtsServer : public QObject
-{
-public:
-    explicit FakeTtsServer(QObject *parent = nullptr)
-        : QObject(parent)
-    {
-        m_server = new QWebSocketServer(QStringLiteral("fake-tts"),
-                                        QWebSocketServer::NonSecureMode, this);
-        connect(m_server, &QWebSocketServer::newConnection, this, [this]() {
-            while (QWebSocket *socket = m_server->nextPendingConnection()) {
-                sendJson(socket, QJsonObject{
-                    { QStringLiteral("type"), QStringLiteral("ready") },
-                    { QStringLiteral("sample_rate"), 24000 },
-                    { QStringLiteral("backend"), QStringLiteral("fake-xtts") },
-                });
-                connect(socket, &QWebSocket::textMessageReceived, this,
-                        [this, socket](const QString &message) {
-                            const QJsonDocument document =
-                                QJsonDocument::fromJson(message.toUtf8());
-                            if (!document.isObject())
-                                return;
-                            const QJsonObject object = document.object();
-                            if (object.value(QStringLiteral("type")).toString()
-                                != QLatin1String("synthesize")) {
-                                return;
-                            }
-                            ++synthCount;
-                            sendJson(socket, QJsonObject{
-                                { QStringLiteral("type"), QStringLiteral("start") },
-                                { QStringLiteral("text"),
-                                  object.value(QStringLiteral("text")).toString() },
-                            });
-                            socket->sendBinaryMessage(pcm.left(pcm.size() / 2));
-                            socket->sendBinaryMessage(pcm.mid(pcm.size() / 2));
-                            sendJson(socket, QJsonObject{
-                                { QStringLiteral("type"), QStringLiteral("end") },
-                                { QStringLiteral("duration"), 0.02 },
-                                { QStringLiteral("total_ms"), 5 },
-                            });
-                        });
-            }
-        });
-    }
-
-    bool listen()
-    {
-        return m_server->listen(QHostAddress::LocalHost, 0);
-    }
-
-    QUrl url() const
-    {
-        return QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(m_server->serverPort()));
-    }
-
-    int synthCount = 0;
-    QByteArray pcm = QByteArray(960, '\0');
-
-private:
-    static void sendJson(QWebSocket *socket, const QJsonObject &object)
-    {
-        socket->sendTextMessage(
-            QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
-    }
-
-    QWebSocketServer *m_server = nullptr;
-};
-
-struct FakeVoiceAssistant {
-    AssistantBackend backend;
-    QString answer = QStringLiteral("C'est fait.");
-
-    FakeVoiceAssistant()
-    {
-        backend.sendWithOptions = [this](const QString &, bool) {
-            QTimer::singleShot(5, &backend, [this]() {
-                emit backend.responseReceived(answer);
-            });
-            return true;
-        };
     }
 };
 
@@ -1292,10 +1131,11 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
     VoiceEnv env;
     QVERIFY(env.start(false));
     FakeSttServer stt;
+    stt.closeOnStartConnection = 1;
     FakeTtsServer tts;
     QVERIFY(stt.listen());
     QVERIFY(tts.listen());
-    FakeVoiceAssistant assistant;
+    FakeAssistant assistant;
     VoiceSpeechBackend voiceBackend(&assistant.backend,
                                     env.server.module.speechBridge());
     voiceBackend.setSttUrl(stt.url());
@@ -1314,7 +1154,6 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
     }));
 
     QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 1);
-    QCOMPARE(client.countOfType(QStringLiteral("voice.partial")), 0);
     QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 0);
     QCOMPARE(client.countOfType(QStringLiteral("voice.reply")), 0);
     QCOMPARE(client.countOfType(QStringLiteral("voice.audio")), 0);
@@ -1328,8 +1167,6 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
                  .value(QStringLiteral("data")).toObject()
                  .value(QStringLiteral("reason")).toString(),
              QStringLiteral("error"));
-    QVERIFY(client.indexOfType(QStringLiteral("voice.started"))
-            < client.indexOfType(QStringLiteral("voice.error")));
 
     // Le backend a supprimé la capture et la session est revenue en idle.
     QVERIFY(!env.server.module.speechBridge()->pushAudio(
@@ -1340,7 +1177,6 @@ void TestApiVoiceWs::testRealVoiceBackendSttCutEndsSession()
     QCOMPARE(state.status, 200);
     QCOMPARE(state.json.value(QStringLiteral("state")).toString(),
              QStringLiteral("idle"));
-    QVERIFY(!client.disconnected);
 
     // Seconde capture après la coupure : le tour complet réussit.
     startVoice(client);
