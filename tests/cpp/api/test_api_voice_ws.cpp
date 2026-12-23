@@ -36,7 +36,9 @@
 //  Couvre VX-02, VX-03, VX-04, VX-05, VX-06, VX-08,
 //  VX-09, VX-11, VX-12, voice.cancel, la réponse audio
 //  (GET /api/v1/voice/audio/{audioId}, propriétaire et
-//  expiration 60 s) et le backend de parole absent.
+//  expiration 60 s), le backend de parole absent, et un
+//  flux STT/TTS simulé de bout en bout avec reconnexion
+//  et expiration de la session voix.
 // ═══════════════════════════════════════════════════════
 
 namespace {
@@ -292,6 +294,90 @@ struct FakeSpeech {
     }
 };
 
+QByteArray simulatedWav(const QString &text)
+{
+    QByteArray wav;
+    wav.append(QByteArrayLiteral("RIFF"));
+    wav.append(QByteArray(4, '\0'));
+    wav.append(QByteArrayLiteral("WAVEfmt "));
+    wav.append(text.toUtf8());
+    return wav;
+}
+
+// Faux pipeline STT, assistant et TTS asynchrone : le résultat de chaque
+// étape arrive par un signal du SpeechBridge, comme un vrai service.
+struct SimulatedSpeech {
+    SpeechBridge *bridge = nullptr;
+    int startCalls = 0;
+    int stopCalls = 0;
+    int cancelCalls = 0;
+    int askCalls = 0;
+    int synthCalls = 0;
+    QList<QByteArray> frames;
+    QString transcript = QStringLiteral("allume la lumière du salon");
+    QString replyText = QStringLiteral("C'est fait.");
+    QString conversationId = QStringLiteral("conv_sim_01");
+
+    explicit SimulatedSpeech(SpeechBridge *speechBridge)
+        : bridge(speechBridge)
+    {
+    }
+
+    SpeechBridge::Backend backend()
+    {
+        SpeechBridge::Backend b;
+        b.startListening = [this](const QString &) {
+            ++startCalls;
+            frames.clear();
+            return true;
+        };
+        b.pushAudio = [this](const QString &voiceSessionId, const QByteArray &frame) {
+            frames.append(frame);
+            if (frames.size() == 2) {
+                const QString partial = transcript.left(12) + QStringLiteral("...");
+                QTimer::singleShot(10, bridge,
+                                   [bridge = bridge, voiceSessionId, partial]() {
+                                       bridge->partial(voiceSessionId, partial);
+                                   });
+            }
+            return true;
+        };
+        b.stopListening = [this](const QString &voiceSessionId) {
+            ++stopCalls;
+            const QString text = frames.isEmpty() ? QString() : transcript;
+            QTimer::singleShot(15, bridge,
+                               [bridge = bridge, voiceSessionId, text]() {
+                                   bridge->finalText(voiceSessionId, text);
+                               });
+            return true;
+        };
+        b.cancelListening = [this](const QString &) {
+            ++cancelCalls;
+            frames.clear();
+            return true;
+        };
+        b.askAssistant = [this](const QString &voiceSessionId, const QString &) {
+            ++askCalls;
+            QTimer::singleShot(15, bridge,
+                               [bridge = bridge, voiceSessionId,
+                                reply = replyText, conversation = conversationId]() {
+                                   bridge->replyReceived(voiceSessionId, reply, conversation);
+                               });
+            return true;
+        };
+        b.synthesize = [this](const QString &voiceSessionId, const QString &text) {
+            ++synthCalls;
+            const QByteArray wav = simulatedWav(text);
+            QTimer::singleShot(15, bridge,
+                               [bridge = bridge, voiceSessionId, wav]() {
+                                   bridge->audioReady(voiceSessionId, wav);
+                               });
+            return true;
+        };
+        return b;
+    }
+};
+
 struct VoiceServer {
     QTemporaryDir temp;
     ServiceRegistry registry;
@@ -471,6 +557,7 @@ private slots:
     void testVX11ExpiredTicket();
     void testVX12TokenRevokedDuringVoice();
     void testBackendUnavailable();
+    void testEndToEndSpeechReconnectAndExpiry();
 };
 
 void TestApiVoiceWs::testVX02BinaryWithoutStartAndPing()
@@ -967,6 +1054,165 @@ void TestApiVoiceWs::testBackendUnavailable()
                  .value(QStringLiteral("reason")).toString(),
              QStringLiteral("error"));
     QCOMPARE(client.countOfType(QStringLiteral("voice.started")), 0);
+}
+
+void TestApiVoiceWs::testEndToEndSpeechReconnectAndExpiry()
+{
+    VoiceEnv env;
+    QVERIFY(env.start(false));
+    SimulatedSpeech sim(env.server.module.speechBridge());
+    env.server.module.speechBridge()->setBackend(sim.backend());
+
+    // 1. Flux complet : voix -> STT -> assistant -> TTS -> audio HTTP.
+    SessionInfo session;
+    QVERIFY(env.openSession(&session, env.server.panelToken));
+    WsClient client;
+    QVERIFY(env.openVoice(session, client));
+    startVoice(client);
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.started")) == 1;
+    }));
+    client.sendBinary(QByteArrayLiteral("opus-1"));
+    client.sendBinary(QByteArrayLiteral("opus-2"));
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.partial")) == 1;
+    }));
+    client.sendJson(QJsonObject{ { QStringLiteral("type"), QStringLiteral("voice.stop") } });
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.ended")) == 1;
+    }));
+
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.partial"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("text")).toString(),
+             QStringLiteral("allume la lu..."));
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.final"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("text")).toString(),
+             sim.transcript);
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.reply"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("text")).toString(),
+             sim.replyText);
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("released"));
+    QCOMPARE(sim.startCalls, 1);
+    QCOMPARE(sim.stopCalls, 1);
+    QCOMPARE(sim.askCalls, 1);
+    QCOMPARE(sim.synthCalls, 1);
+    QCOMPARE(sim.cancelCalls, 0);
+
+    const QString audioPath = client.messageOfType(QStringLiteral("voice.audio"))
+                                  .value(QStringLiteral("data")).toObject()
+                                  .value(QStringLiteral("url")).toString();
+    const HttpResult firstAudio = env.server.get(audioPath, env.server.panelToken);
+    QCOMPARE(firstAudio.status, 200);
+    QCOMPARE(firstAudio.raw, simulatedWav(sim.replyText));
+
+    // 2. Reconnexion : la fermeture du WebSocket libère le micro, l'ancien
+    // ticket est consommé, puis une nouvelle session refait un tour complet.
+    startVoice(client);
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.started")) == 2;
+    }));
+    client.sendBinary(QByteArrayLiteral("opus-3"));
+    QVERIFY(waitFor([&sim]() { return sim.frames.size() == 1; }));
+    client.socket.close();
+    QVERIFY(client.waitDisconnected());
+    QVERIFY(waitFor([&sim]() { return sim.cancelCalls >= 1; }));
+
+    const HttpResult afterClose =
+        env.server.get(env.sessionPath(session.voiceSessionId), env.server.panelToken);
+    QCOMPARE(afterClose.status, 200);
+    QCOMPARE(afterClose.json.value(QStringLiteral("state")).toString(),
+             QStringLiteral("idle"));
+
+    WsClient reused;
+    reused.open(env.server.port, QStringLiteral("/api/v1/voice/ws"), session.ticket);
+    QVERIFY2(reused.waitDisconnected(), qPrintable(reused.lastError));
+    QCOMPARE(reused.closeCode, 4401);
+    QVERIFY(reused.messages.isEmpty());
+
+    // La session non supprimée bloque encore la platine jusqu'à DELETE.
+    const HttpResult conflict = env.server.post(
+        QStringLiteral("/api/v1/voice/sessions"), env.server.panelToken,
+        validVoiceBody());
+    QCOMPARE(conflict.status, 409);
+    QCOMPARE(errorCode(conflict.json), QStringLiteral("conflict"));
+    QCOMPARE(env.server.del(env.sessionPath(session.voiceSessionId),
+                            env.server.panelToken).status,
+             204);
+
+    SessionInfo session2;
+    QVERIFY(env.openSession(&session2, env.server.panelToken));
+    QVERIFY(session2.voiceSessionId != session.voiceSessionId);
+    QVERIFY(session2.ticket != session.ticket);
+    WsClient client2;
+    QVERIFY(env.openVoice(session2, client2));
+    startVoice(client2);
+    QVERIFY(waitFor([&client2]() {
+        return client2.countOfType(QStringLiteral("voice.started")) == 1;
+    }));
+    client2.sendBinary(QByteArrayLiteral("opus-a"));
+    client2.sendBinary(QByteArrayLiteral("opus-b"));
+    QVERIFY(waitFor([&client2]() {
+        return client2.countOfType(QStringLiteral("voice.partial")) == 1;
+    }));
+    client2.sendJson(QJsonObject{ { QStringLiteral("type"), QStringLiteral("voice.stop") } });
+    QVERIFY(waitFor([&client2]() {
+        return client2.countOfType(QStringLiteral("voice.ended")) == 1;
+    }));
+    QCOMPARE(client2.countOfType(QStringLiteral("voice.final")), 1);
+    QCOMPARE(client2.countOfType(QStringLiteral("voice.reply")), 1);
+    QCOMPARE(client2.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("released"));
+    // Deux captures ouvertes (celle coupée puis celle de session2).
+    QCOMPARE(sim.startCalls, 3);
+    QCOMPARE(sim.stopCalls, 2);
+    QCOMPARE(sim.askCalls, 2);
+    QCOMPARE(sim.synthCalls, 2);
+
+    const QString audioPath2 = client2.messageOfType(QStringLiteral("voice.audio"))
+                                   .value(QStringLiteral("data")).toObject()
+                                   .value(QStringLiteral("url")).toString();
+    QCOMPARE(env.server.get(audioPath2, env.server.panelToken).status, 200);
+
+    // 3. Expiration à 60 s : session et audio supprimés, ancien WebSocket
+    // refusé, nouvelle session possible sans DELETE.
+    env.clock = env.clock.addSecs(61);
+    QCOMPARE(env.server.get(env.sessionPath(session2.voiceSessionId),
+                            env.server.panelToken).status,
+             404);
+    QCOMPARE(env.server.get(audioPath2, env.server.panelToken).status, 404);
+
+    startVoice(client2);
+    QVERIFY(waitFor([&client2]() {
+        return client2.countOfType(QStringLiteral("voice.error")) == 1;
+    }));
+    QCOMPARE(client2.messageOfType(QStringLiteral("voice.error"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("validation_failed"));
+    QCOMPARE(sim.startCalls, 3);
+
+    SessionInfo session3;
+    QVERIFY(env.openSession(&session3, env.server.panelToken));
+    QVERIFY(session3.voiceSessionId != session2.voiceSessionId);
+    WsClient client3;
+    QVERIFY(env.openVoice(session3, client3));
+    startVoice(client3);
+    QVERIFY(waitFor([&client3]() {
+        return client3.countOfType(QStringLiteral("voice.started")) == 1;
+    }));
+    client3.sendJson(QJsonObject{ { QStringLiteral("type"), QStringLiteral("voice.cancel") } });
+    QVERIFY(waitFor([&client3]() {
+        return client3.countOfType(QStringLiteral("voice.ended")) == 1;
+    }));
+    QCOMPARE(sim.startCalls, 4);
 }
 
 QTEST_MAIN(TestApiVoiceWs)

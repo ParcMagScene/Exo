@@ -485,7 +485,7 @@ void VoiceWsHandler::closeConnection(QWebSocket *socket, int closeCode)
     conn->closing = true;
     stopMaxTimer(conn);
     cancelCapture(*conn);
-    conn->state = QStringLiteral("idle");
+    setState(*conn, QStringLiteral("idle"));
     if (socket->state() == QAbstractSocket::ConnectedState) {
         socket->close(static_cast<QWebSocketProtocol::CloseCode>(closeCode),
                       closeReasonFor(closeCode));
@@ -505,7 +505,12 @@ void VoiceWsHandler::cleanupConnection(QWebSocket *socket)
         conn->maxTimer->deleteLater();
         conn->maxTimer = nullptr;
     }
+    const bool active = conn->state == QLatin1String("listening")
+        || conn->state == QLatin1String("processing")
+        || conn->state == QLatin1String("speaking");
     cancelCapture(*conn);
+    if (active)
+        setState(*conn, QStringLiteral("idle"));
     delete conn;
     disconnect(socket, nullptr, this, nullptr);
     if (socket->state() != QAbstractSocket::UnconnectedState)
