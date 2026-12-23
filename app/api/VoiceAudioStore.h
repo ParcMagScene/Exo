@@ -29,18 +29,13 @@ public:
     void setClock(std::function<QDateTime()> clock);
     QDateTime now() const;
 
-    StoredAudio store(const QString &tokenId,
-                      const QByteArray &audioBytes,
-                      int ttlSeconds = kDefaultTtlSeconds);
+    StoredAudio store(const QString &tokenId, const QByteArray &audioBytes);
 
     // Retourne les octets si l'audio existe, n'est pas expiré et appartient
     // au jeton demandé.
     bool get(const QString &audioId,
              const QString &tokenId,
              QByteArray *audioBytes = nullptr) const;
-
-    int size() const;
-    void clear();
 
 private:
     struct Entry {

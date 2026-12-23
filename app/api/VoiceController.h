@@ -26,7 +26,6 @@ public:
     void registerRoutes(HttpRouter &router);
     VoiceSessionManager *sessionManager() const;
     void setAudioStore(VoiceAudioStore *audioStore);
-    VoiceAudioStore *audioStore() const;
     void setAuditLog(AuditLog *auditLog);
 
     QHttpServerResponse createSession(const ApiRequestContext &context);

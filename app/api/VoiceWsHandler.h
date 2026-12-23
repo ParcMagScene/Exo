@@ -5,7 +5,6 @@
 #include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
-#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -43,11 +42,8 @@ public:
     ~VoiceWsHandler() override;
 
     void setSessionManager(VoiceSessionManager *manager);
-    VoiceSessionManager *sessionManager() const;
     void setSpeechBridge(SpeechBridge *bridge);
-    SpeechBridge *speechBridge() const;
     void setAudioStore(VoiceAudioStore *store);
-    VoiceAudioStore *audioStore() const;
 
     void setClock(std::function<QDateTime()> clock);
     QDateTime now() const;
@@ -66,7 +62,6 @@ public:
     // Ferme les connexions voix d'un jeton (révocation, rôle changé...).
     void closeSessionsForToken(const QString &tokenId, int closeCode = 4401);
     void closeAll();
-    int activeConnectionCount() const;
 
 private:
     struct Connection {
@@ -80,7 +75,7 @@ private:
     };
 
     Connection *connectionFor(QWebSocket *socket) const;
-    QList<Connection *> connectionsForSession(const QString &voiceSessionId) const;
+    Connection *connectionForSession(const QString &voiceSessionId) const;
     void handleTextMessage(QWebSocket *socket, const QString &message);
     void handleBinaryMessage(QWebSocket *socket, const QByteArray &frame);
     void handleVoiceStart(Connection &conn);
@@ -96,8 +91,10 @@ private:
                             const QString &message);
     void onMaxTimer(QWebSocket *socket);
     void finishUtterance(Connection &conn, const QString &reason);
+    void cancelCapture(Connection &conn);
     void stopMaxTimer(Connection *conn);
     void setState(Connection &conn, const QString &state);
+    void closeConnection(QWebSocket *socket, int closeCode);
     void cleanupConnection(QWebSocket *socket);
     void sendEvent(QWebSocket *socket, const QString &type, const QJsonObject &data);
 

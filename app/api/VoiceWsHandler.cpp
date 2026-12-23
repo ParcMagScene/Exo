@@ -7,7 +7,6 @@
 #include <QAbstractSocket>
 #include <QJsonDocument>
 #include <QJsonParseError>
-#include <QJsonValue>
 #include <QTimer>
 #include <QWebSocket>
 #include <QWebSocketProtocol>
@@ -16,7 +15,6 @@
 
 namespace {
 
-// Durée de vie de la session micro et du ticket voix (T-32).
 QString closeReasonFor(int code)
 {
     switch (code) {
@@ -24,8 +22,6 @@ QString closeReasonFor(int code)
         return QStringLiteral("Jeton ou ticket invalide, expiré, révoqué ou changé de rôle");
     case 4403:
         return QStringLiteral("Rôle insuffisant ou session d'un autre appareil");
-    case 4429:
-        return QStringLiteral("Trop de sessions ou de messages");
     default:
         return QStringLiteral("Arrêt du service");
     }
@@ -56,11 +52,6 @@ void VoiceWsHandler::setSessionManager(VoiceSessionManager *manager)
     m_sessions = manager;
 }
 
-VoiceSessionManager *VoiceWsHandler::sessionManager() const
-{
-    return m_sessions;
-}
-
 void VoiceWsHandler::setSpeechBridge(SpeechBridge *bridge)
 {
     if (m_bridge == bridge)
@@ -73,65 +64,55 @@ void VoiceWsHandler::setSpeechBridge(SpeechBridge *bridge)
 
     connect(m_bridge, &SpeechBridge::partial, this,
             [this](const QString &voiceSessionId, const QString &text) {
-                if (text.isEmpty())
+                Connection *conn = connectionForSession(voiceSessionId);
+                if (!conn || conn->closing || text.isEmpty()
+                    || conn->state != QLatin1String("listening")) {
                     return;
-                for (Connection *conn : connectionsForSession(voiceSessionId)) {
-                    if (conn->closing || conn->state != QLatin1String("listening"))
-                        continue;
-                    QJsonObject data;
-                    data.insert(QStringLiteral("text"), text);
-                    sendEvent(conn->socket, QStringLiteral("voice.partial"), data);
                 }
+                sendEvent(conn->socket, QStringLiteral("voice.partial"),
+                          QJsonObject{ { QStringLiteral("text"), text } });
             });
     connect(m_bridge, &SpeechBridge::finalText, this,
             [this](const QString &voiceSessionId, const QString &text) {
-                for (Connection *conn : connectionsForSession(voiceSessionId)) {
-                    if (conn->closing || conn->state != QLatin1String("processing"))
-                        continue;
-                    handleFinalText(*conn, text);
+                Connection *conn = connectionForSession(voiceSessionId);
+                if (!conn || conn->closing
+                    || conn->state != QLatin1String("processing")) {
+                    return;
                 }
+                handleFinalText(*conn, text);
             });
     connect(m_bridge, &SpeechBridge::replyReceived, this,
             [this](const QString &voiceSessionId, const QString &text,
                    const QString &conversationId) {
-                for (Connection *conn : connectionsForSession(voiceSessionId)) {
-                    if (conn->closing || conn->state != QLatin1String("speaking"))
-                        continue;
-                    handleReply(*conn, text, conversationId);
+                Connection *conn = connectionForSession(voiceSessionId);
+                if (!conn || conn->closing
+                    || conn->state != QLatin1String("speaking")) {
+                    return;
                 }
+                handleReply(*conn, text, conversationId);
             });
     connect(m_bridge, &SpeechBridge::audioReady, this,
             [this](const QString &voiceSessionId, const QByteArray &audioBytes) {
-                for (Connection *conn : connectionsForSession(voiceSessionId)) {
-                    if (conn->closing || conn->state != QLatin1String("speaking"))
-                        continue;
-                    handleAudio(*conn, audioBytes);
+                Connection *conn = connectionForSession(voiceSessionId);
+                if (!conn || conn->closing
+                    || conn->state != QLatin1String("speaking")) {
+                    return;
                 }
+                handleAudio(*conn, audioBytes);
             });
     connect(m_bridge, &SpeechBridge::errorOccurred, this,
             [this](const QString &voiceSessionId, const QString &code,
                    const QString &message) {
-                for (Connection *conn : connectionsForSession(voiceSessionId)) {
-                    if (conn->closing)
-                        continue;
-                    handleBackendError(*conn, code, message);
-                }
+                Connection *conn = connectionForSession(voiceSessionId);
+                if (!conn || conn->closing)
+                    return;
+                handleBackendError(*conn, code, message);
             });
-}
-
-SpeechBridge *VoiceWsHandler::speechBridge() const
-{
-    return m_bridge;
 }
 
 void VoiceWsHandler::setAudioStore(VoiceAudioStore *store)
 {
     m_audioStore = store;
-}
-
-VoiceAudioStore *VoiceWsHandler::audioStore() const
-{
-    return m_audioStore;
 }
 
 void VoiceWsHandler::setClock(std::function<QDateTime()> clock)
@@ -200,25 +181,16 @@ void VoiceWsHandler::handleSessionStopped(const QString &voiceSessionId,
 {
     Q_UNUSED(tokenId);
     Q_UNUSED(reason);
-    for (Connection *conn : connectionsForSession(voiceSessionId)) {
-        if (conn->closing)
-            continue;
-        const bool active = conn->state == QLatin1String("listening")
-            || conn->state == QLatin1String("processing")
-            || conn->state == QLatin1String("speaking");
-        stopMaxTimer(conn);
-        if (active && m_bridge)
-            m_bridge->cancelListening(voiceSessionId);
-        conn->frameCount = 0;
-        if (active) {
-            setState(*conn, QStringLiteral("idle"));
-            QJsonObject data;
-            data.insert(QStringLiteral("reason"), QStringLiteral("cancelled"));
-            sendEvent(conn->socket, QStringLiteral("voice.ended"), data);
-        } else {
-            conn->state = QStringLiteral("idle");
-        }
-    }
+    Connection *conn = connectionForSession(voiceSessionId);
+    if (!conn || conn->closing)
+        return;
+    const bool active = conn->state == QLatin1String("listening")
+        || conn->state == QLatin1String("processing")
+        || conn->state == QLatin1String("speaking");
+    if (!active)
+        return;
+    cancelCapture(*conn);
+    finishUtterance(*conn, QStringLiteral("cancelled"));
 }
 
 void VoiceWsHandler::closeSessionsForToken(const QString &tokenId, int closeCode)
@@ -228,58 +200,18 @@ void VoiceWsHandler::closeSessionsForToken(const QString &tokenId, int closeCode
     const QList<QWebSocket *> sockets = m_connections.keys();
     for (QWebSocket *socket : sockets) {
         Connection *conn = connectionFor(socket);
-        if (!conn || conn->closing || conn->identity.tokenId != tokenId)
-            continue;
-        conn->closing = true;
-        stopMaxTimer(conn);
-        if ((conn->state == QLatin1String("listening")
-             || conn->state == QLatin1String("processing"))
-            && m_bridge) {
-            m_bridge->cancelListening(conn->voiceSessionId);
-        }
-        conn->state = QStringLiteral("idle");
-        if (socket->state() == QAbstractSocket::ConnectedState) {
-            socket->close(static_cast<QWebSocketProtocol::CloseCode>(closeCode),
-                          closeReasonFor(closeCode));
-        } else {
-            cleanupConnection(socket);
-        }
+        if (conn && conn->identity.tokenId == tokenId)
+            closeConnection(socket, closeCode);
     }
 }
 
 void VoiceWsHandler::closeAll()
 {
-    if (m_connections.isEmpty())
-        return;
     const QList<QWebSocket *> sockets = m_connections.keys();
-    for (QWebSocket *socket : sockets) {
-        Connection *conn = connectionFor(socket);
-        if (!conn)
-            continue;
-        conn->closing = true;
-        stopMaxTimer(conn);
-        if ((conn->state == QLatin1String("listening")
-             || conn->state == QLatin1String("processing"))
-            && m_bridge) {
-            m_bridge->cancelListening(conn->voiceSessionId);
-        }
-        conn->state = QStringLiteral("idle");
-        if (socket->state() == QAbstractSocket::ConnectedState)
-            socket->close(static_cast<QWebSocketProtocol::CloseCode>(1001),
-                          closeReasonFor(1001));
-    }
+    for (QWebSocket *socket : sockets)
+        closeConnection(socket, 1001);
     for (QWebSocket *socket : sockets)
         cleanupConnection(socket);
-}
-
-int VoiceWsHandler::activeConnectionCount() const
-{
-    int count = 0;
-    for (Connection *conn : m_connections) {
-        if (conn && !conn->closing)
-            ++count;
-    }
-    return count;
 }
 
 VoiceWsHandler::Connection *VoiceWsHandler::connectionFor(QWebSocket *socket) const
@@ -288,15 +220,14 @@ VoiceWsHandler::Connection *VoiceWsHandler::connectionFor(QWebSocket *socket) co
     return it == m_connections.constEnd() ? nullptr : it.value();
 }
 
-QList<VoiceWsHandler::Connection *> VoiceWsHandler::connectionsForSession(
+VoiceWsHandler::Connection *VoiceWsHandler::connectionForSession(
     const QString &voiceSessionId) const
 {
-    QList<Connection *> result;
     for (Connection *conn : m_connections) {
         if (conn && conn->voiceSessionId == voiceSessionId)
-            result.append(conn);
+            return conn;
     }
-    return result;
+    return nullptr;
 }
 
 void VoiceWsHandler::handleTextMessage(QWebSocket *socket, const QString &message)
@@ -384,18 +315,14 @@ void VoiceWsHandler::handleVoiceStart(Connection &conn)
                             QStringLiteral("Capture micro déjà active")));
         return;
     }
-    if (!m_bridge || !m_bridge->backend().startListening
-        || !m_bridge->startListening(conn.voiceSessionId)) {
-        sendEvent(conn.socket, QStringLiteral("voice.error"),
-                  errorData(QStringLiteral("subsystem_unavailable"),
-                            QStringLiteral("Service de reconnaissance vocale indisponible")));
-        finishUtterance(conn, QStringLiteral("error"));
+    if (!m_bridge || !m_bridge->startListening(conn.voiceSessionId)) {
+        handleBackendError(conn, QStringLiteral("subsystem_unavailable"),
+                           QStringLiteral("Service de reconnaissance vocale indisponible"));
         return;
     }
 
     conn.frameCount = 0;
     setState(conn, QStringLiteral("listening"));
-    conn.maxTimer->setInterval(m_maxUtteranceMs);
     conn.maxTimer->start();
 
     QJsonObject data;
@@ -417,18 +344,15 @@ void VoiceWsHandler::handleVoiceStop(Connection &conn)
     stopMaxTimer(&conn);
 
     if (conn.frameCount == 0) {
-        if (m_bridge)
-            m_bridge->cancelListening(conn.voiceSessionId);
+        cancelCapture(conn);
         finishUtterance(conn, QStringLiteral("no_speech"));
         return;
     }
 
     setState(conn, QStringLiteral("processing"));
-    if (!m_bridge || !m_bridge->backend().stopListening
-        || !m_bridge->stopListening(conn.voiceSessionId)) {
+    if (!m_bridge || !m_bridge->stopListening(conn.voiceSessionId)) {
         handleBackendError(conn, QStringLiteral("subsystem_unavailable"),
                            QStringLiteral("Service de reconnaissance vocale indisponible"));
-        return;
     }
 }
 
@@ -436,12 +360,7 @@ void VoiceWsHandler::handleVoiceCancel(Connection &conn)
 {
     if (conn.closing)
         return;
-    stopMaxTimer(&conn);
-    if ((conn.state == QLatin1String("listening")
-         || conn.state == QLatin1String("processing"))
-        && m_bridge) {
-        m_bridge->cancelListening(conn.voiceSessionId);
-    }
+    cancelCapture(conn);
     finishUtterance(conn, QStringLiteral("cancelled"));
 }
 
@@ -456,8 +375,7 @@ void VoiceWsHandler::handleFinalText(Connection &conn, const QString &text)
     data.insert(QStringLiteral("text"), text);
     sendEvent(conn.socket, QStringLiteral("voice.final"), data);
 
-    if (!m_bridge || !m_bridge->backend().askAssistant
-        || !m_bridge->askAssistant(conn.voiceSessionId, text)) {
+    if (!m_bridge || !m_bridge->askAssistant(conn.voiceSessionId, text)) {
         handleBackendError(conn, QStringLiteral("subsystem_unavailable"),
                            QStringLiteral("Service assistant indisponible"));
     }
@@ -476,8 +394,7 @@ void VoiceWsHandler::handleReply(Connection &conn,
         finishUtterance(conn, QStringLiteral("released"));
         return;
     }
-    if (!m_bridge || !m_bridge->backend().synthesize
-        || !m_bridge->synthesize(conn.voiceSessionId, text)) {
+    if (!m_bridge || !m_bridge->synthesize(conn.voiceSessionId, text)) {
         handleBackendError(conn, QStringLiteral("subsystem_unavailable"),
                            QStringLiteral("Service de synthèse vocale indisponible"));
     }
@@ -514,12 +431,7 @@ void VoiceWsHandler::handleBackendError(Connection &conn,
 {
     if (conn.closing)
         return;
-    stopMaxTimer(&conn);
-    if ((conn.state == QLatin1String("listening")
-         || conn.state == QLatin1String("processing"))
-        && m_bridge) {
-        m_bridge->cancelListening(conn.voiceSessionId);
-    }
+    cancelCapture(conn);
     sendEvent(conn.socket, QStringLiteral("voice.error"), errorData(code, message));
     finishUtterance(conn, QStringLiteral("error"));
 }
@@ -529,8 +441,7 @@ void VoiceWsHandler::onMaxTimer(QWebSocket *socket)
     Connection *conn = connectionFor(socket);
     if (!conn || conn->closing || conn->state != QLatin1String("listening"))
         return;
-    if (m_bridge)
-        m_bridge->cancelListening(conn->voiceSessionId);
+    cancelCapture(*conn);
     finishUtterance(*conn, QStringLiteral("max_duration"));
 }
 
@@ -542,6 +453,15 @@ void VoiceWsHandler::finishUtterance(Connection &conn, const QString &reason)
     QJsonObject data;
     data.insert(QStringLiteral("reason"), reason);
     sendEvent(conn.socket, QStringLiteral("voice.ended"), data);
+}
+
+void VoiceWsHandler::cancelCapture(Connection &conn)
+{
+    if ((conn.state == QLatin1String("listening")
+         || conn.state == QLatin1String("processing"))
+        && m_bridge) {
+        m_bridge->cancelListening(conn.voiceSessionId);
+    }
 }
 
 void VoiceWsHandler::stopMaxTimer(Connection *conn)
@@ -557,6 +477,23 @@ void VoiceWsHandler::setState(Connection &conn, const QString &state)
         m_sessions->setState(conn.voiceSessionId, conn.identity.tokenId, state);
 }
 
+void VoiceWsHandler::closeConnection(QWebSocket *socket, int closeCode)
+{
+    Connection *conn = connectionFor(socket);
+    if (!conn || conn->closing)
+        return;
+    conn->closing = true;
+    stopMaxTimer(conn);
+    cancelCapture(*conn);
+    conn->state = QStringLiteral("idle");
+    if (socket->state() == QAbstractSocket::ConnectedState) {
+        socket->close(static_cast<QWebSocketProtocol::CloseCode>(closeCode),
+                      closeReasonFor(closeCode));
+    } else {
+        cleanupConnection(socket);
+    }
+}
+
 void VoiceWsHandler::cleanupConnection(QWebSocket *socket)
 {
     Connection *conn = m_connections.take(socket);
@@ -568,11 +505,7 @@ void VoiceWsHandler::cleanupConnection(QWebSocket *socket)
         conn->maxTimer->deleteLater();
         conn->maxTimer = nullptr;
     }
-    if ((conn->state == QLatin1String("listening")
-         || conn->state == QLatin1String("processing"))
-        && m_bridge) {
-        m_bridge->cancelListening(conn->voiceSessionId);
-    }
+    cancelCapture(*conn);
     delete conn;
     disconnect(socket, nullptr, this, nullptr);
     if (socket->state() != QAbstractSocket::UnconnectedState)

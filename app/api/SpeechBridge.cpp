@@ -10,11 +10,6 @@ void SpeechBridge::setBackend(const Backend &backend)
     m_backend = backend;
 }
 
-const SpeechBridge::Backend &SpeechBridge::backend() const
-{
-    return m_backend;
-}
-
 bool SpeechBridge::startListening(const QString &voiceSessionId) const
 {
     return m_backend.startListening && m_backend.startListening(voiceSessionId);

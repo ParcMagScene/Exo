@@ -49,20 +49,17 @@ void VoiceAudioStore::purgeExpired() const
 }
 
 VoiceAudioStore::StoredAudio VoiceAudioStore::store(const QString &tokenId,
-                                                    const QByteArray &audioBytes,
-                                                    int ttlSeconds)
+                                                    const QByteArray &audioBytes)
 {
     purgeExpired();
     StoredAudio result;
     if (tokenId.trimmed().isEmpty() || audioBytes.isEmpty())
         return result;
-    if (ttlSeconds < 1 || ttlSeconds > kDefaultTtlSeconds)
-        ttlSeconds = kDefaultTtlSeconds;
 
     Entry entry;
     entry.tokenId = tokenId;
     entry.bytes = audioBytes;
-    entry.expiresAt = now().addSecs(ttlSeconds);
+    entry.expiresAt = now().addSecs(kDefaultTtlSeconds);
     const QString audioId = generateAudioId();
     m_entries.insert(audioId, entry);
 
@@ -85,15 +82,4 @@ bool VoiceAudioStore::get(const QString &audioId,
     if (audioBytes)
         *audioBytes = it.value().bytes;
     return true;
-}
-
-int VoiceAudioStore::size() const
-{
-    purgeExpired();
-    return m_entries.size();
-}
-
-void VoiceAudioStore::clear()
-{
-    m_entries.clear();
 }

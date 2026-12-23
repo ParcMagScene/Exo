@@ -169,19 +169,9 @@ void WsHub::setVoiceSessionManager(VoiceSessionManager *manager)
     m_voiceSessionManager = manager;
 }
 
-VoiceSessionManager *WsHub::voiceSessionManager() const
-{
-    return m_voiceSessionManager;
-}
-
 void WsHub::setVoiceWsHandler(VoiceWsHandler *handler)
 {
     m_voiceWsHandler = handler;
-}
-
-VoiceWsHandler *WsHub::voiceWsHandler() const
-{
-    return m_voiceWsHandler;
 }
 
 void WsHub::setSnapshotProvider(SnapshotProvider provider)

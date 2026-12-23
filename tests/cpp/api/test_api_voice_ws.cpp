@@ -34,7 +34,7 @@
 // ═══════════════════════════════════════════════════════
 //  test_api_voice_ws — T-33 : WebSocket voix.
 //  Couvre VX-02, VX-03, VX-04, VX-05, VX-06, VX-08,
-//  VX-09, VX-11, VX-12, le silence, la réponse audio
+//  VX-09, VX-11, VX-12, voice.cancel, la réponse audio
 //  (GET /api/v1/voice/audio/{audioId}, propriétaire et
 //  expiration 60 s) et le backend de parole absent.
 // ═══════════════════════════════════════════════════════
@@ -260,26 +260,21 @@ struct FakeSpeech {
     QList<QByteArray> pushed;
     QStringList asked;
     QStringList synthesized;
-    bool startResult = true;
-    bool stopResult = true;
-    bool pushResult = true;
-    bool askResult = true;
-    bool synthResult = true;
 
     SpeechBridge::Backend backend()
     {
         SpeechBridge::Backend b;
         b.startListening = [this](const QString &) {
             ++startCalls;
-            return startResult;
+            return true;
         };
         b.pushAudio = [this](const QString &, const QByteArray &frame) {
             pushed.append(frame);
-            return pushResult;
+            return true;
         };
         b.stopListening = [this](const QString &) {
             ++stopCalls;
-            return stopResult;
+            return true;
         };
         b.cancelListening = [this](const QString &) {
             ++cancelCalls;
@@ -287,11 +282,11 @@ struct FakeSpeech {
         };
         b.askAssistant = [this](const QString &, const QString &text) {
             asked.append(text);
-            return askResult;
+            return true;
         };
         b.synthesize = [this](const QString &, const QString &text) {
             synthesized.append(text);
-            return synthResult;
+            return true;
         };
         return b;
     }
@@ -472,6 +467,7 @@ private slots:
     void testVX06DeleteSessionDuringListening();
     void testVX08OversizedFrame();
     void testVX09SilenceAndEmptyFinal();
+    void testVoiceCancel();
     void testVX11ExpiredTicket();
     void testVX12TokenRevokedDuringVoice();
     void testBackendUnavailable();
@@ -865,6 +861,43 @@ void TestApiVoiceWs::testVX09SilenceAndEmptyFinal()
     QCOMPARE(env.speech.synthesized.size(), 0);
     QCOMPARE(client.countOfType(QStringLiteral("voice.final")), 0);
     QCOMPARE(client.countOfType(QStringLiteral("voice.reply")), 0);
+}
+
+void TestApiVoiceWs::testVoiceCancel()
+{
+    VoiceEnv env;
+    QVERIFY(env.start());
+    SessionInfo session;
+    QVERIFY(env.openSession(&session, env.server.panelToken));
+
+    WsClient client;
+    QVERIFY(env.openVoice(session, client));
+    startVoice(client);
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.started")) == 1;
+    }));
+    client.sendBinary(QByteArrayLiteral("opus-1"));
+    QVERIFY(waitFor([&env]() { return env.speech.pushed.size() == 1; }));
+
+    // voice.cancel : annulation, micro libéré, aucune commande.
+    client.sendJson(QJsonObject{ { QStringLiteral("type"), QStringLiteral("voice.cancel") } });
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.ended")) == 1;
+    }));
+    QCOMPARE(client.messageOfType(QStringLiteral("voice.ended"))
+                 .value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("cancelled"));
+    QVERIFY(env.speech.cancelCalls >= 1);
+    QVERIFY(env.speech.asked.isEmpty());
+    QCOMPARE(env.speech.stopCalls, 0);
+
+    // Plus aucune trame avant un nouveau voice.start.
+    client.sendBinary(QByteArrayLiteral("opus-2"));
+    QVERIFY(waitFor([&client]() {
+        return client.countOfType(QStringLiteral("voice.error")) == 1;
+    }));
+    QCOMPARE(env.speech.pushed.size(), 1);
 }
 
 void TestApiVoiceWs::testVX11ExpiredTicket()

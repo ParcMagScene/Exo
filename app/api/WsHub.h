@@ -84,9 +84,7 @@ public:
     void setTicketStore(WsTicketStore *ticketStore);
     WsTicketStore *ticketStore() const;
     void setVoiceSessionManager(VoiceSessionManager *manager);
-    VoiceSessionManager *voiceSessionManager() const;
     void setVoiceWsHandler(VoiceWsHandler *handler);
-    VoiceWsHandler *voiceWsHandler() const;
 
     void setSnapshotProvider(SnapshotProvider provider);
     SnapshotProvider snapshotProvider() const;

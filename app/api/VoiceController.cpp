@@ -65,11 +65,6 @@ void VoiceController::setAudioStore(VoiceAudioStore *audioStore)
     m_audioStore = audioStore;
 }
 
-VoiceAudioStore *VoiceController::audioStore() const
-{
-    return m_audioStore;
-}
-
 void VoiceController::setAuditLog(AuditLog *auditLog)
 {
     m_auditLog = auditLog;

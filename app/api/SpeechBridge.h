@@ -30,7 +30,6 @@ public:
     explicit SpeechBridge(QObject *parent = nullptr);
 
     void setBackend(const Backend &backend);
-    const Backend &backend() const;
 
     bool startListening(const QString &voiceSessionId) const;
     bool pushAudio(const QString &voiceSessionId, const QByteArray &opusFrame) const;
