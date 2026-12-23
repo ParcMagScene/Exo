@@ -19,6 +19,7 @@ export function renderTileGroup(widget: WidgetRecord, context: WidgetContext): W
   const items = Array.isArray(widget.items) ? widget.items : [];
   const grid = el('div', { class: 'tile-group-grid' });
   grid.style.setProperty('--tile-columns', String(columns));
+  grid.style.setProperty('--tile-columns-mobile', String(Math.min(columns, 2)));
 
   const handles: WidgetHandle[] = [];
   for (const item of items) {

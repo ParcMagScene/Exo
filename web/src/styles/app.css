@@ -852,9 +852,54 @@ h1 {
 }
 
 .widget-switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 auto;
   width: 52px;
   height: 30px;
-  accent-color: var(--accent);
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(7, 12, 18, 0.65);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.widget-switch-input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition:
+    transform 0.15s ease,
+    background 0.15s ease;
+}
+
+.widget-switch-input:checked {
+  border-color: var(--accent);
+  background: rgba(61, 214, 198, 0.22);
+}
+
+.widget-switch-input:checked::after {
+  transform: translateX(22px);
+  background: var(--accent);
+}
+
+.widget-switch-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.widget-switch-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .widget-slider-input {
@@ -933,6 +978,6 @@ h1 {
 
 @media (max-width: 420px) {
   .tile-group-grid {
-    grid-template-columns: repeat(min(var(--tile-columns, 2), 2), minmax(0, 1fr));
+    grid-template-columns: repeat(var(--tile-columns-mobile, 2), minmax(0, 1fr));
   }
 }

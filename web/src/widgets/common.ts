@@ -280,12 +280,8 @@ export function renderCommandButton(options: CommandButtonOptions): WidgetHandle
   }
 
   let busy = false;
-  const confirmButton = el('button', { type: 'button', class: 'btn btn-danger btn-small' }, [
-    'Confirmer',
-  ]);
-  const cancelButton = el('button', { type: 'button', class: 'btn btn-secondary btn-small' }, [
-    'Annuler',
-  ]);
+  const confirmButton = el('button', { type: 'button', class: 'btn btn-danger' }, ['Confirmer']);
+  const cancelButton = el('button', { type: 'button', class: 'btn btn-secondary' }, ['Annuler']);
   const confirmBox = el('div', { class: 'widget-confirm', role: 'group' }, [
     el('p', {}, [`Confirmer « ${options.label} » ?`]),
     el('div', { class: 'confirm-actions' }, [confirmButton, cancelButton]),
