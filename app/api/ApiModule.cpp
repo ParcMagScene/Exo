@@ -36,6 +36,9 @@
 #include "VoiceController.h"
 #include "VoiceSessionManager.h"
 #include "VoiceWsHandler.h"
+#ifdef EXO_API_PRODUCTION_VOICE
+#include "VoiceSpeechBackend.h"
+#endif
 #include "WsHub.h"
 #include "WsTicketStore.h"
 
@@ -114,6 +117,22 @@ QUrl ApiModule::cameraServiceUrl() const
 void ApiModule::setAssistantBackend(AssistantBackend *backend)
 {
     m_assistantBackend = backend;
+}
+
+void ApiModule::setSpeechServiceUrls(const QUrl &sttUrl, const QUrl &ttsUrl)
+{
+    m_sttUrl = sttUrl;
+    m_ttsUrl = ttsUrl;
+}
+
+void ApiModule::setSpeechLanguage(const QString &language)
+{
+    m_speechLanguage = language;
+}
+
+void ApiModule::setSpeechVoice(const QString &voice)
+{
+    m_speechVoice = voice;
 }
 
 bool ApiModule::start(const QString &configPath)
@@ -246,6 +265,23 @@ bool ApiModule::start(const QString &configPath)
     m_voiceWsHandler->setAudioStore(m_voiceAudioStore.get());
     connect(m_voiceSessionManager.get(), &VoiceSessionManager::sessionStopped,
             m_voiceWsHandler.get(), &VoiceWsHandler::handleSessionStopped);
+#ifdef EXO_API_PRODUCTION_VOICE
+    // Voix en production : STT, assistant et TTS existants branchés sur
+    // SpeechBridge.
+    if (m_assistantBackend) {
+        m_voiceSpeechBackend = std::make_unique<VoiceSpeechBackend>(
+            m_assistantBackend, m_speechBridge.get(), this);
+        if (m_sttUrl.isValid() && !m_sttUrl.isEmpty())
+            m_voiceSpeechBackend->setSttUrl(m_sttUrl);
+        if (m_ttsUrl.isValid() && !m_ttsUrl.isEmpty())
+            m_voiceSpeechBackend->setTtsUrl(m_ttsUrl);
+        if (!m_speechLanguage.trimmed().isEmpty())
+            m_voiceSpeechBackend->setLanguage(m_speechLanguage);
+        if (!m_speechVoice.trimmed().isEmpty())
+            m_voiceSpeechBackend->setVoice(m_speechVoice);
+        m_voiceSpeechBackend->start();
+    }
+#endif
     m_voiceController = std::make_unique<VoiceController>(
         m_voiceSessionManager.get());
     m_voiceController->setAudioStore(m_voiceAudioStore.get());
@@ -434,6 +470,12 @@ void ApiModule::stop()
         m_wsHub->closeAll();
     if (m_voiceWsHandler)
         m_voiceWsHandler->closeAll();
+#ifdef EXO_API_PRODUCTION_VOICE
+    if (m_voiceSpeechBackend) {
+        m_voiceSpeechBackend->stop();
+        m_voiceSpeechBackend.reset();
+    }
+#endif
     m_wsHub.reset();
     m_voiceWsHandler.reset();
     m_voiceController.reset();

@@ -67,6 +67,8 @@ set(SOURCES
     app/api/VoiceSessionManager.cpp
     app/api/VoiceController.cpp
     app/api/SpeechBridge.cpp
+    app/api/VoiceAudioCodec.cpp
+    app/api/VoiceSpeechBackend.cpp
     app/api/VoiceAudioStore.cpp
     app/api/VoiceWsHandler.cpp
     app/api/ActionRegistry.cpp
@@ -189,6 +191,8 @@ set(HEADERS
     app/api/VoiceSessionManager.h
     app/api/VoiceController.h
     app/api/SpeechBridge.h
+    app/api/VoiceAudioCodec.h
+    app/api/VoiceSpeechBackend.h
     app/api/VoiceAudioStore.h
     app/api/VoiceWsHandler.h
     app/api/ActionRegistry.h
@@ -433,6 +437,9 @@ endif()
 if(ENABLE_XTTS)
     target_compile_definitions(RaspberryAssistant PRIVATE ENABLE_XTTS)
 endif()
+
+# ── Voix API en production (T-33) : STT, assistant et TTS existants ──
+target_compile_definitions(RaspberryAssistant PRIVATE EXO_API_PRODUCTION_VOICE)
 
 # Liaison des bibliothèques (syntaxe PRIVATE pour éviter les conflits)
 target_link_libraries(RaspberryAssistant PRIVATE

@@ -45,6 +45,7 @@ class StreamSessionManager;
 class VoiceSessionManager;
 class VoiceController;
 class SpeechBridge;
+class VoiceSpeechBackend;
 class VoiceAudioStore;
 class VoiceWsHandler;
 class PairingService;
@@ -96,6 +97,13 @@ public:
     // les routes assistant répondent 503 subsystem_unavailable.
     // Le module ne prend pas possession du pointeur.
     void setAssistantBackend(AssistantBackend *backend);
+
+    // Voix en production (T-33) : URL des services STT et TTS existants,
+    // langue et voix. À appeler avant start(). Sans appel, les valeurs par
+    // défaut du backend sont utilisées.
+    void setSpeechServiceUrls(const QUrl &sttUrl, const QUrl &ttsUrl);
+    void setSpeechLanguage(const QString &language);
+    void setSpeechVoice(const QString &voice);
 
     // Charge la configuration depuis configPath, puis écoute sur
     // 127.0.0.1:<api.port>. Sans effet si déjà démarré avec ce chemin.
@@ -177,6 +185,9 @@ private:
     std::unique_ptr<VoiceSessionManager> m_voiceSessionManager;
     std::unique_ptr<VoiceController> m_voiceController;
     std::unique_ptr<SpeechBridge> m_speechBridge;
+#ifdef EXO_API_PRODUCTION_VOICE
+    std::unique_ptr<VoiceSpeechBackend> m_voiceSpeechBackend;
+#endif
     std::unique_ptr<VoiceAudioStore> m_voiceAudioStore;
     std::unique_ptr<VoiceWsHandler> m_voiceWsHandler;
     std::unique_ptr<ActionRegistry> m_actionRegistry;
@@ -201,6 +212,10 @@ private:
     QUrl m_cameraServiceUrl;
     bool m_cameraEnabled = false;
     AssistantBackend *m_assistantBackend = nullptr;
+    QUrl m_sttUrl;
+    QUrl m_ttsUrl;
+    QString m_speechLanguage;
+    QString m_speechVoice;
     QDateTime m_startedAt;
     bool m_running = false;
     quint16 m_port = 0;

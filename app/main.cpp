@@ -296,9 +296,15 @@ int main(int argc, char *argv[])
     QObject::connect(&assistantManager, &AssistantManager::errorOccurred,
                      &assistantBackend, &AssistantBackend::errorOccurred);
     apiModule.setAssistantBackend(&assistantBackend);
-    auto startApiWhenCoreReady = [&apiModule]() {
+    auto startApiWhenCoreReady = [&apiModule, &assistantManager]() {
         if (apiModule.isRunning())
             return;
+        if (ConfigManager *config = assistantManager.configManager()) {
+            apiModule.setSpeechServiceUrls(QUrl(config->getSTTServerUrl()),
+                                           QUrl(config->getTTSServerUrl()));
+            apiModule.setSpeechLanguage(config->getSTTLanguage());
+            apiModule.setSpeechVoice(config->getTTSVoice());
+        }
         if (!apiModule.start())
             qWarning() << "[API] Échec du démarrage du module API:" << apiModule.lastError();
     };
