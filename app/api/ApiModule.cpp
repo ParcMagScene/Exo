@@ -28,11 +28,14 @@
 #include "NetworkController.h"
 #include "HttpRouter.h"
 #include "PairingService.h"
+#include "SpeechBridge.h"
 #include "StreamSessionManager.h"
 #include "TokenController.h"
 #include "TokenStore.h"
+#include "VoiceAudioStore.h"
 #include "VoiceController.h"
 #include "VoiceSessionManager.h"
+#include "VoiceWsHandler.h"
 #include "WsHub.h"
 #include "WsTicketStore.h"
 
@@ -235,8 +238,17 @@ bool ApiModule::start(const QString &configPath)
     m_voiceSessionManager = std::make_unique<VoiceSessionManager>(
         m_wsTicketStore.get());
     m_voiceSessionManager->setPublicBaseUrl(QUrl(loadedConfig.publicUrl()));
+    m_speechBridge = std::make_unique<SpeechBridge>();
+    m_voiceAudioStore = std::make_unique<VoiceAudioStore>();
+    m_voiceWsHandler = std::make_unique<VoiceWsHandler>();
+    m_voiceWsHandler->setSessionManager(m_voiceSessionManager.get());
+    m_voiceWsHandler->setSpeechBridge(m_speechBridge.get());
+    m_voiceWsHandler->setAudioStore(m_voiceAudioStore.get());
+    connect(m_voiceSessionManager.get(), &VoiceSessionManager::sessionStopped,
+            m_voiceWsHandler.get(), &VoiceWsHandler::handleSessionStopped);
     m_voiceController = std::make_unique<VoiceController>(
         m_voiceSessionManager.get());
+    m_voiceController->setAudioStore(m_voiceAudioStore.get());
     m_voiceController->setAuditLog(m_auditLog.get());
     m_voiceController->registerRoutes(*m_router);
 
@@ -315,6 +327,8 @@ bool ApiModule::start(const QString &configPath)
     // WebSocket d'état : tickets courts, sessions, battement de cœur.
     m_wsHub = std::make_unique<WsHub>(m_eventBus.get(), m_tokenStore.get(),
                                       m_wsTicketStore.get());
+    m_wsHub->setVoiceSessionManager(m_voiceSessionManager.get());
+    m_wsHub->setVoiceWsHandler(m_voiceWsHandler.get());
     m_wsHub->setMaxStateSessions(loadedConfig.stateSessionsMax());
     m_wsHub->setTicketRateLimit(loadedConfig.wsTicketsPerMinutePerDevice());
     m_wsHub->registerRoutes(*m_router);
@@ -418,9 +432,14 @@ void ApiModule::stop()
     // Fermer les WebSockets avant le serveur HTTP et les jetons.
     if (m_wsHub)
         m_wsHub->closeAll();
+    if (m_voiceWsHandler)
+        m_voiceWsHandler->closeAll();
     m_wsHub.reset();
+    m_voiceWsHandler.reset();
     m_voiceController.reset();
     m_voiceSessionManager.reset();
+    m_voiceAudioStore.reset();
+    m_speechBridge.reset();
     m_wsTicketStore.reset();
     if (m_houseAdapter)
         m_houseAdapter->stop();
@@ -608,6 +627,21 @@ VoiceSessionManager *ApiModule::voiceSessionManager() const
 VoiceController *ApiModule::voiceController() const
 {
     return m_voiceController.get();
+}
+
+SpeechBridge *ApiModule::speechBridge() const
+{
+    return m_speechBridge.get();
+}
+
+VoiceAudioStore *ApiModule::voiceAudioStore() const
+{
+    return m_voiceAudioStore.get();
+}
+
+VoiceWsHandler *ApiModule::voiceWsHandler() const
+{
+    return m_voiceWsHandler.get();
 }
 
 ActionRegistry *ApiModule::actionRegistry() const

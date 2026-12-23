@@ -18,6 +18,12 @@ set(EXO_API_VOICE_SOURCES
     ${CMAKE_SOURCE_DIR}/app/api/VoiceSessionManager.h
     ${CMAKE_SOURCE_DIR}/app/api/VoiceController.cpp
     ${CMAKE_SOURCE_DIR}/app/api/VoiceController.h
+    ${CMAKE_SOURCE_DIR}/app/api/SpeechBridge.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/SpeechBridge.h
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioStore.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceAudioStore.h
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceWsHandler.cpp
+    ${CMAKE_SOURCE_DIR}/app/api/VoiceWsHandler.h
 )
 
 set(EXO_API_PLAN_SOURCES
@@ -2210,6 +2216,33 @@ target_include_directories(test_api_voice_sessions PRIVATE
 target_link_libraries(test_api_voice_sessions PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
 add_test(NAME test_api_voice_sessions COMMAND test_api_voice_sessions)
 set_tests_properties(test_api_voice_sessions PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
+)
+
+# -- WebSocket voix (T-33) : Opus binaire, voice.start/stop, 30 s, silence,
+#    STT/assistant/TTS, stockage court audio et GET /voice/audio/{audioId}.
+get_target_property(_voice_ws_base_sources test_api_stream_sessions SOURCES)
+set(_voice_ws_sources
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/test_api_voice_ws.cpp
+)
+foreach(_source IN LISTS _voice_ws_base_sources)
+    if(NOT _source MATCHES "test_api_stream_sessions\\.cpp$")
+        list(APPEND _voice_ws_sources ${_source})
+    endif()
+endforeach()
+add_executable(test_api_voice_ws ${_voice_ws_sources})
+target_compile_definitions(test_api_voice_ws PRIVATE EXO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(test_api_voice_ws PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/api
+    ${CMAKE_SOURCE_DIR}/app/core
+    ${CMAKE_SOURCE_DIR}/app/floorplan
+    ${CMAKE_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/api
+)
+target_link_libraries(test_api_voice_ws PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::WebSockets Qt6::Test Qt6::HttpServer Qt6::Qml)
+add_test(NAME test_api_voice_ws COMMAND test_api_voice_ws)
+set_tests_properties(test_api_voice_ws PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin_dir}"
 )

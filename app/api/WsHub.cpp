@@ -4,6 +4,8 @@
 #include "HttpRouter.h"
 #include "TokenStore.h"
 #include "TopicFilter.h"
+#include "VoiceSessionManager.h"
+#include "VoiceWsHandler.h"
 #include "WsTicketStore.h"
 
 #include <QAbstractHttpServer>
@@ -160,6 +162,26 @@ void WsHub::setTicketStore(WsTicketStore *ticketStore)
 WsTicketStore *WsHub::ticketStore() const
 {
     return m_ticketStore;
+}
+
+void WsHub::setVoiceSessionManager(VoiceSessionManager *manager)
+{
+    m_voiceSessionManager = manager;
+}
+
+VoiceSessionManager *WsHub::voiceSessionManager() const
+{
+    return m_voiceSessionManager;
+}
+
+void WsHub::setVoiceWsHandler(VoiceWsHandler *handler)
+{
+    m_voiceWsHandler = handler;
+}
+
+VoiceWsHandler *WsHub::voiceWsHandler() const
+{
+    return m_voiceWsHandler;
 }
 
 void WsHub::setSnapshotProvider(SnapshotProvider provider)
@@ -347,14 +369,16 @@ void WsHub::handleNewConnection(QWebSocket *socket)
     if (!socket)
         return;
     socket->setParent(this);
-    socket->setMaxAllowedIncomingMessageSize(kMaxIncomingMessageBytes);
-    socket->setMaxAllowedIncomingFrameSize(kMaxIncomingMessageBytes);
 
     const QString path = socket->requestUrl().path();
     if (path == QLatin1String("/api/v1/voice/ws")) {
+        socket->setMaxAllowedIncomingMessageSize(kVoiceMaxIncomingMessageBytes);
+        socket->setMaxAllowedIncomingFrameSize(kVoiceMaxIncomingMessageBytes);
         handleVoiceSocket(socket);
         return;
     }
+    socket->setMaxAllowedIncomingMessageSize(kMaxIncomingMessageBytes);
+    socket->setMaxAllowedIncomingFrameSize(kMaxIncomingMessageBytes);
     if (path != QLatin1String("/api/v1/ws")) {
         const int code = kCloseUnauthorized;
         connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
@@ -435,26 +459,56 @@ void WsHub::handleVoiceSocket(QWebSocket *socket)
     const QUrlQuery query(socket->requestUrl());
     const QString ticket = query.queryItemValue(QStringLiteral("ticket"), QUrl::FullyDecoded);
 
+    const auto reject = [socket](int code) {
+        connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
+        if (socket->state() == QAbstractSocket::ConnectedState)
+            socket->close(closeCodeFor(code), closeReason(code));
+        else
+            socket->deleteLater();
+    };
+
     WsTicketStore::Ticket info;
     const bool consumed = m_ticketStore && m_ticketStore->consume(ticket, &info);
-    int code = kCloseUnauthorized;
-    if (consumed) {
-        if (info.kind != WsTicketStore::Kind::Voice) {
-            // Ticket d'état présenté sur le WebSocket voix : rôle/type refusé.
-            code = kCloseForbidden;
-        } else {
-            // La session voix (propriété de session, audio, questions) est
-            // ouverte par T-32/T-33. Un ticket voix valide sans session voix
-            // active est refusé ici sans aucune donnée.
-            code = kCloseForbidden;
-        }
+    if (!consumed) {
+        reject(kCloseUnauthorized);
+        return;
+    }
+    if (info.kind != WsTicketStore::Kind::Voice) {
+        // Ticket d'état présenté sur le WebSocket voix : rôle/type refusé.
+        reject(kCloseForbidden);
+        return;
     }
 
-    connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
-    if (socket->state() == QAbstractSocket::ConnectedState)
-        socket->close(closeCodeFor(code), closeReason(code));
-    else
-        socket->deleteLater();
+    const TokenStore::DeviceToken *token =
+        m_tokenStore ? m_tokenStore->findById(info.tokenId) : nullptr;
+    if (!token || !token->enabled || token->isExpired(now())
+        || token->role != info.role) {
+        reject(kCloseUnauthorized);
+        return;
+    }
+
+    if (!m_voiceSessionManager || !m_voiceWsHandler) {
+        reject(kCloseForbidden);
+        return;
+    }
+    const QString owner = m_voiceSessionManager->sessionOwner(info.voiceSessionId);
+    if (owner.isEmpty()) {
+        // Session voix absente ou expirée.
+        reject(kCloseUnauthorized);
+        return;
+    }
+    if (owner != info.tokenId) {
+        reject(kCloseForbidden);
+        return;
+    }
+
+    ApiAuth::Identity identity;
+    identity.tokenId = info.tokenId;
+    identity.deviceName = info.deviceName;
+    identity.deviceId = info.deviceId;
+    identity.deviceType = info.deviceType;
+    identity.role = info.role;
+    m_voiceWsHandler->handleSocket(socket, identity, info.voiceSessionId);
 }
 
 WsHub::Session *WsHub::sessionFor(QWebSocket *socket) const
@@ -499,6 +553,8 @@ void WsHub::closeSessionsForToken(const QString &tokenId, int closeCode)
 {
     if (tokenId.isEmpty())
         return;
+    if (m_voiceWsHandler)
+        m_voiceWsHandler->closeSessionsForToken(tokenId, closeCode);
     const QList<QWebSocket *> sockets = m_sessions.keys();
     for (QWebSocket *socket : sockets) {
         Session *session = sessionFor(socket);
@@ -511,6 +567,8 @@ void WsHub::closeSessionsForToken(const QString &tokenId, int closeCode)
 
 void WsHub::closeAll()
 {
+    if (m_voiceWsHandler)
+        m_voiceWsHandler->closeAll();
     const QList<QWebSocket *> sockets = m_sessions.keys();
     for (QWebSocket *socket : sockets) {
         Session *session = sessionFor(socket);

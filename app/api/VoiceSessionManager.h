@@ -70,6 +70,12 @@ public:
                   const QString &tokenId,
                   const QString &state);
 
+    // Jeton propriétaire de la session active, ou chaîne vide si inconnue
+    // ou expirée. Sert au contrôle d'accès du WebSocket voix.
+    QString sessionOwner(const QString &voiceSessionId) const;
+    // Temps restant avant expiration de la session (0 si absente ou expirée).
+    int remainingMs(const QString &voiceSessionId, const QString &tokenId) const;
+
     int activeSessionCount() const;
 
 signals:

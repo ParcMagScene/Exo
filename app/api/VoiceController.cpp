@@ -3,6 +3,7 @@
 #include "ApiErrors.h"
 #include "AuditLog.h"
 #include "HttpRouter.h"
+#include "VoiceAudioStore.h"
 #include "VoiceSessionManager.h"
 
 #include <QHttpServerRequest>
@@ -47,11 +48,26 @@ void VoiceController::registerRoutes(HttpRouter &router)
                  [this](const ApiRequestContext &context) {
                      return deleteSession(context);
                  });
+    router.route(QStringLiteral("/api/v1/voice/audio/{audioId}"),
+                 QHttpServerRequest::Method::Get, QStringLiteral("pilotage"),
+                 [this](const ApiRequestContext &context) {
+                     return getAudio(context);
+                 });
 }
 
 VoiceSessionManager *VoiceController::sessionManager() const
 {
     return m_sessions;
+}
+
+void VoiceController::setAudioStore(VoiceAudioStore *audioStore)
+{
+    m_audioStore = audioStore;
+}
+
+VoiceAudioStore *VoiceController::audioStore() const
+{
+    return m_audioStore;
 }
 
 void VoiceController::setAuditLog(AuditLog *auditLog)
@@ -207,4 +223,17 @@ QHttpServerResponse VoiceController::deleteSession(const ApiRequestContext &cont
         return finish(ApiErrors::notFound(context.requestId));
     }
     return finish(QHttpServerResponse(QHttpServerResponse::StatusCode::NoContent));
+}
+
+QHttpServerResponse VoiceController::getAudio(const ApiRequestContext &context) const
+{
+    const QString audioId =
+        context.pathParams.value(QStringLiteral("audioId")).trimmed();
+    if (audioId.isEmpty() || !m_audioStore)
+        return ApiErrors::notFound(context.requestId);
+
+    QByteArray bytes;
+    if (!m_audioStore->get(audioId, context.identity.tokenId, &bytes))
+        return ApiErrors::notFound(context.requestId);
+    return QHttpServerResponse(QByteArrayLiteral("audio/wav"), bytes);
 }

@@ -20,6 +20,8 @@ class HttpRouter;
 class QHttpServer;
 class QWebSocket;
 class TokenStore;
+class VoiceSessionManager;
+class VoiceWsHandler;
 class WsTicketStore;
 
 // WebSocket d'état de l'API v1 (T-14, contrat api-v1-websocket.md).
@@ -55,6 +57,9 @@ public:
     static constexpr int kDefaultMaxPendingEvents = 1000;
     static constexpr qint64 kDefaultMaxOutboundBytes = 1024 * 1024;
     static constexpr int kMaxIncomingMessageBytes = 16 * 1024;
+    // Le WebSocket voix accepte jusqu'à 256 Ko pour que VoiceWsHandler
+    // refuse proprement les trames de plus de 64 Ko.
+    static constexpr int kVoiceMaxIncomingMessageBytes = 256 * 1024;
     static constexpr int kMaxInvalidMessages = 100;
 
     static constexpr int kCloseUnauthorized = 4401;
@@ -78,6 +83,10 @@ public:
     TokenStore *tokenStore() const;
     void setTicketStore(WsTicketStore *ticketStore);
     WsTicketStore *ticketStore() const;
+    void setVoiceSessionManager(VoiceSessionManager *manager);
+    VoiceSessionManager *voiceSessionManager() const;
+    void setVoiceWsHandler(VoiceWsHandler *handler);
+    VoiceWsHandler *voiceWsHandler() const;
 
     void setSnapshotProvider(SnapshotProvider provider);
     SnapshotProvider snapshotProvider() const;
@@ -141,6 +150,8 @@ private:
     EventBus *m_eventBus = nullptr;
     TokenStore *m_tokenStore = nullptr;
     WsTicketStore *m_ticketStore = nullptr;
+    VoiceSessionManager *m_voiceSessionManager = nullptr;
+    VoiceWsHandler *m_voiceWsHandler = nullptr;
     QHttpServer *m_server = nullptr;
     SnapshotProvider m_snapshotProvider;
     RateLimiter m_ticketLimiter;

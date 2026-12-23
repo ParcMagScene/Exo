@@ -222,6 +222,28 @@ bool VoiceSessionManager::setState(const QString &voiceSessionId,
     return true;
 }
 
+QString VoiceSessionManager::sessionOwner(const QString &voiceSessionId) const
+{
+    purgeExpired();
+    if (voiceSessionId.isEmpty())
+        return QString();
+    const auto it = m_sessions.constFind(voiceSessionId);
+    if (it == m_sessions.constEnd())
+        return QString();
+    return it.value().tokenId;
+}
+
+int VoiceSessionManager::remainingMs(const QString &voiceSessionId,
+                                     const QString &tokenId) const
+{
+    purgeExpired();
+    const auto it = m_sessions.constFind(voiceSessionId);
+    if (it == m_sessions.constEnd() || it.value().tokenId != tokenId)
+        return 0;
+    const qint64 remaining = now().msecsTo(it.value().expiresAt.toUTC());
+    return remaining > 0 ? static_cast<int>(remaining) : 0;
+}
+
 int VoiceSessionManager::activeSessionCount() const
 {
     purgeExpired();
