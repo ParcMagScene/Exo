@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTest>
 #include <QTimer>
 #include <QUrl>
@@ -83,7 +84,7 @@ public:
                                         QWebSocketServer::NonSecureMode, this);
         connect(m_server, &QWebSocketServer::newConnection, this, [this]() {
             while (QWebSocket *socket = m_server->nextPendingConnection()) {
-                ++connectionCount;
+                m_connectionIndex.insert(socket, ++connectionCount);
                 sendJson(socket, QJsonObject{
                     { QStringLiteral("type"), QStringLiteral("ready") },
                     { QStringLiteral("model"), QStringLiteral("fake") },
@@ -99,6 +100,7 @@ public:
                         });
                 connect(socket, &QWebSocket::disconnected, this, [this, socket]() {
                     m_pcmBySocket.remove(socket);
+                    m_connectionIndex.remove(socket);
                 });
             }
         });
@@ -119,6 +121,7 @@ public:
     QVector<int> endedPcmSizes;
     QString finalText = QStringLiteral("allume la lumière du salon");
     bool errorOnEnd = false;
+    int failOnConnection = -1;
     QString errorMessage = QStringLiteral("STT en panne");
 
 private:
@@ -140,7 +143,10 @@ private:
         } else if (type == QLatin1String("end")) {
             ++endCount;
             endedPcmSizes.append(m_pcmBySocket.value(socket).size());
-            if (errorOnEnd) {
+            const bool failThis = errorOnEnd
+                || (failOnConnection > 0
+                    && m_connectionIndex.value(socket) == failOnConnection);
+            if (failThis) {
                 sendJson(socket, QJsonObject{
                     { QStringLiteral("type"), QStringLiteral("error") },
                     { QStringLiteral("message"), errorMessage },
@@ -168,6 +174,7 @@ private:
 
     QWebSocketServer *m_server = nullptr;
     QHash<QWebSocket *, QByteArray> m_pcmBySocket;
+    QHash<QWebSocket *, int> m_connectionIndex;
 };
 
 // Faux serveur TTS : protocole de services/xtts/server_ws.py.
@@ -308,11 +315,12 @@ struct VoiceBackendEnv {
         backend.stop();
     }
 
-    bool start()
+    bool start(const QUrl &sttUrlOverride = QUrl())
     {
-        if (!stt.listen() || !tts.listen())
+        const bool overrideStt = sttUrlOverride.isValid() && !sttUrlOverride.isEmpty();
+        if (!tts.listen() || (!overrideStt && !stt.listen()))
             return false;
-        backend.setSttUrl(stt.url());
+        backend.setSttUrl(overrideStt ? sttUrlOverride : stt.url());
         backend.setTtsUrl(tts.url());
         backend.setLanguage(QStringLiteral("fr"));
         backend.setVoice(QStringLiteral("xtts"));
@@ -336,6 +344,8 @@ private slots:
     void testInvalidOpusError();
     void testVoiceAskDisablesLocalPipelineVoice();
     void testMultipleSimultaneousCaptures();
+    void testSttErrorIsolatedToCapture();
+    void testSttUnavailableError();
 };
 
 void TestApiVoiceBackend::testOpusDecodeAssistantAndTtsWav()
@@ -580,6 +590,61 @@ void TestApiVoiceBackend::testMultipleSimultaneousCaptures()
     QCOMPARE(audioSessions, QStringList({ QStringLiteral("vs-platine-1"),
                                          QStringLiteral("vs-platine-2") }));
     QVERIFY(errorSpy.isEmpty());
+}
+
+// Une erreur STT sur une capture ne coupe pas l'autre capture simultanée.
+void TestApiVoiceBackend::testSttErrorIsolatedToCapture()
+{
+    VoiceBackendEnv env;
+    env.stt.failOnConnection = 2;
+    QVERIFY(env.start());
+
+    QSignalSpy finalSpy(&env.bridge, &SpeechBridge::finalText);
+    QSignalSpy errorSpy(&env.bridge, &SpeechBridge::errorOccurred);
+    const QVector<QByteArray> packets = realOpusPackets();
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-a")));
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-b")));
+    QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-a"), packets.first()));
+    QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-b"), packets.first()));
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-a")));
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-b")));
+
+    QVERIFY(waitFor([&]() {
+        return finalSpy.count() == 1 && errorSpy.count() == 1;
+    }, 8000));
+    const QString finalSession = finalSpy.at(0).at(0).toString();
+    const QString errorSession = errorSpy.at(0).at(0).toString();
+    QVERIFY(finalSession != errorSession);
+    QCOMPARE(finalSpy.at(0).at(1).toString(), env.stt.finalText);
+    QCOMPARE(errorSpy.at(0).at(1).toString(), QStringLiteral("subsystem_unavailable"));
+    QCOMPARE(errorSpy.at(0).at(2).toString(), env.stt.errorMessage);
+    QCOMPARE(env.stt.connectionCount, 2);
+    QCOMPARE(env.stt.endCount, 2);
+}
+
+// Serveur STT injoignable : la capture échoue en subsystem_unavailable.
+void TestApiVoiceBackend::testSttUnavailableError()
+{
+    QTcpServer probe;
+    QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+    const quint16 closedPort = probe.serverPort();
+    probe.close();
+
+    VoiceBackendEnv env;
+    QVERIFY(env.start(QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(closedPort))));
+    QSignalSpy finalSpy(&env.bridge, &SpeechBridge::finalText);
+    QSignalSpy errorSpy(&env.bridge, &SpeechBridge::errorOccurred);
+    QVERIFY(env.bridge.startListening(QStringLiteral("vs-down")));
+    QVERIFY(env.bridge.pushAudio(QStringLiteral("vs-down"),
+                                 realOpusPackets().first()));
+    QVERIFY(env.bridge.stopListening(QStringLiteral("vs-down")));
+
+    QVERIFY(waitFor([&]() { return errorSpy.count() == 1; }, 5000));
+    QCOMPARE(errorSpy.at(0).at(0).toString(), QStringLiteral("vs-down"));
+    QCOMPARE(errorSpy.at(0).at(1).toString(), QStringLiteral("subsystem_unavailable"));
+    QCOMPARE(errorSpy.at(0).at(2).toString(),
+             QStringLiteral("Service de reconnaissance vocale indisponible"));
+    QVERIFY(finalSpy.isEmpty());
 }
 
 QTEST_MAIN(TestApiVoiceBackend)

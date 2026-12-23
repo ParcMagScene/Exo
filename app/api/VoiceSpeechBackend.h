@@ -47,13 +47,10 @@ public:
 
 private:
     struct Capture {
-        QString voiceSessionId;
         StreamingSTT *stt = nullptr;
-        bool sttConnected = false;
         QVector<QByteArray> packets;
         qsizetype sentBytes = 0;
         int decodedPacketCount = 0;
-        bool active = false;
         bool stopping = false;
         bool decodeInFlight = false;
         QAudioDecoder *decoder = nullptr;
@@ -88,6 +85,7 @@ private:
     void onPartialTick();
     void beginDecode(const QString &voiceSessionId);
     void finishDecode(const QString &voiceSessionId, bool ok);
+    void advanceCapture(const QString &voiceSessionId);
     void sendDecodedToStt(const QString &voiceSessionId, const QByteArray &pcm);
     void resetCapture(const QString &voiceSessionId, bool cancelStt = true);
     void failCapture(const QString &voiceSessionId, const QString &code,

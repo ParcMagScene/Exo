@@ -107,8 +107,7 @@ void VoiceSpeechBackend::start()
         m_bridge->setBackend(backend);
     }
 
-    if (!m_partialTimer->isActive())
-        m_partialTimer->start();
+    m_partialTimer->start();
 
     if (m_assistant) {
         connect(m_assistant, &AssistantBackend::requestAnswered,
@@ -152,8 +151,7 @@ void VoiceSpeechBackend::stop()
     const auto captureIds = m_captures.keys();
     for (const QString &voiceSessionId : captureIds)
         resetCapture(voiceSessionId);
-    if (m_partialTimer)
-        m_partialTimer->stop();
+    m_partialTimer->stop();
     if (m_assistant) {
         for (qsizetype index = 0; index < m_assistantQueue.size(); ++index)
             m_assistant->cancel(m_assistantQueue.at(index).conversationId);
@@ -206,9 +204,6 @@ bool VoiceSpeechBackend::startListening(const QString &voiceSessionId)
         return false;
 
     auto capture = QSharedPointer<Capture>::create();
-    capture->voiceSessionId = voiceSessionId;
-    capture->active = true;
-
     auto *stt = new StreamingSTT(this);
     capture->stt = stt;
     m_captures.insert(voiceSessionId, capture);
@@ -236,9 +231,10 @@ bool VoiceSpeechBackend::startListening(const QString &voiceSessionId)
     stt->setLanguage(m_language);
     stt->initialize(m_sttUrl.toString());
 
-    QTimer::singleShot(kSttConnectTimeoutMs, this, [this, voiceSessionId]() {
-        const auto current = captureFor(voiceSessionId);
-        if (current && current->active && !current->sttConnected) {
+    QTimer::singleShot(kSttConnectTimeoutMs, this,
+                       [this, voiceSessionId, capture]() {
+        if (m_captures.value(voiceSessionId) == capture
+            && capture->stt && !capture->stt->isConnected()) {
             failCapture(voiceSessionId,
                         QStringLiteral("subsystem_unavailable"),
                         QStringLiteral("Service de reconnaissance vocale indisponible"));
@@ -251,10 +247,8 @@ bool VoiceSpeechBackend::pushAudio(const QString &voiceSessionId,
                                    const QByteArray &opusFrame)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || capture->stopping
-        || opusFrame.isEmpty()) {
+    if (!capture || capture->stopping || opusFrame.isEmpty())
         return false;
-    }
     capture->packets.append(opusFrame);
     return true;
 }
@@ -262,11 +256,11 @@ bool VoiceSpeechBackend::pushAudio(const QString &voiceSessionId,
 bool VoiceSpeechBackend::stopListening(const QString &voiceSessionId)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || capture->stopping)
+    if (!capture || capture->stopping)
         return false;
     capture->stopping = true;
     if (capture->packets.isEmpty()) {
-        if (capture->sttConnected && capture->stt)
+        if (capture->stt->isConnected())
             capture->stt->endUtterance();
     } else if (!capture->decodeInFlight) {
         beginDecode(voiceSessionId);
@@ -276,8 +270,7 @@ bool VoiceSpeechBackend::stopListening(const QString &voiceSessionId)
 
 void VoiceSpeechBackend::cancelListening(const QString &voiceSessionId)
 {
-    const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active)
+    if (!captureFor(voiceSessionId))
         return;
     resetCapture(voiceSessionId, true);
 }
@@ -288,7 +281,6 @@ void VoiceSpeechBackend::resetCapture(const QString &voiceSessionId,
     const QSharedPointer<Capture> capture = m_captures.take(voiceSessionId);
     if (!capture)
         return;
-    capture->active = false;
     if (capture->decoder) {
         capture->decoder->disconnect(this);
         capture->decoder->stop();
@@ -316,8 +308,7 @@ void VoiceSpeechBackend::failCapture(const QString &voiceSessionId,
                                      const QString &code,
                                      const QString &message)
 {
-    const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active)
+    if (!captureFor(voiceSessionId))
         return;
     resetCapture(voiceSessionId, true);
     emitError(voiceSessionId, code, message);
@@ -328,8 +319,8 @@ void VoiceSpeechBackend::onPartialTick()
     const auto captureIds = m_captures.keys();
     for (const QString &voiceSessionId : captureIds) {
         const auto capture = captureFor(voiceSessionId);
-        if (!capture || !capture->active || capture->stopping
-            || capture->decodeInFlight || capture->packets.isEmpty()) {
+        if (!capture || capture->stopping || capture->decodeInFlight
+            || capture->packets.isEmpty()) {
             continue;
         }
         beginDecode(voiceSessionId);
@@ -339,10 +330,8 @@ void VoiceSpeechBackend::onPartialTick()
 void VoiceSpeechBackend::beginDecode(const QString &voiceSessionId)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || capture->decodeInFlight
-        || capture->packets.isEmpty()) {
+    if (!capture || capture->decodeInFlight || capture->packets.isEmpty())
         return;
-    }
     const QByteArray ogg = VoiceAudioCodec::oggOpusStream(capture->packets);
     if (ogg.isEmpty()) {
         failCapture(voiceSessionId, QStringLiteral("internal_error"),
@@ -400,7 +389,7 @@ void VoiceSpeechBackend::beginDecode(const QString &voiceSessionId)
 
 void VoiceSpeechBackend::finishDecode(const QString &voiceSessionId, bool ok)
 {
-    auto capture = captureFor(voiceSessionId);
+    const auto capture = captureFor(voiceSessionId);
     if (!capture || !capture->decodeInFlight)
         return;
 
@@ -419,28 +408,38 @@ void VoiceSpeechBackend::finishDecode(const QString &voiceSessionId, bool ok)
         buffer->deleteLater();
     }
 
-    if (!capture->active)
-        return;
     if (!ok || capture->decodeResult.isEmpty()) {
         failCapture(voiceSessionId, QStringLiteral("internal_error"),
                     QStringLiteral("Décodage audio impossible"));
         return;
     }
-    if (!capture->sttConnected)
-        return;
+    if (capture->stt->isConnected())
+        advanceCapture(voiceSessionId);
+}
 
-    const QByteArray pcm = capture->decodeResult;
-    sendDecodedToStt(voiceSessionId, pcm);
-    capture = captureFor(voiceSessionId);
-    if (!capture)
+void VoiceSpeechBackend::advanceCapture(const QString &voiceSessionId)
+{
+    auto capture = captureFor(voiceSessionId);
+    if (!capture || !capture->stt->isConnected() || capture->decodeInFlight)
         return;
+    if (!capture->decodeResult.isEmpty()) {
+        const QByteArray pcm = capture->decodeResult;
+        sendDecodedToStt(voiceSessionId, pcm);
+        capture = captureFor(voiceSessionId);
+        if (!capture)
+            return;
+    }
     if (capture->stopping) {
         if (capture->decodedPacketCount < capture->packets.size()) {
             beginDecode(voiceSessionId);
             return;
         }
-        if (capture->stt && capture->sttConnected)
-            capture->stt->endUtterance();
+        capture->stt->endUtterance();
+        return;
+    }
+    if (!capture->packets.isEmpty()
+        && capture->decodedPacketCount < capture->packets.size()) {
+        beginDecode(voiceSessionId);
     }
 }
 
@@ -448,13 +447,8 @@ void VoiceSpeechBackend::sendDecodedToStt(const QString &voiceSessionId,
                                           const QByteArray &pcm)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active)
+    if (!capture || !capture->stt->isConnected())
         return;
-    if (!capture->stt || !capture->sttConnected) {
-        failCapture(voiceSessionId, QStringLiteral("subsystem_unavailable"),
-                    QStringLiteral("Service de reconnaissance vocale indisponible"));
-        return;
-    }
     if (pcm.size() <= capture->sentBytes) {
         if (pcm.size() < capture->sentBytes)
             capture->sentBytes = pcm.size() & ~qsizetype(1);
@@ -472,41 +466,18 @@ void VoiceSpeechBackend::sendDecodedToStt(const QString &voiceSessionId,
 
 void VoiceSpeechBackend::onCaptureSttConnected(const QString &voiceSessionId)
 {
-    auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || capture->sttConnected)
+    const auto capture = captureFor(voiceSessionId);
+    if (!capture)
         return;
-    capture->sttConnected = true;
-    if (capture->stt)
-        capture->stt->startUtterance();
-    if (capture->decodeInFlight)
-        return;
-    if (!capture->decodeResult.isEmpty()) {
-        const QByteArray pcm = capture->decodeResult;
-        sendDecodedToStt(voiceSessionId, pcm);
-        capture = captureFor(voiceSessionId);
-        if (!capture)
-            return;
-    }
-    if (capture->stopping) {
-        if (capture->decodedPacketCount < capture->packets.size()) {
-            beginDecode(voiceSessionId);
-            return;
-        }
-        if (capture->stt && capture->sttConnected)
-            capture->stt->endUtterance();
-        return;
-    }
-    if (!capture->packets.isEmpty()
-        && capture->decodedPacketCount < capture->packets.size()) {
-        beginDecode(voiceSessionId);
-    }
+    capture->stt->startUtterance();
+    advanceCapture(voiceSessionId);
 }
 
 void VoiceSpeechBackend::onCaptureSttPartial(const QString &voiceSessionId,
                                              const QString &text)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || capture->stopping || text.isEmpty())
+    if (!capture || capture->stopping || text.isEmpty())
         return;
     if (m_bridge)
         emit m_bridge->partial(voiceSessionId, text);
@@ -516,7 +487,7 @@ void VoiceSpeechBackend::onCaptureSttFinal(const QString &voiceSessionId,
                                            const QString &text)
 {
     const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active || !capture->stopping)
+    if (!capture || !capture->stopping)
         return;
     resetCapture(voiceSessionId, false);
     if (m_bridge)
@@ -526,16 +497,14 @@ void VoiceSpeechBackend::onCaptureSttFinal(const QString &voiceSessionId,
 void VoiceSpeechBackend::onCaptureSttError(const QString &voiceSessionId,
                                            const QString &message)
 {
-    const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active)
+    if (!captureFor(voiceSessionId))
         return;
     failCapture(voiceSessionId, QStringLiteral("subsystem_unavailable"), message);
 }
 
 void VoiceSpeechBackend::onCaptureSttDisconnected(const QString &voiceSessionId)
 {
-    const auto capture = captureFor(voiceSessionId);
-    if (!capture || !capture->active)
+    if (!captureFor(voiceSessionId))
         return;
     failCapture(voiceSessionId, QStringLiteral("subsystem_unavailable"),
                 QStringLiteral("Service de reconnaissance vocale indisponible"));
