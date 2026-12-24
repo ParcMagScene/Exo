@@ -1107,6 +1107,23 @@ void TestApiLayouts::testUI03ResolutionEcran()
         QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), calmModeId);
     }
 
+    // '+' littéral encodé en %2B : reste un '+', pas un espace. Le mode
+    // « nuit+calme » reste distinct du mode « nuit calme ».
+    const HttpResult plusMode = create(QStringLiteral("Bureau nuit plus"),
+                                       QStringLiteral("desktop"),
+                                       QStringLiteral("lecture"),
+                                       QStringLiteral("nuit+calme"));
+    QCOMPARE(plusMode.status, 201);
+    const QString plusModeId = plusMode.json.value(QStringLiteral("layoutId")).toString();
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit%2Bcalme"),
+                         server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), plusModeId);
+    current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit+calme"),
+                         server.lectureToken);
+    QCOMPARE(current.status, 200);
+    QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), calmModeId);
+
     // Sans mode actif, l'écran appareil + rôle gagne.
     current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=jour"),
                          server.lectureToken);
