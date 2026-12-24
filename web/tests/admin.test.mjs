@@ -107,6 +107,8 @@ let palette;
 let editorModule;
 let tokensModule;
 let auditModule;
+let groupsModule;
+let macrosModule;
 let authModule;
 
 before(async () => {
@@ -123,6 +125,8 @@ before(async () => {
   editorModule = await vite.ssrLoadModule('/src/admin/layout-editor.ts');
   tokensModule = await vite.ssrLoadModule('/src/admin/tokens-view.ts');
   auditModule = await vite.ssrLoadModule('/src/admin/audit-view.ts');
+  groupsModule = await vite.ssrLoadModule('/src/admin/groups-view.ts');
+  macrosModule = await vite.ssrLoadModule('/src/admin/macros-view.ts');
   authModule = await vite.ssrLoadModule('/src/api/auth.ts');
 });
 
@@ -1150,4 +1154,320 @@ test('destruction pendant une requête : la réponse n’est pas rendue', async 
   });
   await settle(10);
   assert.equal(byClass(view.element, 'admin-token-item').length, 0);
+});
+function createFakeGroupsApi(initial = []) {
+  const groups = initial.map((group) => JSON.parse(JSON.stringify(group)));
+  const calls = [];
+  let counter = 1;
+  return {
+    calls,
+    groups,
+    async list() {
+      return JSON.parse(JSON.stringify(groups));
+    },
+    async create(payload) {
+      calls.push({ kind: 'create', payload: JSON.parse(JSON.stringify(payload)) });
+      const group = { groupId: `grp_${counter++}`, ...payload };
+      groups.push(group);
+      return JSON.parse(JSON.stringify(group));
+    },
+    async update(groupId, payload) {
+      calls.push({ kind: 'update', groupId, payload: JSON.parse(JSON.stringify(payload)) });
+      const index = groups.findIndex((group) => group.groupId === groupId);
+      if (index < 0) throw new Error('introuvable');
+      groups[index] = { ...groups[index], ...payload };
+      return JSON.parse(JSON.stringify(groups[index]));
+    },
+    async remove(groupId) {
+      calls.push({ kind: 'remove', groupId });
+      const index = groups.findIndex((group) => group.groupId === groupId);
+      if (index >= 0) groups.splice(index, 1);
+    },
+    async run(groupId, options = {}) {
+      calls.push({ kind: 'run', groupId, confirm: options.confirm === true });
+      return { commandId: `cmd_grp_${counter++}`, status: 'pending' };
+    },
+  };
+}
+
+test('groupes : création de 4 appareils, exécution puis suppression', async () => {
+  const api = createFakeGroupsApi();
+  const view = groupsModule.createGroupsView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'new-group')[0].dispatch('click');
+  byAttr(root, 'data-group-field', 'name')[0].value = 'Lumières salon';
+  byAttr(root, 'data-group-field', 'description')[0].value = 'Allume le salon';
+  assert.equal(byAttr(root, 'data-group-field', 'itemDevice').length, 1);
+  for (let index = 0; index < 3; index += 1) {
+    byAttr(root, 'data-action', 'add-group-item')[0].dispatch('click');
+  }
+  const deviceInputs = byAttr(root, 'data-group-field', 'itemDevice');
+  const actionInputs = byAttr(root, 'data-group-field', 'itemAction');
+  assert.equal(deviceInputs.length, 4);
+  const devices = ['salon-lampe-01', 'salon-lampe-02', 'cuisine-prise-01', 'entree-capteur-01'];
+  const actions = ['on', 'on', 'on', 'read'];
+  devices.forEach((deviceId, index) => {
+    deviceInputs[index].value = deviceId;
+    actionInputs[index].value = actions[index];
+  });
+  byAttr(root, 'data-action', 'save-group')[0].dispatch('click');
+  await settle(20);
+
+  const created = api.calls.find((call) => call.kind === 'create');
+  assert.equal(created.payload.name, 'Lumières salon');
+  assert.equal(created.payload.description, 'Allume le salon');
+  assert.equal(created.payload.requiresConfirmation, false);
+  assert.deepEqual(created.payload.items, [
+    { deviceId: 'salon-lampe-01', action: 'on' },
+    { deviceId: 'salon-lampe-02', action: 'on' },
+    { deviceId: 'cuisine-prise-01', action: 'on' },
+    { deviceId: 'entree-capteur-01', action: 'read' },
+  ]);
+  assert.equal(byAttr(root, 'data-group-id', 'grp_1').length > 0, true);
+  assert.match(root.textContent, /4 appareils/);
+
+  byAttr(root, 'data-action', 'run-group')[0].dispatch('click');
+  await settle(20);
+  const run = api.calls.find((call) => call.kind === 'run');
+  assert.equal(run.groupId, 'grp_1');
+  assert.equal(run.confirm, false);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /cmd_grp_/);
+
+  byAttr(root, 'data-action', 'delete-group')[0].dispatch('click');
+  assert.equal(api.calls.filter((call) => call.kind === 'remove').length, 0);
+  byAttr(root, 'data-action', 'confirm-delete-group')[0].dispatch('click');
+  await settle(20);
+  assert.equal(api.calls.filter((call) => call.kind === 'remove').length, 1);
+  assert.equal(byClass(root, 'admin-layout-item').length, 0);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /supprimé/);
+  view.destroy();
+});
+
+test('groupes : confirmation obligatoire et modification', async () => {
+  const api = createFakeGroupsApi([
+    {
+      groupId: 'grp_risque',
+      name: 'Sécurité',
+      requiresConfirmation: true,
+      items: [{ deviceId: 'entree-serrure-01', action: 'lock' }],
+    },
+  ]);
+  const view = groupsModule.createGroupsView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'run-group')[0].dispatch('click');
+  assert.equal(api.calls.filter((call) => call.kind === 'run').length, 0);
+  byAttr(root, 'data-action', 'confirm-run-group')[0].dispatch('click');
+  await settle(20);
+  assert.equal(api.calls.find((call) => call.kind === 'run').confirm, true);
+
+  byAttr(root, 'data-action', 'edit-group')[0].dispatch('click');
+  assert.equal(byAttr(root, 'data-group-field', 'name')[0].value, 'Sécurité');
+  assert.equal(byAttr(root, 'data-group-field', 'requiresConfirmation')[0].checked, true);
+  byAttr(root, 'data-group-field', 'name')[0].value = 'Sécurité renforcée';
+  byAttr(root, 'data-action', 'save-group')[0].dispatch('click');
+  await settle(20);
+  const updated = api.calls.find((call) => call.kind === 'update');
+  assert.equal(updated.groupId, 'grp_risque');
+  assert.equal(updated.payload.name, 'Sécurité renforcée');
+  assert.equal(updated.payload.requiresConfirmation, true);
+  view.destroy();
+});
+
+test('groupes : validation avant appel API et erreur serveur affichée', async () => {
+  const api = createFakeGroupsApi();
+  const view = groupsModule.createGroupsView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'new-group')[0].dispatch('click');
+  byAttr(root, 'data-action', 'save-group')[0].dispatch('click');
+  await settle(10);
+  assert.equal(api.calls.length, 0);
+  assert.equal(byClass(root, 'admin-errors')[0].hidden, false);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /nom du groupe est obligatoire/);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Appareil 1 : identifiant requis/);
+
+  byAttr(root, 'data-group-field', 'name')[0].value = 'Test';
+  byAttr(root, 'data-group-field', 'itemDevice')[0].value = 'salon-lampe-01';
+  byAttr(root, 'data-group-field', 'itemAction')[0].value = 'on';
+  api.create = async () => {
+    const { ApiError } = await vite.ssrLoadModule('/src/api/http.ts');
+    throw new ApiError({
+      status: 422,
+      code: 'validation_failed',
+      message: 'Requête invalide.',
+      details: { items: 'Tableau de 1 à 50 éléments attendu' },
+    });
+  };
+  byAttr(root, 'data-action', 'save-group')[0].dispatch('click');
+  await settle(20);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Requête invalide/);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /Tableau de 1 à 50/);
+  view.destroy();
+});
+
+function createFakeMacrosApi(initial = []) {
+  const macros = initial.map((macro) => JSON.parse(JSON.stringify(macro)));
+  const calls = [];
+  let counter = 1;
+  return {
+    calls,
+    macros,
+    async list() {
+      return JSON.parse(JSON.stringify(macros));
+    },
+    async create(payload) {
+      calls.push({ kind: 'create', payload: JSON.parse(JSON.stringify(payload)) });
+      const macro = { macroId: `mac_${counter++}`, ...payload };
+      macros.push(macro);
+      return JSON.parse(JSON.stringify(macro));
+    },
+    async update(macroId, payload) {
+      calls.push({ kind: 'update', macroId, payload: JSON.parse(JSON.stringify(payload)) });
+      const index = macros.findIndex((macro) => macro.macroId === macroId);
+      if (index < 0) throw new Error('introuvable');
+      macros[index] = { ...macros[index], ...payload };
+      return JSON.parse(JSON.stringify(macros[index]));
+    },
+    async remove(macroId) {
+      calls.push({ kind: 'remove', macroId });
+      const index = macros.findIndex((macro) => macro.macroId === macroId);
+      if (index >= 0) macros.splice(index, 1);
+    },
+    async run(macroId, options = {}) {
+      calls.push({ kind: 'run', macroId, confirm: options.confirm === true });
+      return { commandId: `cmd_mac_${counter++}`, status: 'pending' };
+    },
+  };
+}
+
+test('macros : création avec délai, exécution confirmée puis suppression', async () => {
+  const api = createFakeMacrosApi();
+  const view = macrosModule.createMacrosView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  byAttr(root, 'data-action', 'new-macro')[0].dispatch('click');
+  byAttr(root, 'data-macro-field', 'name')[0].value = 'Nuit';
+  byAttr(root, 'data-action', 'add-macro-step')[0].dispatch('click');
+  const targets = byAttr(root, 'data-macro-field', 'stepTarget');
+  const actions = byAttr(root, 'data-macro-field', 'stepAction');
+  const delays = byAttr(root, 'data-macro-field', 'stepDelay');
+  assert.equal(targets.length, 2);
+  targets[0].value = 'salon-lampe-01';
+  actions[0].value = 'off';
+  delays[0].value = '0';
+  targets[1].value = 'entree-serrure-01';
+  actions[1].value = 'lock';
+  delays[1].value = '2000';
+  byAttr(root, 'data-macro-field', 'requiresConfirmation')[0].checked = true;
+  byAttr(root, 'data-action', 'save-macro')[0].dispatch('click');
+  await settle(20);
+
+  const created = api.calls.find((call) => call.kind === 'create');
+  assert.equal(created.payload.name, 'Nuit');
+  assert.equal(created.payload.requiresConfirmation, true);
+  assert.equal(created.payload.stopOnError, true);
+  assert.deepEqual(created.payload.steps, [
+    { deviceId: 'salon-lampe-01', action: 'off', delayMs: 0, waitForCompletion: true },
+    { deviceId: 'entree-serrure-01', action: 'lock', delayMs: 2000, waitForCompletion: true },
+  ]);
+  assert.match(root.textContent, /2 étapes/);
+  assert.match(root.textContent, /Confirmation requise/);
+
+  byAttr(root, 'data-action', 'run-macro')[0].dispatch('click');
+  assert.equal(api.calls.filter((call) => call.kind === 'run').length, 0);
+  byAttr(root, 'data-action', 'confirm-run-macro')[0].dispatch('click');
+  await settle(20);
+  const run = api.calls.find((call) => call.kind === 'run');
+  assert.equal(run.macroId, 'mac_1');
+  assert.equal(run.confirm, true);
+  assert.match(byClass(root, 'admin-status')[0].textContent, /cmd_mac_/);
+
+  byAttr(root, 'data-action', 'delete-macro')[0].dispatch('click');
+  byAttr(root, 'data-action', 'confirm-delete-macro')[0].dispatch('click');
+  await settle(20);
+  assert.equal(api.calls.filter((call) => call.kind === 'remove').length, 1);
+  assert.equal(byClass(root, 'admin-layout-item').length, 0);
+  view.destroy();
+});
+
+test('macros : étapes groupe et scène, validation du délai et modification', async () => {
+  const api = createFakeMacrosApi([
+    {
+      macroId: 'mac_existante',
+      name: 'Soirée',
+      requiresConfirmation: false,
+      stopOnError: false,
+      steps: [
+        { groupId: 'grp_lumieres_salon', delayMs: 0, waitForCompletion: true },
+        { sceneId: 'scene-soir', delayMs: 500, waitForCompletion: false },
+      ],
+    },
+  ]);
+  const view = macrosModule.createMacrosView({ onClose: () => {}, api });
+  const root = view.element;
+  await settle();
+
+  assert.match(root.textContent, /Continue sur erreur/);
+  byAttr(root, 'data-action', 'edit-macro')[0].dispatch('click');
+  const kinds = byAttr(root, 'data-macro-field', 'stepKind');
+  const targets = byAttr(root, 'data-macro-field', 'stepTarget');
+  assert.equal(kinds.length, 2);
+  assert.equal(kinds[0].value, 'group');
+  assert.equal(targets[0].value, 'grp_lumieres_salon');
+  assert.equal(kinds[1].value, 'scene');
+  assert.equal(byAttr(root, 'data-macro-field', 'stepDelay')[1].value, '500');
+  assert.equal(byAttr(root, 'data-macro-field', 'stepWait')[1].checked, false);
+
+  byAttr(root, 'data-macro-field', 'stepDelay')[0].value = '1.5';
+  byAttr(root, 'data-action', 'save-macro')[0].dispatch('click');
+  await settle(10);
+  assert.equal(api.calls.filter((call) => call.kind === 'update').length, 0);
+  assert.match(byClass(root, 'admin-errors')[0].textContent, /délai entier entre 0 et 3600000/);
+
+  byAttr(root, 'data-macro-field', 'stepDelay')[0].value = '250';
+  byAttr(root, 'data-action', 'save-macro')[0].dispatch('click');
+  await settle(20);
+  const updated = api.calls.find((call) => call.kind === 'update');
+  assert.equal(updated.macroId, 'mac_existante');
+  assert.deepEqual(updated.payload.steps, [
+    { groupId: 'grp_lumieres_salon', delayMs: 250, waitForCompletion: true },
+    { sceneId: 'scene-soir', delayMs: 500, waitForCompletion: false },
+  ]);
+  view.destroy();
+});
+
+test('groupes et macros : session expirée prévient la couche principale', async () => {
+  const error = new authModule.SessionExpiredError('Jeton expiré.');
+  const failing = {
+    async list() {
+      throw error;
+    },
+  };
+  let noticeGroups = null;
+  const groupsView = groupsModule.createGroupsView({
+    onClose: () => {},
+    onSessionExpired: (message) => {
+      noticeGroups = message;
+    },
+    api: { ...failing, async create() {}, async update() {}, async remove() {}, async run() {} },
+  });
+  let noticeMacros = null;
+  const macrosView = macrosModule.createMacrosView({
+    onClose: () => {},
+    onSessionExpired: (message) => {
+      noticeMacros = message;
+    },
+    api: { ...failing, async create() {}, async update() {}, async remove() {}, async run() {} },
+  });
+  await settle();
+  assert.equal(noticeGroups, 'Jeton expiré.');
+  assert.equal(noticeMacros, 'Jeton expiré.');
+  groupsView.destroy();
+  macrosView.destroy();
 });

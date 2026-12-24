@@ -394,6 +394,194 @@ export function pairDeviceRequest(payload: PairRequest): Promise<PairResponse> {
   return apiRequest<PairResponse>('/pair', { method: 'POST', body: payload });
 }
 
+export interface GroupItemPayload {
+  deviceId: string;
+  action: string;
+}
+
+export interface GroupPayload {
+  name: string;
+  description?: string;
+  requiresConfirmation?: boolean;
+  items: GroupItemPayload[];
+}
+
+export interface GroupResponse {
+  groupId: string;
+  name: string;
+  description?: string;
+  requiresConfirmation: boolean;
+  items: GroupItemPayload[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MacroStepPayload {
+  deviceId?: string;
+  groupId?: string;
+  sceneId?: string;
+  action?: string;
+  delayMs: number;
+  waitForCompletion?: boolean;
+}
+
+export interface MacroPayload {
+  name: string;
+  description?: string;
+  requiresConfirmation?: boolean;
+  stopOnError?: boolean;
+  steps: MacroStepPayload[];
+}
+
+export interface MacroResponse {
+  macroId: string;
+  name: string;
+  description?: string;
+  requiresConfirmation: boolean;
+  stopOnError: boolean;
+  steps: MacroStepPayload[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseGroupResponse(raw: unknown): GroupResponse {
+  if (!isRecord(raw)) throw invalidResponseError();
+  const groupId = typeof raw.groupId === 'string' ? raw.groupId.trim() : '';
+  if (!groupId) throw invalidResponseError();
+  const items = Array.isArray(raw.items)
+    ? raw.items.filter(isRecord).map((item) => ({
+        deviceId: typeof item.deviceId === 'string' ? item.deviceId : '',
+        action: typeof item.action === 'string' ? item.action : '',
+      }))
+    : [];
+  return {
+    groupId,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : groupId,
+    ...(typeof raw.description === 'string' && raw.description
+      ? { description: raw.description }
+      : {}),
+    requiresConfirmation: raw.requiresConfirmation === true,
+    items,
+    ...(typeof raw.createdAt === 'string' ? { createdAt: raw.createdAt } : {}),
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+function parseMacroResponse(raw: unknown): MacroResponse {
+  if (!isRecord(raw)) throw invalidResponseError();
+  const macroId = typeof raw.macroId === 'string' ? raw.macroId.trim() : '';
+  if (!macroId) throw invalidResponseError();
+  const steps: MacroStepPayload[] = Array.isArray(raw.steps)
+    ? raw.steps.filter(isRecord).map((step) => ({
+        ...(typeof step.deviceId === 'string' ? { deviceId: step.deviceId } : {}),
+        ...(typeof step.groupId === 'string' ? { groupId: step.groupId } : {}),
+        ...(typeof step.sceneId === 'string' ? { sceneId: step.sceneId } : {}),
+        ...(typeof step.action === 'string' ? { action: step.action } : {}),
+        delayMs:
+          typeof step.delayMs === 'number' && Number.isFinite(step.delayMs) ? step.delayMs : 0,
+        waitForCompletion: step.waitForCompletion !== false,
+      }))
+    : [];
+  return {
+    macroId,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : macroId,
+    ...(typeof raw.description === 'string' && raw.description
+      ? { description: raw.description }
+      : {}),
+    requiresConfirmation: raw.requiresConfirmation === true,
+    stopOnError: raw.stopOnError !== false,
+    steps,
+    ...(typeof raw.createdAt === 'string' ? { createdAt: raw.createdAt } : {}),
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+export function listGroupsRequest(token: string): Promise<GroupResponse[]> {
+  return apiRequest<unknown>('/groups', { token }).then((response) => {
+    if (!isRecord(response) || !Array.isArray(response.items)) {
+      throw invalidResponseError();
+    }
+    return response.items.map(parseGroupResponse);
+  });
+}
+
+export function createGroupRequest(
+  token: string,
+  body: GroupPayload,
+  idempotencyKey?: string,
+): Promise<GroupResponse> {
+  return apiRequest<unknown>('/groups', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  }).then(parseGroupResponse);
+}
+
+export function updateGroupRequest(
+  token: string,
+  groupId: string,
+  body: GroupPayload,
+): Promise<GroupResponse> {
+  return apiRequest<unknown>(`/groups/${encodeURIComponent(groupId)}`, {
+    method: 'PATCH',
+    token,
+    body,
+  }).then(parseGroupResponse);
+}
+
+export function deleteGroupRequest(token: string, groupId: string): Promise<void> {
+  return apiRequest<null>(`/groups/${encodeURIComponent(groupId)}`, {
+    method: 'DELETE',
+    token,
+  }).then(() => undefined);
+}
+
+export function listMacrosRequest(token: string): Promise<MacroResponse[]> {
+  return apiRequest<unknown>('/macros', { token }).then((response) => {
+    if (!isRecord(response) || !Array.isArray(response.items)) {
+      throw invalidResponseError();
+    }
+    return response.items.map(parseMacroResponse);
+  });
+}
+
+export function createMacroRequest(
+  token: string,
+  body: MacroPayload,
+  idempotencyKey?: string,
+): Promise<MacroResponse> {
+  return apiRequest<unknown>('/macros', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  }).then(parseMacroResponse);
+}
+
+export function updateMacroRequest(
+  token: string,
+  macroId: string,
+  body: MacroPayload,
+): Promise<MacroResponse> {
+  return apiRequest<unknown>(`/macros/${encodeURIComponent(macroId)}`, {
+    method: 'PATCH',
+    token,
+    body,
+  }).then(parseMacroResponse);
+}
+
+export function deleteMacroRequest(token: string, macroId: string): Promise<void> {
+  return apiRequest<null>(`/macros/${encodeURIComponent(macroId)}`, {
+    method: 'DELETE',
+    token,
+  }).then(() => undefined);
+}
+
 function isRoleValue(value: unknown): value is Role {
   return value === 'lecture' || value === 'pilotage' || value === 'administration';
 }

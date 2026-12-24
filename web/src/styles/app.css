@@ -1707,3 +1707,22 @@ h1 {
   background: var(--danger-bg);
   color: #ffb4b4;
 }
+
+.admin-item-row,
+.admin-step-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+
+.admin-item-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+@media (max-width: 640px) {
+  .admin-item-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

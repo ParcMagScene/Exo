@@ -17,7 +17,9 @@ import { ApiError, type Role } from './api/http';
 import { VaultError } from './api/vault';
 import { LiveConnection } from './api/ws';
 import { createAuditView } from './admin/audit-view';
+import { createGroupsView } from './admin/groups-view';
 import { createLayoutEditor } from './admin/layout-editor';
+import { createMacrosView } from './admin/macros-view';
 import { createTokensView } from './admin/tokens-view';
 import { setupServiceWorker } from './pwa/register-sw';
 import { createStateStore, type Layout, type StoreState } from './store/state';
@@ -34,7 +36,7 @@ import { createCameraTile, type CameraTileHandle } from './widgets/camera-tile';
 import { renderPairing } from './views/pairing';
 import { renderSession } from './views/session';
 
-type AdminPage = 'layouts' | 'tokens' | 'audit';
+type AdminPage = 'layouts' | 'tokens' | 'audit' | 'groups' | 'macros';
 
 interface AdminViewHandle {
   element: HTMLElement;
@@ -463,6 +465,10 @@ function render(next: ViewState): void {
       });
     } else if (next.page === 'audit') {
       adminView = createAuditView(commonOptions);
+    } else if (next.page === 'groups') {
+      adminView = createGroupsView(commonOptions);
+    } else if (next.page === 'macros') {
+      adminView = createMacrosView(commonOptions);
     } else {
       adminView = createLayoutEditor(commonOptions);
     }
@@ -501,6 +507,8 @@ function render(next: ViewState): void {
         onOpenLayoutEditor: () => render({ kind: 'admin', session, page: 'layouts' }),
         onOpenTokens: () => render({ kind: 'admin', session, page: 'tokens' }),
         onOpenAudit: () => render({ kind: 'admin', session, page: 'audit' }),
+        onOpenGroups: () => render({ kind: 'admin', session, page: 'groups' }),
+        onOpenMacros: () => render({ kind: 'admin', session, page: 'macros' }),
       },
     );
     updateWidgetPanel(store.getState());

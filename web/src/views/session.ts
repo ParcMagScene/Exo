@@ -14,6 +14,8 @@ export interface SessionViewHandlers {
   onOpenLayoutEditor?: () => void;
   onOpenTokens?: () => void;
   onOpenAudit?: () => void;
+  onOpenGroups?: () => void;
+  onOpenMacros?: () => void;
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -142,13 +144,29 @@ export function renderSession(
     auditButton.addEventListener('click', () => handlers.onOpenAudit?.());
     adminActions.append(auditButton);
   }
+  if (handlers.onOpenGroups) {
+    const groupsButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+      'Groupes',
+    ]);
+    groupsButton.setAttribute('data-admin-action', 'open-groups');
+    groupsButton.addEventListener('click', () => handlers.onOpenGroups?.());
+    adminActions.append(groupsButton);
+  }
+  if (handlers.onOpenMacros) {
+    const macrosButton = el('button', { type: 'button', class: 'btn btn-secondary' }, [
+      'Macros',
+    ]);
+    macrosButton.setAttribute('data-admin-action', 'open-macros');
+    macrosButton.addEventListener('click', () => handlers.onOpenMacros?.());
+    adminActions.append(macrosButton);
+  }
   const adminEntry =
     session.profile.role === 'administration' && adminActions.children.length > 0
       ? el('section', { class: 'admin-entry', 'aria-label': 'Administration' }, [
           el('div', { class: 'admin-entry-text' }, [
             el('h2', {}, ['Administration']),
             el('p', { class: 'subtitle' }, [
-              'Gérer les écrans et les appareils appairés, consulter le journal d’audit.',
+              'Gérer les écrans, les appareils appairés, les groupes et les macros, consulter le journal d’audit.',
             ]),
           ]),
           adminActions,

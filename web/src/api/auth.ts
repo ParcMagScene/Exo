@@ -2,23 +2,31 @@ import {
   ApiError,
   createCameraStreamRequest,
   createCommandRequest,
+  createGroupRequest,
   createLayoutRequest,
+  createMacroRequest,
   createWsTicket,
   deleteCameraStreamRequest,
+  deleteGroupRequest,
   deleteLayoutRequest,
+  deleteMacroRequest,
   duplicateLayoutRequest,
   getInfo,
   getLayoutRequest,
   listAuditRequest,
   listCamerasRequest,
+  listGroupsRequest,
   listLayoutsRequest,
+  listMacrosRequest,
   listTokensRequest,
   pairDeviceRequest,
   revokeTokenRequest,
   runGroupRequest,
   runMacroRequest,
   runSceneRequest,
+  updateGroupRequest,
   updateLayoutRequest,
+  updateMacroRequest,
   type AuditListResponse,
   type AuditQuery,
   type Camera,
@@ -26,8 +34,12 @@ import {
   type CommandOptions,
   type DeviceCommandBody,
   type DeviceType,
+  type GroupPayload,
+  type GroupResponse,
   type InfoResponse,
   type LayoutPayload,
+  type MacroPayload,
+  type MacroResponse,
   type LayoutResponse,
   type StreamSession,
   type TargetRunOptions,
@@ -175,6 +187,38 @@ export function deleteLayout(layoutId: string): Promise<void> {
 
 export function duplicateLayout(layoutId: string, name: string): Promise<LayoutResponse> {
   return withCredential((token) => duplicateLayoutRequest(token, layoutId, name, newIdempotencyKey()));
+}
+
+export function listGroups(): Promise<GroupResponse[]> {
+  return withCredential((token) => listGroupsRequest(token));
+}
+
+export function createGroup(payload: GroupPayload): Promise<GroupResponse> {
+  return withCredential((token) => createGroupRequest(token, payload, newIdempotencyKey()));
+}
+
+export function updateGroup(groupId: string, payload: GroupPayload): Promise<GroupResponse> {
+  return withCredential((token) => updateGroupRequest(token, groupId, payload));
+}
+
+export function deleteGroup(groupId: string): Promise<void> {
+  return withCredential((token) => deleteGroupRequest(token, groupId));
+}
+
+export function listMacros(): Promise<MacroResponse[]> {
+  return withCredential((token) => listMacrosRequest(token));
+}
+
+export function createMacro(payload: MacroPayload): Promise<MacroResponse> {
+  return withCredential((token) => createMacroRequest(token, payload, newIdempotencyKey()));
+}
+
+export function updateMacro(macroId: string, payload: MacroPayload): Promise<MacroResponse> {
+  return withCredential((token) => updateMacroRequest(token, macroId, payload));
+}
+
+export function deleteMacro(macroId: string): Promise<void> {
+  return withCredential((token) => deleteMacroRequest(token, macroId));
 }
 
 export function listTokens(page = 1, limit = 25): Promise<TokenListResponse> {
