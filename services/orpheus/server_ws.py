@@ -95,11 +95,14 @@ OUTPUT_BYTES_PER_SAMPLE = 2  # PCM16 mono
 CHANNELS = 1                 # mono obligatoire (Orpheus WS protocol)
 
 # Tailles de chunk WebSocket autorisees (samples mono @ 24 kHz)
-#   480 samples = 20 ms = 960 octets PCM16
-#   960 samples = 40 ms = 1920 octets PCM16
-# 40 ms est le sweet-spot : grand assez pour amortir la jitter du pump C++,
-# petit assez pour rester sub-perceptible en latence.
-ALLOWED_CHUNK_SAMPLES = (480, 960)
+#   480  samples = 20  ms = 960  octets PCM16
+#   960  samples = 40  ms = 1920 octets PCM16  (default historique)
+#   1920 samples = 80  ms = 3840 octets PCM16  (anti-underflow inter-chunk)
+#   2880 samples = 120 ms = 5760 octets PCM16  (anti-underflow agressif)
+# 40 ms etait le sweet-spot historique. Tailles 80/120 ms ajoutees 2026-05-17
+# pour reduire la frequence WS et donc la pression jitter sur le resampler
+# EXO C++ qui doit soutenir un drain stereo 48 kHz Int16 = 192 000 B/s.
+ALLOWED_CHUNK_SAMPLES = (480, 960, 1920, 2880)
 DEFAULT_CHUNK_SAMPLES = 960
 DEFAULT_CHUNK_BYTES   = DEFAULT_CHUNK_SAMPLES * OUTPUT_BYTES_PER_SAMPLE  # 1920
 

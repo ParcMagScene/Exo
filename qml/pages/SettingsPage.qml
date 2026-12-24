@@ -21,6 +21,16 @@ Rectangle {
     id: root
     color: Theme.bgPrimary
 
+    // Rafraîchit le ComboBox moteur TTS à chaque affichage de la page
+    Connections {
+        target: root
+        onVisibleChanged: {
+            if (root.visible && typeof engineCombo !== 'undefined' && engineCombo.syncFromServer) {
+                engineCombo.syncFromServer();
+            }
+        }
+    }
+
     Connections {
         target: typeof configManager !== 'undefined' ? configManager : null
 
@@ -75,6 +85,17 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
+        // Accès gestion voix XTTS
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 16
+            Button {
+                text: "Gestion des voix XTTS"
+                onClicked: stackView.push(Qt.resolvedUrl("SettingsVoicesXtts.qml"))
+                Layout.preferredWidth: 220
+                Layout.preferredHeight: 32
+            }
+        }
         ExoPanelHeader {
             title: SettingsLabels.t("app.settingsTitle")
         }
@@ -903,8 +924,8 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 30
                             model: ListModel {
-                                ListElement { text: "Orpheus 3B FR (CUDA)"; value: "orpheus_cuda" }
-                                ListElement { text: "Qt TTS (secours)";    value: "qt_fallback" }
+                                ListElement { text: "XTTS (Coqui, GPU)";     value: "xtts_coqui" }
+                                ListElement { text: "Qt TTS (secours)";      value: "qt_fallback" }
                             }
                             textRole: "text"
                             valueRole: "value"
@@ -922,7 +943,7 @@ Rectangle {
                                         var h = JSON.parse(xhr.responseText)
                                         var eng = (h.engine || "").toLowerCase()
                                         var target = ""
-                                        if (eng.indexOf("orpheus") === 0) target = "orpheus_cuda"
+                                        if (eng.indexOf("xtts") === 0 || eng.indexOf("coqui") === 0) target = "xtts_coqui"
                                         if (!target) return
                                         for (var i = 0; i < engineCombo.model.count; i++) {
                                             if (engineCombo.model.get(i).value === target) {
@@ -939,13 +960,7 @@ Rectangle {
 
                             Component.onCompleted: {
                                 var engine = typeof configManager !== 'undefined'
-                                             ? configManager.getTTSEngine() : "orpheus_cuda"
-                                // Migration auto : valeurs héritées -> Orpheus
-                                if (engine.indexOf("cosy") === 0) {
-                                    engine = "orpheus_cuda"
-                                    if (typeof configManager !== 'undefined')
-                                        configManager.setTTSEngine(engine)
-                                }
+                                             ? configManager.getTTSEngine() : "xtts_coqui"
                                 for (var i = 0; i < model.count; i++) {
                                     if (model.get(i).value === engine) {
                                         currentIndex = i

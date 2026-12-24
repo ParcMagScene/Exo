@@ -278,7 +278,7 @@ function Remove-EXOOrphanWorkers {
     <# Detecte et tue les python.exe qui executent un script EXO mais
        n'ecoutent aucun port EXO et ne sont pas referencees dans
        exo_pids.json (orphelins de boots precedents ou de double-spawn).
-       Ne touche jamais a Orpheus (services\orpheus\).
+       Ne touche jamais aux services TTS (services\xtts\, services\orpheus\).
     #>
     $exoPorts = @(8765,8766,8767,8768,8770,8771,8772,8773,8774,8775,8776,8777,8778,8779,8780,8783,8784,8785,8786,8787,8789,8790)
     $listeners = @{}
@@ -318,8 +318,8 @@ function Remove-EXOOrphanWorkers {
         $cmd = if ($pr.CommandLine) { $pr.CommandLine } else { '' }
         # On ne cible que les workers EXO (chargent un script EXO connu).
         if ($cmd -notmatch 'D:[\\/]EXO[\\/](python|services)[\\/]') { continue }
-        # Jamais Orpheus.
-        if ($cmd -match 'services[\\/]orpheus[\\/]') { continue }
+        # Jamais les services TTS (XTTS / Orpheus legacy).
+        if ($cmd -match 'services[\\/](xtts|orpheus)[\\/]') { continue }
         # On preserve les listeners actifs et leurs parents (shims).
         if ($protected.ContainsKey([int]$pr.ProcessId)) { continue }
         # On preserve tout PID present dans exo_pids.json (shim ou worker connu).
@@ -370,6 +370,8 @@ function Start-EXO {
     $env:EXO_WHISPER_MODELS    = Join-Path $script:SsdRoot 'models/whisper'
     $env:EXO_WHISPERCPP_BIN    = Join-Path $script:SsdRoot 'whispercpp/build_vk/bin/Release'
     $env:EXO_ORPHEUS_MODELS    = Join-Path $script:SsdRoot 'models/orpheus_fr_gguf'
+    $env:EXO_XTTS_MODELS       = Join-Path $script:SsdRoot 'models/xtts_v2'
+    $env:COQUI_TOS_AGREED      = '1'
     $env:EXO_FAISS_DIR         = Join-Path $script:SsdRoot 'faiss/semantic_memory'
     $env:EXO_WAKEWORD_MODELS   = Join-Path $script:SsdRoot 'models/wakeword'
     $env:EXO_FILES_DIR         = Join-Path $script:SsdRoot 'files'
@@ -377,6 +379,46 @@ function Start-EXO {
     $env:HF_HOME               = Join-Path $script:SsdRoot 'cache/huggingface'
     $env:TRANSFORMERS_CACHE    = Join-Path $script:SsdRoot 'cache/huggingface/hub'
     $env:TORCH_HOME            = Join-Path $script:SsdRoot 'cache/torch'
+
+    # ── Anti-underflow inter-phrase TTS ────────────────────────────────────
+    # Sink en 48 kHz STEREO Int16 = 192 000 B/s ; ring residuel observe ~40 ms.
+    # Pad couvre TTFC moteur + jitter premier chunk.
+    # XTTS-v2 RTF GPU ~0.2-0.3 (vs Orpheus 0.85x) : 1200 ms reste safe et
+    # offre une marge confortable pour absorber TTFC ~200-400 ms.
+    # Lu par TTSManager.cpp processQueue (clamp 0-3000 ms).
+    $env:EXO_TTS_INTERPHRASE_PAD_MS = '1200'
+
+    # ── Watchdog audio : detecte blocages callback RtAudio > seuil ms ──────
+    # Lu par TTSAudioSinkRtAudio (LatencyWatchdog). Permet de discriminer
+    # underflows dus a jitter callback vs producer trop lent.
+    # Seuil = 1.5x bufferFrames device (80 ms) = 120 ms. Au seuil 50 ms on
+    # avait un faux positif systemique (chaque callback espace de ~80 ms).
+    $env:EXO_AUDIO_WATCHDOG_MS = '120'
+
+    # ── Steady-state floor sink RtAudio (anti-craquement) ──────────────────
+    # CORRECTION 2026-05-17 : si ring < 60 ms au moment d'un callback, le
+    # sink emet du silence propre au lieu d'un fade craquant. Reprise quand
+    # ring >= 90 ms (hysteresis x1.5). Elimine les underflows microscopiques
+    # (< 80 ms = bufferFrames) en les transformant en silence inaudible.
+    # Lu par TTSAudioSinkRtAudio::open(). 0 = desactive.
+    $env:EXO_TTS_SINK_FLOOR_MS = '60'
+
+    # ── Seuil de reprise decouple du floor (anti-coupure intra-phrase) ────
+    # Si le ring tombe sous le floor, le sink reste en silence jusqu'a
+    # ring >= RESUME_MS (au lieu de floor * 1.5). Permet au moteur TTS de
+    # reconstituer un matelas suffisant avant de reprendre.
+    # Lu par TTSAudioSinkRtAudio::open(). Defaut C++ = floor * 1.5.
+    # Avec XTTS-v2 (RTF ~0.25), 600 ms reste correct ; peut etre baisse a
+    # 300 ms si first-chunk XTTS s'avere < 200 ms en mesure terrain.
+    $env:EXO_TTS_SINK_RESUME_MS = '600'
+
+    # ── TTS WS chunk size : 80 ms (3840 B) PCM16 mono @24 kHz ─────────────
+    # Chunks 80 ms = moitie moins d'events WS que 40 ms (~12/s vs ~25/s),
+    # double la marge du resampler EXO 24->48 kHz mono->stereo (192k B/s).
+    # Lu par services/xtts/server_ws.py (whitelist 480/960/1920/2880 samples).
+    # Variable historique ORPHEUS_WS_CHUNK_BYTES conservee pour rollback.
+    $env:XTTS_WS_CHUNK_BYTES    = '3840'
+    $env:ORPHEUS_WS_CHUNK_BYTES = '3840'
 
     # Charge .env si present
     $envFile = Join-Path $script:ProjectDir '.env'
@@ -391,15 +433,24 @@ function Start-EXO {
     }
 
     # --- Ne pas relancer si EXO tourne deja ---------------------------------
+    # Idempotence GUI-aware : on ne court-circuite Start-EXO que si l'orchestrateur
+    # ET la GUI Qt sont vivants. Sinon, on laisse continuer pour permettre la
+    # relance ciblee de la fenetre RaspberryAssistant.exe (Start-EXOService est
+    # deja idempotent par port pour chaque service Python).
     if (Test-PortListening -Port 8765) {
-        Write-Launcher "Orchestrateur deja actif (port 8765) - Start-EXO ignore" -Level 'WARN'
-        return
+        $existingGui = Get-Process -Name 'RaspberryAssistant' -ErrorAction SilentlyContinue
+        if ($existingGui) {
+            Write-Launcher "EXO deja actif (orchestrateur + GUI PID $($existingGui.Id)) - Start-EXO ignore" -Level 'WARN'
+            return
+        }
+        Write-Launcher "Services orchestrateur deja actifs - relance ciblee de la GUI seule" -Level 'INFO'
     }
 
     # --- Interpreteurs Python ----------------------------------------------
     $pythonStt    = Join-Path $script:ProjectDir '.venv_stt_tts\Scripts\python.exe'
     $pythonVenv   = Join-Path $script:ProjectDir '.venv\Scripts\python.exe'
     $pythonOrpheus = Join-Path $script:ProjectDir 'services\orpheus\venv\Scripts\python.exe'
+    $pythonXtts    = Join-Path $script:ProjectDir 'services\xtts\venv\Scripts\python.exe'
     # Camera EZVIZ : venv dedie (pyezvizapi + crypto absents du venv free-threading).
     $pythonCamera = Join-Path $script:ProjectDir '.venv_camera\Scripts\python.exe'
     if (-not (Test-Path $pythonCamera)) { $pythonCamera = $pythonVenv }
@@ -413,8 +464,7 @@ function Start-EXO {
     $criticalPaths = @(
         @{ Name='Whisper bin';     Path=(Join-Path $script:SsdRoot 'whispercpp/build_vk/bin/Release/whisper-cli.exe') },
         @{ Name='Whisper model';   Path=(Join-Path $script:SsdRoot 'models/whisper/ggml-small.bin') },
-        @{ Name='Orpheus GGUF';    Path=(Join-Path $script:SsdRoot 'models/orpheus_fr_gguf') },
-        @{ Name='Orpheus venv';    Path=$pythonOrpheus },
+        @{ Name='XTTS venv';       Path=$pythonXtts },
         @{ Name='Venv principal';  Path=$pythonVenv },
         @{ Name='Venv STT/TTS';    Path=$pythonStt },
         @{ Name='RaspberryAssistant.exe'; Path=(Join-Path $script:ProjectDir 'build/Release/RaspberryAssistant.exe') }
@@ -435,7 +485,8 @@ function Start-EXO {
         }
     }
     if ($preflightErrors -gt 0) {
-        Write-Launcher "Preflight: $preflightErrors erreur(s) critique(s) - poursuite tentee en mode degrade" -Level 'WARN'
+        Write-Launcher "Preflight: $preflightErrors erreur(s) critique(s) - abandon (recompiler la GUI ou restaurer les modeles manquants)" -Level 'FAIL'
+        return
     } else {
         Write-Launcher "Preflight: tous les controles critiques passes" -Level 'OK'
     }
@@ -448,20 +499,20 @@ function Start-EXO {
     # 8867, mais le client Qt et les configs pointent sur 8767.
     $TTS_PORT = 8767
 
-    # Engine TTS : Orpheus 3B FR (GGUF Q8) CUDA - SEUL moteur supporte.
-    # (politique 2026-05-03 : pipeline TTS unique = Orpheus 3B FR GGUF Q8)
-    if (-not (Test-Path $pythonOrpheus)) {
-        Write-Launcher "venv Orpheus manquant : $pythonOrpheus - TTS indisponible" -Level 'FAIL'
+    # Engine TTS : XTTS-v2 (Coqui) FR CUDA - migration 2026-05-17 (ex-Orpheus).
+    # XTTS-v2 : sortie native 24 kHz mono PCM16 = format pipeline EXO, streaming
+    # natif via inference_stream(), RTF GPU ~0.2-0.3 sur RTX 4090.
+    if (-not (Test-Path $pythonXtts)) {
+        Write-Launcher "venv XTTS manquant : $pythonXtts - TTS indisponible" -Level 'FAIL'
         return
     }
-    $ttsPython  = $pythonOrpheus
-    $ttsScript  = 'services/orpheus/server_ws.py'
-    $ttsTimeout = 60
-    # Anti-craquements : chunk WS = 40 ms PCM16 mono @24 kHz = 960 samples = 1920 B.
-    # Le serveur pace l'envoi sur la duree reelle (40 ms par chunk) -> debit
-    # constant cote client, pas de burst, pas d'underflow du ring buffer.
-    if (-not $env:ORPHEUS_WS_CHUNK_BYTES) { $env:ORPHEUS_WS_CHUNK_BYTES = '1920' }
-    Write-Launcher "TTS engine = Orpheus 3B FR (GGUF Q8) CUDA (chunk=$env:ORPHEUS_WS_CHUNK_BYTES B)" -Level 'INFO'
+    $ttsPython  = $pythonXtts
+    $ttsScript  = 'services/xtts/server_ws.py'
+    $ttsTimeout = 120   # 1er run : download modele ~1.8 GB + warmup CUDA
+    # Chunk WS = 40 ms (1920 B) PCM16 mono @24 kHz par defaut, override via
+    # XTTS_WS_CHUNK_BYTES plus haut (actuel = 3840 B / 80 ms anti-underflow).
+    if (-not $env:XTTS_WS_CHUNK_BYTES) { $env:XTTS_WS_CHUNK_BYTES = '1920' }
+    Write-Launcher "TTS engine = XTTS-v2 (Coqui) FR CUDA (chunk=$env:XTTS_WS_CHUNK_BYTES B)" -Level 'INFO'
 
     # =======================================================================
     #  Services CRITIQUES (healthcheck synchrone, ~10 s)
@@ -473,18 +524,21 @@ function Start-EXO {
         -ExtraArgs @('--host', '127.0.0.1', '--port', $TTS_PORT.ToString()) `
         -HealthTimeoutSeconds $ttsTimeout
 
+    # Timeout aligne sur config/services.json (30 s) : whisper warm-up ~18 s.
     Start-EXOService -Name 'STT'           -Python $pythonStt  `
         -Script 'python/stt/stt_server.py'           -Port 8766 `
         -ExtraArgs @('--backend','faster_whisper','--model','small','--beam-size','1','--language','fr','--device','cpu') `
-        -HealthTimeoutSeconds 10
+        -HealthTimeoutSeconds 30
 
     Start-EXOService -Name 'Orchestrator'  -Python $pythonVenv `
         -Script 'python/orchestrator/exo_server.py'  -Port 8765 `
         -HealthTimeoutSeconds 10
 
+    # FAISS semantic_memory : chargement disque potentiellement long.
+    # config/services.json autorise jusqu'a 300 s ; 60 s reste un bon compromis.
     Start-EXOService -Name 'Memory'        -Python $pythonStt  `
         -Script 'python/memory/memory_server.py'     -Port 8771 `
-        -HealthTimeoutSeconds 10
+        -HealthTimeoutSeconds 60
 
     Start-EXOService -Name 'Context'       -Python $pythonStt  `
         -Script 'python/context/context_engine.py'   -Port 8777 `
@@ -528,6 +582,12 @@ function Start-EXO {
     # HaGuard : lance Home Assistant s'il n'ecoute pas, et le relance s'il tombe.
     Start-EXOService -Name 'HaGuard'    -Python $pythonVenv `
         -Script 'python/domotique/ha_guard.py'         -Port 8792 -HealthTimeoutSeconds 0
+    # Domotic avant HomeGraph : HomeGraph interroge le connecteur domotic (Home Assistant).
+    Start-EXOService -Name 'Domotic'   -Python $pythonVenv `
+        -Script 'python/domotique/domotic_service.py'   -Port 8785 -HealthTimeoutSeconds 0
+    # NetworkMap avant HomeGraph : HomeGraph interroge NetworkMap pour son premier refresh.
+    Start-EXOService -Name 'NetworkMap' -Python $pythonVenv `
+        -Script 'python/network/network_map_service.py'  -Port 8790 -HealthTimeoutSeconds 0
     # Connecteurs domotique optionnels, avant HomeGraph qui les interroge.
     # Sans cles (.env) ni fichier d'appareils (echo), ils restent inertes :
     # 0 appareil, aucun appel reseau.
@@ -537,6 +597,8 @@ function Start-EXO {
         -Script 'python/domotique/samsung_service.py'   -Port 8787 -HealthTimeoutSeconds 0
     Start-EXOService -Name 'Echo'      -Python $pythonVenv `
         -Script 'python/domotique/echo_service.py'      -Port 8789 -HealthTimeoutSeconds 0
+    Start-EXOService -Name 'HomeGraph'  -Python $pythonVenv `
+        -Script 'python/domotique/homegraph_server.py'  -Port 8784 -HealthTimeoutSeconds 0
 
     # =======================================================================
     #  GUI EXO (RaspberryAssistant.exe) — Qt affiche sa propre fenetre.

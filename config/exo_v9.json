@@ -60,10 +60,10 @@
   },
 
   "tts": {
-    "backend": "orpheus",
-    "backends": ["orpheus"],
+    "backend": "xtts",
+    "backends": ["xtts"],
     "fallback": null,
-    "voice": "orpheus",
+    "voice": "xtts",
     "language": "fr",
     "timeout_s": 3,
     "retries": 1,

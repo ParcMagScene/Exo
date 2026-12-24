@@ -19,7 +19,7 @@ public:
     explicit TTSBackendXTTS(QObject *parent = nullptr);
     ~TTSBackendXTTS() override;
 
-    QString name() const override { return QStringLiteral("Orpheus"); }
+    QString name() const override { return QStringLiteral("XTTS (Coqui)"); }
     bool isAvailable() const override;
     bool synthesize(const TTSRequest &req) override;
     void cancel() override;

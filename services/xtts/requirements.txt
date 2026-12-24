@@ -1,0 +1,11 @@
+# XTTS-v2 (Coqui) deps. Install :
+#   python -m venv services/xtts/venv
+#   services/xtts/venv/Scripts/python.exe -m pip install --upgrade pip
+#   services/xtts/venv/Scripts/python.exe -m pip install -r services/xtts/requirements.txt --extra-index-url https://download.pytorch.org/whl/cu126
+coqui-tts==0.27.5
+torch==2.7.1+cu126
+torchaudio==2.7.1+cu126
+transformers>=4.57,<5
+numpy<2
+websockets>=12.0
+ujson

@@ -274,6 +274,7 @@ class TTSManager : public QObject
     Q_PROPERTY(bool isSpeaking READ isSpeaking NOTIFY speakingChanged)
     Q_PROPERTY(QStringList ttsVoices READ ttsVoices NOTIFY ttsVoicesChanged)
 
+
 public:
     explicit TTSManager(QObject *parent = nullptr);
     ~TTSManager();
@@ -309,6 +310,7 @@ public:
     Q_INVOKABLE void setPythonUrl(const QString &url);
     Q_INVOKABLE void setOutputDevicePreference(const QString &deviceName);
     Q_INVOKABLE void fetchAvailableVoices();
+    Q_INVOKABLE void refreshVoices(); // <--- Ajouté pour QML
     QStringList ttsVoices() const { return m_ttsVoices; }
 
     // ── WebSocket bridge (for React GUI) ──
@@ -437,7 +439,7 @@ private:
     QString m_outputDevicePreference;
 
     // ── constants ──
-    static constexpr int SAMPLE_RATE     = 24000; // Orpheus native rate (24 kHz)
+    static constexpr int SAMPLE_RATE     = 24000; // XTTS-v2 native rate (24 kHz)
     static constexpr int CHANNELS        = 1;
     static constexpr int BITS_PER_SAMPLE = 16;
     static constexpr int PUMP_INTERVAL_MS = 5;    // v27: reduced from 10ms

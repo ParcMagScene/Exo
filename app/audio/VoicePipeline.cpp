@@ -1074,29 +1074,19 @@ void VoicePipeline::setTTSStyle(const QString &style)
 void VoicePipeline::setTTSEngine(const QString &engine)
 {
     QString url;
-    const bool isOrpheus =
-        engine.startsWith(QStringLiteral("orpheus"), Qt::CaseInsensitive);
     const bool isXtts =
-        engine == "xtts_directml" || engine == "xtts_cuda" || engine == "xtts_auto";
+        engine == "xtts_directml" || engine == "xtts_cuda" || engine == "xtts_auto" || engine == "xtts_coqui";
 
-    if (isOrpheus || isXtts)
+    if (isXtts)
         url = m_ttsServerUrl.isEmpty() ? QStringLiteral("ws://localhost:8767") : m_ttsServerUrl;
     else // qt_fallback or unknown
         url = QString();
 
     if (m_ttsManager) {
         m_ttsManager->setPythonUrl(url);
-        // ── BYPASS DSP FOR ORPHEUS ───────────────────────────────────────
-        // Orpheus 3B FR (SNAC vocoder) emet un PCM16 24 kHz deja parfaitement
-        // normalise. Le pipeline DSP interne (EQ presence + compresseur +
-        // fades) introduisait des micro-discontinuites de filtre entre
-        // chunks WS de 40 ms -> craquements audibles. On le bypasse purement
-        // et simplement quand Orpheus est selectionne ; on le reactive pour
-        // les autres moteurs (XTTS, qt_fallback).
-        m_ttsManager->setDSPEnabled(!isOrpheus);
+        m_ttsManager->setDSPEnabled(true);
     }
-    hVoice() << "TTS engine:" << engine << "-> URL:" << url
-             << "DSP:" << (isOrpheus ? "BYPASSED (orpheus raw passthrough)" : "enabled");
+    hVoice() << "TTS engine:" << engine << "-> URL:" << url << "DSP: enabled";
 }
 
 void VoicePipeline::setTTSOutputDevice(const QString &deviceName)

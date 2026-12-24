@@ -19,7 +19,7 @@ Le serveur est demarre automatiquement par `launch_exo_silent.ps1`
 (via le venv dedie `services/orpheus/venv/`) :
 
 ```powershell
-. D:\EXO\project\launch_exo_silent.ps1 ; Start-EXO
+. D:\EXO\launch_exo_silent.ps1 ; Start-EXO
 ```
 
 Si la venv Orpheus est manquante, le launcher logue un `FAIL` et le

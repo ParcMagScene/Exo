@@ -70,6 +70,15 @@ private:
     // Hardening 2026-05-16 : watchdog optionnel (log si jitter > seuil).
     // Activé par EXO_AUDIO_WATCHDOG_MS (entier ms). Désactivé sinon.
     std::unique_ptr<exo::hardening::LatencyWatchdog> m_watchdog;
+    // Steady-state floor (anti-craquement 2026-05-17) : si ring < m_floorBytes
+    // au moment d'un callback, on ecrit du silence propre (pas de fade)
+    // au lieu de laisser un underflow microscopique craquer. Sortie reprise
+    // seulement quand ring >= m_resumeBytes (hysteresis). Activé via env
+    // EXO_TTS_SINK_FLOOR_MS (entier ms, 0 = desactive).
+    int                m_floorBytes  = 0;   // entree en mode silence
+    int                m_resumeBytes = 0;   // sortie du mode silence
+    std::atomic<bool>  m_starving{false};
+    std::atomic<uint64_t> m_starvingEvents{0};
 };
 
 #endif // ENABLE_RTAUDIO

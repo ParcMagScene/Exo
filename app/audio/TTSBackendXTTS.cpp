@@ -12,7 +12,7 @@
 TTSBackendXTTS::TTSBackendXTTS(QObject *parent)
     : TTSBackend(parent)
 {
-    qInfo() << "[TTS] Backend: CUDA (RTX 3070)";
+    qInfo() << "[TTS] Backend: XTTS (Coqui, CUDA)";
 }
 
 TTSBackendXTTS::~TTSBackendXTTS()
@@ -39,19 +39,19 @@ bool TTSBackendXTTS::isAvailable() const
 void TTSBackendXTTS::setUrl(const QString &url)
 {
     m_url = url;
-    qInfo() << "[TTSBackendOrpheus] URL definie :" << m_url;
+    qInfo() << "[TTSBackendXTTS] URL définie :" << m_url;
 }
 
 void TTSBackendXTTS::setVoice(const QString &voice)
 {
     m_voice = voice;
-    qInfo() << "[TTSBackendOrpheus] Voix definie sur :" << voice;
+    qInfo() << "[TTSBackendXTTS] Voix définie sur :" << voice;
 }
 
 void TTSBackendXTTS::setLang(const QString &lang)
 {
     m_lang = lang;
-    qInfo() << "[TTSBackendOrpheus] Langue definie sur :" << lang;
+    qInfo() << "[TTSBackendXTTS] Langue définie sur :" << lang;
 }
 
 void TTSBackendXTTS::resetConnection()
@@ -185,7 +185,7 @@ bool TTSBackendXTTS::ensureConnected()
     qWarning() << "[TTS] tryPythonTTS: connexion à" << m_url;
     qInfo().noquote() << "[TTSManager] Connexion à" << m_url;
     if (tryConnect()) {
-    qWarning() << "[TTSBackendOrpheus] Connecte au serveur Orpheus (Python WS 8767)";
+        qWarning() << "[TTSBackendXTTS] Connecté au serveur XTTS (Python WS 8767)";
         return true;
     }
 
@@ -201,7 +201,7 @@ bool TTSBackendXTTS::ensureConnected()
 bool TTSBackendXTTS::synthesize(const TTSRequest &req)
 {
     if (m_url.isEmpty()) {
-        qWarning() << "[TTSBackendOrpheus] URL vide — Orpheus ignore";
+        qWarning() << "[TTSBackendXTTS] URL vide — XTTS ignore";
         return false;
     }
 
@@ -307,13 +307,13 @@ bool TTSBackendXTTS::synthesize(const TTSRequest &req)
             return true;
         }
 
-        qCritical() << "[TTSBackendOrpheus] Orpheus termine sans audio — ERREUR (aucun fallback, patch anti-XTTS)";
+        qCritical() << "[TTSBackendXTTS] XTTS termine sans audio — ERREUR (aucun fallback)";
         resetConnection();
         return false;
     }
 
     // Timeout — reset connection so next call starts fresh
-    qCritical() << "[TTSBackendOrpheus] timeout apres" << PY_TTS_TIMEOUT_MS << "ms — reset connexion (aucun fallback)";
+    qCritical() << "[TTSBackendXTTS] timeout après" << PY_TTS_TIMEOUT_MS << "ms — reset connexion (aucun fallback)";
     resetConnection();
     return false;
 }

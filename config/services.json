@@ -22,11 +22,11 @@
   {
     "name": "TTS",
     "port": 8767,
-    "venv": "services/orpheus/venv",
-    "script": "services/orpheus/server_ws.py",
+    "venv": "services/xtts/venv",
+    "script": "services/xtts/server_ws.py",
     "args": ["--host", "127.0.0.1", "--port", "8767"],
-    "startup_timeout_ms": 60000,
-    "readiness_timeout_ms": 60000,
+    "startup_timeout_ms": 120000,
+    "readiness_timeout_ms": 120000,
     "dependencies": []
   },
   {
@@ -160,13 +160,43 @@
     "dependencies": []
   },
   {
-    "name": "HaGuard",
-    "port": 8792,
+    "name": "Files",
+    "port": 8781,
     "venv": ".venv",
-    "script": "python/domotique/ha_guard.py",
-    "args": ["--host", "127.0.0.1", "--port", "8792"],
+    "script": "python/tools/file_service.py",
+    "args": [],
     "startup_timeout_ms": 15000,
     "readiness_timeout_ms": 15000,
+    "dependencies": []
+  },
+  {
+    "name": "Calendar",
+    "port": 8782,
+    "venv": ".venv",
+    "script": "python/tools/calendar_service.py",
+    "args": [],
+    "startup_timeout_ms": 15000,
+    "readiness_timeout_ms": 15000,
+    "dependencies": []
+  },
+  {
+    "name": "Domotic",
+    "port": 8785,
+    "venv": ".venv",
+    "script": "python/domotique/domotic_service.py",
+    "args": [],
+    "startup_timeout_ms": 30000,
+    "readiness_timeout_ms": 30000,
+    "dependencies": []
+  },
+  {
+    "name": "NetworkMap",
+    "port": 8790,
+    "venv": ".venv",
+    "script": "python/network/network_map_service.py",
+    "args": [],
+    "startup_timeout_ms": 30000,
+    "readiness_timeout_ms": 30000,
     "dependencies": []
   },
   {
@@ -188,5 +218,26 @@
     "startup_timeout_ms": 15000,
     "readiness_timeout_ms": 15000,
     "dependencies": []
+  },
+  {
+    "name": "HomeGraph",
+    "port": 8784,
+    "venv": ".venv",
+    "script": "python/domotique/homegraph_server.py",
+    "args": [],
+    "startup_timeout_ms": 30000,
+    "readiness_timeout_ms": 30000,
+    "dependencies": ["domotic", "networkmap"]
+  },
+  {
+    "name": "HaGuard",
+    "port": 8792,
+    "venv": ".venv",
+    "script": "python/domotique/ha_guard.py",
+    "args": ["--host", "127.0.0.1", "--port", "8792"],
+    "startup_timeout_ms": 15000,
+    "readiness_timeout_ms": 15000,
+    "dependencies": []
   }
 ]
+

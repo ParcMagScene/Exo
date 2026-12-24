@@ -24,6 +24,12 @@
 #include <cmath>
 #include <chrono>
 
+// Permet à QML de forcer le rafraîchissement de la liste des voix XTTS
+void TTSManager::refreshVoices()
+{
+    fetchAvailableVoices();
+}
+
 // ═══════════════════════════════════════════════════════
 //  RingPullDevice — QIODevice qui sert le PCM en mode PULL
 //  Qt appelle readData() quand IL le decide, basculement
@@ -224,7 +230,9 @@ void TTSFade::applyFadeOut(float *samples, int count)
 void TTSDSPProcessor::configure(int sampleRate)
 {
     m_sampleRate = sampleRate;
-    // XTTS v2 produces well-normalized audio — very light DSP
+    // XTTS-v2 (Coqui) sort deja normalise float32 [-1,1] -- DSP bypasse
+    // pour engine "xtts" (cf. VoicePipeline::setDSPEnabled). Configuration
+    // conservee pour les eventuels backends futurs.
     m_eq.configure(sampleRate, 3000.0f, 0.5f, 1.0f);  // subtle presence boost
     m_comp.configure(sampleRate, -20.0f, 1.4f, 15.0f, 100.0f); // gentle compression
     m_norm.setTargetDb(-16.0f);
@@ -509,7 +517,7 @@ void TTSWorker::init(const QString &pythonWsUrl)
 #endif
 
     // Create Qt TTS backend — DESACTIVE (patch anti-XTTS) : on n'enregistre
-    // plus le backend Qt SAPI dans la chaine. Orpheus est le seul backend
+    // plus le backend Qt SAPI dans la chaine. XTTS-v2 est le seul backend
     // autorise ; en cas d'echec, on log ERROR et on s'arrete (pas de
     // bascule vers une voix Windows degradee).
     m_qtBackend = new TTSBackendQt(this);
@@ -519,35 +527,17 @@ void TTSWorker::init(const QString &pythonWsUrl)
     // INTENTIONNEL : pas de m_backends.append(m_qtBackend)
     // INTENTIONNEL : pas de connect started/chunk/finished/error
 
-    qInfo() << "[TTS] Worker init:" << m_backends.size() << "backend(s) Orpheus actif(s) ; Qt SAPI desactive";
-    qInfo() << "[TTS] Backends actifs: Orpheus uniquement (XTTS desactive au niveau code)";
-}
-
-// Patch anti-XTTS : toute voix XTTS heritee (pierre/amelie/marie) est
-// remappee silencieusement vers la voix logique unique "orpheus". Le
-// serveur Python (services/orpheus/server_ws.py) se charge ensuite de
-// resoudre "orpheus" vers le token GGUF reel.
-static QString remapLegacyVoice(const QString &name)
-{
-    static const QSet<QString> kLegacy = { QStringLiteral("pierre"),
-                                           QStringLiteral("amelie"),
-                                           QStringLiteral("marie") };
-    const QString trimmed = name.trimmed().toLower();
-    if (kLegacy.contains(trimmed)) {
-        qInfo() << "[TTS] Voix legacy XTTS" << name << "-> remappee vers 'orpheus'";
-        return QStringLiteral("orpheus");
-    }
-    return name;
+    qInfo() << "[TTS] Worker init:" << m_backends.size() << "backend(s) XTTS-v2 actif(s) ; Qt SAPI desactive";
+    qInfo() << "[TTS] Backends actifs: XTTS-v2 (Coqui) uniquement";
 }
 
 void TTSWorker::setVoice(const QString &name)
 {
-    const QString safe = remapLegacyVoice(name);
     if (m_qtBackend)
-        m_qtBackend->setVoice(safe);
+        m_qtBackend->setVoice(name);
 #ifdef ENABLE_XTTS
     if (m_xttsBackend)
-        m_xttsBackend->setVoice(safe);
+        m_xttsBackend->setVoice(name);
 #endif
 }
 
@@ -588,12 +578,12 @@ void TTSWorker::processRequest(const TTSRequest &req)
     m_cancelled = false;
 
     // Iterate backends in priority order
-    // Patch anti-XTTS : on remappe le nom de classe historique TTSBackendXTTS -> TTSBackendOrpheus
-    // dans les logs (la classe C++ est conservée pour compatibilité ABI mais elle EST le client Orpheus).
+    // Note: la classe C++ TTSBackendXTTS est conservee pour compat ABI mais
+    // elle pilote desormais le serveur Python XTTS-v2 (services/xtts/server_ws.py).
     for (TTSBackend *backend : m_backends) {
         QString backendName = QString::fromLatin1(backend->metaObject()->className());
         if (backendName == QLatin1String("TTSBackendXTTS"))
-            backendName = QStringLiteral("TTSBackendOrpheus");
+            backendName = QStringLiteral("TTSBackendXTTS");
         if (!backend->isAvailable()) {
             qWarning() << "[TTS] Backend indisponible:" << backendName;
             continue;
@@ -1042,16 +1032,21 @@ void TTSManager::processQueue()
         m_pumpTimer->start();
 
     // 2026-05-04 FIX UNDERFLOW : prebuffer inter-phrases.
-    // Mesures terrain : ring residuel ~310 ms a la jonction vs Orpheus
+    // Mesures terrain (Orpheus historique) : ring residuel ~310 ms a la jonction
     // first-chunk ~350-360 ms => deficit 40-50 ms => underflow systematique.
     // Au chainage d'une phrase suivante, on injecte un coussin de silence
-    // dans le ring pour couvrir la latence du premier chunk Orpheus.
+    // dans le ring pour couvrir la latence du premier chunk TTS (XTTS-v2 TTFC
+    // mesure ~200-400 ms GPU ; pad 1200 ms reste large pour Orpheus legacy).
     // 150 ms de pad => marge totale ~460 ms vs 360 ms requis (>100 ms safety).
     // Inaudible a la jonction (deja un naturel ~30 ms entre phrases).
     if (m_useRtAudioSink && m_rtSink && m_rtSink->isRunning()) {
         const int bps = std::max(1, outputBytesPerSecond());
         const int padMs = qEnvironmentVariableIntValue("EXO_TTS_INTERPHRASE_PAD_MS");
-        const int effectiveMs = (padMs >= 0 && padMs <= 1000) ? padMs : 150;
+        // 2026-05-17 : clamp eleve a 3000 ms (Orpheus legacy RTF 0.8x ;
+        // XTTS-v2 RTF ~0.2-0.3 GPU => valeur reste safe / over-provisioned)
+        // => deficit cumule = (1 - RTF) * duree_phrase. Pour phrase 8s a RTF 0.85
+        // => deficit ~1.2s. Pad >= deficit max attendu evite les coupures.
+        const int effectiveMs = (padMs >= 0 && padMs <= 3000) ? padMs : 150;
         if (effectiveMs > 0) {
             const int padBytes = (bps * effectiveMs) / 1000;
             // Aligne sur frame size (channels * 2 bytes)
@@ -1065,7 +1060,7 @@ void TTSManager::processQueue()
                     const int written = m_ringBuffer.write(QByteArray(alignedBytes, 0).constData(), alignedBytes);
                     hVoice() << "[Audio] inter-phrase pad" << written << "bytes ("
                              << (written * 1000 / bps) << "ms) ring=" << ringAvail
-                             << "bytes -- absorbe latence Orpheus first-chunk";
+                             << "bytes -- absorbe latence TTS first-chunk";
                 }
             }
         }
@@ -1408,18 +1403,20 @@ void TTSManager::ensureSinkReady()
         return;
     }
     if (!m_rtSink) m_rtSink = std::make_unique<TTSAudioSinkRtAudio>();
-    // 1920 frames @ 48 kHz = 40 ms par callback. WASAPI shared mode Realtek
-    // tient mieux 40 ms que 20 ms : un wakeup OS rate (sched, GC, autre
-    // process) ne provoque plus immediatement un underflow car on a 40 ms
-    // de marge entre 2 callbacks au lieu de 20 ms. Trade-off : +20 ms de
-    // latence audio device, negligeable face au prebuffer 1100 ms.
+    // 3840 frames @ 48 kHz = 80 ms par callback (etait 1920 = 40 ms).
+    // CORRECTION 2026-05-17 : avec drain stereo 192k B/s, un spike du
+    // resampler EXO 24->48+upmix > 40 ms vide instantanement le ring entre
+    // 2 callbacks (~7 underflows/s observes). Buffer 80 ms double la marge
+    // d'absorption des spikes ponctuels (typique 30-60 ms en WASAPI shared).
+    // Trade-off : +40 ms de latence audio device, negligeable face au
+    // prebuffer 1100 ms et au pad inter-phrase 400 ms.
     const std::string devNameSubstr = m_outputDevicePreference.trimmed().isEmpty()
         ? std::string()
         : m_outputDevicePreference.trimmed().toStdString();
     if (m_rtSink->open(m_deviceFormat.sampleRate(),
                        m_deviceFormat.channelCount(),
                        &m_ringBuffer,
-                       1920,
+                       3840,
                        devNameSubstr)) {
         m_useRtAudioSink = true;
         // QAudioSink reste cree mais ne sera pas alimente. On le passe en
@@ -1621,7 +1618,7 @@ void TTSManager::feedRingBuffer(const QByteArray &pcm)
 
 #ifdef ENABLE_RTAUDIO
     // Staging anti-craquements pour RtAudio : accumuler ~1100 ms avant de
-    // flush + demarrer. Orpheus a un RTF total ~1.23 mais une fois la
+    // flush + demarrer. XTTS-v2 a un RTF GPU ~0.2-0.3 (Orpheus legacy ~1.23).
     // marge de demarrage consommee, le steady-state est ~1.13 par chunk
     // (pauses KV cache / GC llama.cpp). 1100 ms de coussin absorbe les
     // pics jusqu'a ~700 ms, ce qui couvre les phrases longues (>10 s) sans
@@ -1629,14 +1626,15 @@ void TTSManager::feedRingBuffer(const QByteArray &pcm)
     if (m_useRtAudioSink && m_rtNeedsPrebuf) {
         m_rtPrebufStage.append(pcm);
         const int bps = outputBytesPerSecond();
-        // Orpheus RTF mesure ~1.22 sur phrases >5s (genere a 0.82x realtime).
+        // XTTS-v2 RTF mesure ~0.20-0.30 GPU (Orpheus legacy ~1.22 a 0.82x realtime).
         // Le ring se vide donc ~180 ms par seconde de speech : un prebuf de
         // 1800 ms couvre ~10 s de phrase sans craquements (cas typique).
         // Au-dela, des micro-coupures resteront possibles sauf a accelerer
         // le moteur (rate plus eleve, GGUF Q4, n_threads++, draft model).
         // AUDIT AUDIO 2026-05-04 : prebuf reduit a 600 ms (defaut) pour gagner
         // ~1200 ms de latence percue tout en restant au-dessus du pire jitter
-        // Orpheus observe (~400 ms). Le warmup pad WASAPI + le silence-fill
+        // XTTS-v2 first-chunk observe ~200-400ms GPU (Orpheus legacy ~400ms).
+        // Le warmup pad WASAPI + le silence-fill
         // anti-click cote sink couvrent les micro-dips. Override possible via
         // EXO_TTS_PREBUF_MS (range 100..5000).
         static const int s_prebufMs = []() {
@@ -1653,7 +1651,7 @@ void TTSManager::feedRingBuffer(const QByteArray &pcm)
 
     // AUDIT AUDIO 2026-05-04 : ecrire le ring par sous-blocs ~80 ms pour
     // matcher la cadence du callback RtAudio (40 ms) et eviter qu'un gros
-    // chunk Orpheus (>200 ms) bloque le writer une fraction de seconde en
+    // chunk TTS (>200 ms) bloque le writer une fraction de seconde en
     // creant un vide cote reader -> jitter spike artificiel.
     const int bpsCap = std::max(1, outputBytesPerSecond());
     const int subBlockBytes = std::max(2, (bpsCap * 80) / 1000);
@@ -1954,17 +1952,9 @@ void TTSManager::fetchAvailableVoices()
                 if (!id.isEmpty() && !voices.contains(id))
                     voices << id;
             }
-            // Patch anti-XTTS : on ne laisse passer que la voix logique
-            // "orpheus". Toute autre voix (pierre/amelie/marie, restes de
-            // XTTS) est filtree pour ne jamais apparaitre dans la GUI.
-            QStringList filtered;
-            for (const QString &v : voices) {
-                if (v.compare(QStringLiteral("orpheus"), Qt::CaseInsensitive) == 0)
-                    filtered << QStringLiteral("orpheus");
-            }
-            if (filtered.isEmpty())
-                filtered << QStringLiteral("orpheus");
-            voices = filtered;
+            // Injecte toutes les voix XTTS exposées par le serveur
+            if (voices.isEmpty())
+                voices << QStringLiteral("xtts");
             if (voices != m_ttsVoices) {
                 m_ttsVoices = voices;
                 emit ttsVoicesChanged();
@@ -1984,7 +1974,7 @@ void TTSManager::fetchAvailableVoices()
     });
 
     // Timeout: keep the connection open long enough to survive model loading
-    // (Orpheus 3B FR GGUF can take up to ~3 min on first cold start).
+    // (XTTS-v2 1er run : download modele ~1.8 GB + CUDA warmup peut prendre 2-3 min).
     QTimer::singleShot(300000, ws, [this, ws]() {
         if (ws->state() == QAbstractSocket::ConnectedState)
             ws->close();

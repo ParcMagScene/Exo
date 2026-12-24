@@ -119,32 +119,6 @@ async def synth_ws_async(url: str, text: str, voice: Optional[str], timeout: flo
                     obj = json.loads(msg)
                 except Exception:
                     print(f"[WS] msg texte non-JSON ignore : {msg[:120]!r}")
-                    continue
-                ev = obj.get("type") or obj.get("event")
-                if ev in ("start", "info", "ready"):
-                    sr = obj.get("sample_rate")
-                    if sr:
-                        sample_rate = int(sr)
-                    print(f"[WS] {ev} sample_rate={sample_rate} voice={obj.get('voice')}")
-                elif ev in ("end", "done", "finished"):
-                    print(f"[WS] done elapsed={time.time()-t0:.2f}s "
-                          f"chunks={len(pcm_chunks)} bytes={sum(len(c) for c in pcm_chunks)}")
-                    break
-                elif ev == "error":
-                    raise RuntimeError(f"WS error : {obj}")
-                else:
-                    print(f"[WS] event={ev} obj={obj}")
-        pcm = b"".join(pcm_chunks)
-
-    # Encapsule le PCM brut dans un WAV mono 16-bit
-    return pcm_to_wav(pcm, sample_rate=sample_rate, channels=1, sample_width=2)
-
-
-def synth_ws(url: str, text: str, voice: Optional[str], timeout: float) -> bytes:
-    return asyncio.run(synth_ws_async(url, text, voice, timeout))
-
-
-def pcm_to_wav(pcm: bytes, sample_rate: int, channels: int, sample_width: int) -> bytes:
     import io
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
