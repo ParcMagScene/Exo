@@ -302,6 +302,7 @@ class CameraService:
         self._last_cameras: list[dict] = []
         self._last_error = ""
         self._events_cache: tuple[float, list[dict]] | None = None
+        self._events_task: asyncio.Task | None = None
         self._recorders: dict[str, dict] = {}
         # Proxy local MPEG-TS pour la lecture directe (WebSocket/Video QML).
         raw_port = (stream_port if stream_port is not None
@@ -585,7 +586,7 @@ class CameraService:
         return cloud
 
     async def list_cameras(self) -> tuple[list[dict], str]:
-        network = await self._network_cameras()
+        network_task = asyncio.create_task(self._network_cameras())
         cloud: list[dict] = []
         error = ""
         if self.configured:
@@ -596,6 +597,7 @@ class CameraService:
             except Exception as exc:
                 error = f"Compte EZVIZ indisponible : {exc}"
                 log.warning("Inventaire EZVIZ : %s", exc)
+        network = await network_task
         cameras = self._merge_network(cloud, network)
         for cam in cameras:
             key = _camera_key(str(cam.get("serial") or ""),
@@ -668,8 +670,10 @@ class CameraService:
                             started = True
 
                     try:
+                        # Envoie les en-tetes tout de suite : le lecteur attend
+                        # les premieres donnees cloud sans perdre la connexion.
+                        start_headers()
                         if initial:
-                            start_headers()
                             handler.wfile.write(initial)
                             handler.wfile.flush()
                         while True:
@@ -943,6 +947,8 @@ class CameraService:
             raise ServiceError("Camera sans numero de serie EZVIZ")
         channel = _channel_value(channel)
         port = self._ensure_stream_proxy()
+        # Attend les premieres donnees : FFmpeg/Qt abandonne si l'en-tete
+        # HTTP n'arrive pas avec le debut du flux.
         session = self._get_or_start_stream_session(
             serial, channel=channel, allow_closed=False)
         session.wait_ready(20.0)
@@ -1249,14 +1255,9 @@ class CameraService:
         events.sort(key=lambda e: e.get("ts") or 0, reverse=True)
         return events[:20]
 
-    async def get_events(self, force: bool = False) -> list[dict]:
-        if not self.configured:
-            return []
+    async def _fetch_events(self) -> list[dict]:
         if not self._last_cameras:
             await self.list_cameras()
-        now = time.monotonic()
-        if not force and self._events_cache and now - self._events_cache[0] < EVENTS_TTL_S:
-            return self._events_cache[1]
         try:
             events = await asyncio.to_thread(self._events_sync)
         except ServiceError:
@@ -1264,14 +1265,44 @@ class CameraService:
         except Exception as exc:
             log.warning("Evenements EZVIZ : %s", exc)
             return []
-        self._events_cache = (now, events)
+        self._events_cache = (time.monotonic(), events)
         return events
+
+    def _refresh_events_background(self) -> None:
+        """Relit les evenements sans bloquer l'affichage de l'etat."""
+        if self._events_task is not None and not self._events_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._events_task = loop.create_task(self._fetch_events())
+
+    async def get_events(self, force: bool = False) -> list[dict]:
+        if not self.configured:
+            return []
+        now = time.monotonic()
+        if not force and self._events_cache and now - self._events_cache[0] < EVENTS_TTL_S:
+            return self._events_cache[1]
+        if not force and self._events_cache:
+            self._refresh_events_background()
+            return self._events_cache[1]
+        return await self._fetch_events()
 
     # ── Etat complet pour la GUI ────────────────────
 
     async def get_state(self) -> dict:
         cameras, error = await self.list_cameras()
-        events = await self.get_events() if (self.configured and not error) else []
+        if self.configured and not error:
+            if self._events_cache:
+                events = self._events_cache[1]
+                if time.monotonic() - self._events_cache[0] >= EVENTS_TTL_S:
+                    self._refresh_events_background()
+            else:
+                events = []
+                self._refresh_events_background()
+        else:
+            events = []
         return {
             "configured": self.configured,
             "error": error,
@@ -1394,9 +1425,23 @@ class CameraService:
 
 
 async def handle_client(ws, svc: CameraService) -> None:
-    await ws.send(json.dumps({
-        "type": "ready", "service": "camera", "version": "v3"
-    }))
+    send_lock = asyncio.Lock()
+    tasks: set[asyncio.Task] = set()
+
+    async def send(payload: dict) -> None:
+        async with send_lock:
+            await ws.send(json.dumps(payload))
+
+    async def run(action: str, params: dict, req_id: object) -> None:
+        reply = await svc.dispatch(action, params)
+        if req_id is not None:
+            reply["id"] = req_id
+        try:
+            await send(reply)
+        except websockets.exceptions.ConnectionClosed:
+            pass
+
+    await send({"type": "ready", "service": "camera", "version": "v3"})
     try:
         async for raw in ws:
             if not isinstance(raw, str):
@@ -1409,15 +1454,27 @@ async def handle_client(ws, svc: CameraService) -> None:
             action = str(msg.get("action") or msg.get("type") or "")
             params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             if action == "ping":
-                await ws.send(json.dumps({"type": "pong", "ok": True, "data": {"pong": True}}))
+                await send({"type": "pong", "ok": True, "data": {"pong": True}})
                 continue
-            reply = await svc.dispatch(action, params)
-            await ws.send(json.dumps(reply))
-
+            req_id = msg.get("id")
+            if req_id is None:
+                # Clients sans identifiant (HomeGraph) : ordre garanti.
+                reply = await svc.dispatch(action, params)
+                await send(reply)
+                continue
+            # Client GUI : actions concurrentes (un flux long ne bloque plus
+            # les commandes PTZ ou les rafraichissements).
+            task = asyncio.create_task(run(action, params, req_id))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
     except websockets.exceptions.ConnectionClosed:
         pass
     except Exception as e:
         log.error("Handler error: %s", e)
+    finally:
+        for task in list(tasks):
+            task.cancel()
+        tasks.clear()
 
 
 async def main() -> None:

@@ -249,11 +249,14 @@ void AssistantToolDispatcher::requestCamera(const QString &action,
         return;
     }
 
-    m_pendingToolCalls.insert(QStringLiteral("camera"), guiId);
+    m_pendingStartTimes.insert(guiId, QDateTime::currentMSecsSinceEpoch());
+    MetricsManager::instance()->increment(QStringLiteral("tool.calls.camera"));
 
     QJsonObject request;
     request[QStringLiteral("action")] = action;
     request[QStringLiteral("params")] = params;
+    // Identifiant par requete : plusieurs actions camera peuvent coexister.
+    request[QStringLiteral("id")] = guiId;
     const QByteArray label = QByteArrayLiteral("camera/") + action.toUtf8();
     exo::safeio::wsSafeSend(ws,
         QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)),
@@ -262,8 +265,7 @@ void AssistantToolDispatcher::requestCamera(const QString &action,
     QTimer::singleShot(CAMERA_TIMEOUT_MS, this, [this, guiId, action]() {
         if (m_guiToolCalls.remove(guiId)) {
             m_guiCallKinds.remove(guiId);
-            if (m_pendingToolCalls.value(QStringLiteral("camera")) == guiId)
-                m_pendingToolCalls.remove(QStringLiteral("camera"));
+            m_pendingStartTimes.remove(guiId);
             QJsonObject err;
             err[QStringLiteral("status")] = QStringLiteral("error");
             err[QStringLiteral("message")] = QStringLiteral("Timeout service camera");
@@ -708,16 +710,25 @@ void AssistantToolDispatcher::onToolServiceMessage(const QString &service,
         return;
     }
 
-    QString toolUseId = m_pendingToolCalls.value(service);
-    if (toolUseId.isEmpty()) {
-        hAssistant() << "Message outil reçu sans requête en attente :" << service;
-        return;
+    QString toolUseId;
+    if (service == QLatin1String("camera")) {
+        toolUseId = msg.value(QStringLiteral("id")).toString();
+        if (toolUseId.isEmpty() || !m_guiToolCalls.contains(toolUseId)) {
+            hAssistant() << "Reponse camera ignoree (requete expiree)";
+            return;
+        }
+    } else {
+        toolUseId = m_pendingToolCalls.value(service);
+        if (toolUseId.isEmpty()) {
+            hAssistant() << "Message outil reçu sans requête en attente :" << service;
+            return;
+        }
+        m_pendingToolCalls.remove(service);
     }
 
-    m_pendingToolCalls.remove(service);
-
     // Audit P3.4 : enregistrer durée réponse + statut succès/échec
-    const qint64 startMs = m_pendingStartTimes.take(service);
+    const QString startKey = (service == QLatin1String("camera")) ? toolUseId : service;
+    const qint64 startMs = m_pendingStartTimes.take(startKey);
     if (startMs > 0) {
         const qint64 durationMs = QDateTime::currentMSecsSinceEpoch() - startMs;
         MetricsManager::instance()->recordValue(

@@ -22,7 +22,9 @@ Item {
     property bool armed: false
     property string statusMessage: ""
     property bool statusIsError: false
-    property bool busy: false
+    property bool refreshing: false
+    property bool streamLoading: false
+    property real videoHeight: 340
 
     // ── État local de la page ──
     property string selectedId: ""
@@ -80,15 +82,23 @@ Item {
     }
 
     function refresh() {
-        if (root.busy)
+        if (root.refreshing)
             return
-        root.busy = true
+        root.refreshing = true
         root.cameraRequested("state", {})
+    }
+
+    function openLive() {
+        if (root.streamLoading)
+            return
+        root.streamLoading = true
+        root.setStatus("Ouverture du direct…", false)
+        root.sendToSelected("get_stream_url", { quality: 2 })
     }
 
     function startLiveFor(cam) {
         if (cam && root.canCommand(cam) && root.streamUrl === "")
-            root.sendToSelected("get_stream_url", { quality: 2 })
+            root.openLive()
     }
 
     function selectCamera(cam) {
@@ -98,6 +108,7 @@ Item {
             root.selectedId = cam.id
             root.snapshotImage = ""
             root.streamUrl = ""
+            root.streamLoading = false
             root.pendingPtzStop = ""
         }
         root.startLiveFor(cam)
@@ -136,7 +147,6 @@ Item {
         var p = params || {}
         p.serial = cam.serial
         p.channel = root.cameraChannel(cam)
-        root.busy = true
         root.cameraRequested(action, p)
     }
 
@@ -191,13 +201,17 @@ Item {
         if (!result)
             return
         var action = result.action || ""
-        root.busy = false
         if (result.status === "error") {
             root.pendingPtzStop = ""
+            if (action === "state")
+                root.refreshing = false
+            if (action === "get_stream_url")
+                root.streamLoading = false
             root.setStatus(result.message || "Erreur caméra", true)
             return
         }
         if (action === "state") {
+            root.refreshing = false
             root.applyState(result)
             if (!result.error)
                 root.setStatus("", false)
@@ -218,6 +232,7 @@ Item {
         }
         if (action === "get_stream_url") {
             root.snapshotImage = ""
+            root.streamLoading = false
             root.streamUrl = result.url || ""
             root.setStatus(root.streamUrl !== "" ? "Lecture du direct" : "Flux direct indisponible",
                            root.streamUrl === "")
@@ -225,14 +240,12 @@ Item {
         }
         if (action === "record_start") {
             root.setStatus("Enregistrement lancé : " + (result.name || ""), false)
-            root.busy = true
-            root.cameraRequested("state", {})
+            root.refresh()
             return
         }
         if (action === "record_stop") {
             root.setStatus("Arrêt de l'enregistrement demandé", false)
-            root.busy = true
-            root.cameraRequested("state", {})
+            root.refresh()
             return
         }
         if (action === "get_events") {
@@ -249,8 +262,7 @@ Item {
             return
         }
         if (action === "set_switch" || action === "set_defence" || action === "delete_recording") {
-            root.busy = true
-            root.cameraRequested("state", {})
+            root.refresh()
             return
         }
     }
@@ -259,19 +271,18 @@ Item {
         id: refreshTimer
         interval: 30000
         repeat: true
-        running: root.visible && !root.busy
+        running: root.visible && !root.refreshing
         onTriggered: root.refresh()
     }
 
     Timer {
         id: ptzStopTimer
-        interval: 400
+        interval: 250
         property string command: ""
         property string serial: ""
         property int channel: 1
         onTriggered: {
             if (serial !== "") {
-                root.busy = true
                 root.cameraRequested("ptz", { serial: serial, channel: channel,
                                              command: command, action: "STOP" })
             }
@@ -284,7 +295,6 @@ Item {
         property string serial: ""
         onTriggered: {
             if (serial !== "") {
-                root.busy = true
                 root.cameraRequested("set_switch", { serial: serial, switch: "siren", enabled: false })
             }
         }
@@ -333,7 +343,7 @@ Item {
 
             CamBtn {
                 label: "Actualiser"
-                enabled: !root.busy
+                enabled: !root.refreshing
                 onClicked: root.refresh()
             }
 
@@ -341,11 +351,8 @@ Item {
                 label: root.armed ? "Désarmer la surveillance" : "Armer la surveillance"
                 baseColor: root.armed ? Theme.errorDim : Theme.accent
                 labelColor: "#FFFFFF"
-                enabled: root.ezvizConfigured && !root.busy
-                onClicked: {
-                    root.busy = true
-                    root.cameraRequested("set_surveillance", { armed: !root.armed })
-                }
+                enabled: root.ezvizConfigured
+                onClicked: root.cameraRequested("set_surveillance", { armed: !root.armed })
             }
         }
 
@@ -471,6 +478,7 @@ Item {
 
             // ── Détail caméra ──
             ColumnLayout {
+                id: detailColumn
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: Theme.spacing8
@@ -478,7 +486,8 @@ Item {
                 // Zone vidéo / photo
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 340
+                    Layout.preferredHeight: root.videoHeight
+                    Layout.minimumHeight: 160
                     color: "#000000"
                     radius: Theme.radius8
                     border.width: 1
@@ -516,7 +525,8 @@ Item {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: root.selectedCamera
-                                  ? "Choisis « Direct » pour le flux ou « Photo » pour un instantané"
+                                  ? (root.streamLoading ? "Ouverture du direct…"
+                                     : "Choisis « Direct » pour le flux ou « Photo » pour un instantané")
                                   : "Sélectionne une caméra"
                             font.pixelSize: Theme.fontSmall
                             color: Theme.textSecondary
@@ -531,6 +541,47 @@ Item {
                         text: "Flux : " + player.errorString
                         font.pixelSize: Theme.fontXS
                         color: Theme.error
+                    }
+                }
+
+                // Poignée de redimensionnement de la vue (glisser vertical).
+                Rectangle {
+                    id: videoResizeHandle
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 10
+                    radius: 3
+                    color: handleMouse.containsMouse || handleMouse.pressed
+                           ? Theme.accentActive : Theme.bgSecondary
+                    border.width: 1
+                    border.color: Theme.border
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 56
+                        height: 3
+                        radius: 1.5
+                        color: Theme.textMuted
+                    }
+
+                    MouseArea {
+                        id: handleMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.SizeVerCursor
+                        property real startY: 0
+                        property real startHeight: 0
+                        onPressed: function(mouse) {
+                            startY = mapToItem(root, mouse.x, mouse.y).y
+                            startHeight = root.videoHeight
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!pressed)
+                                return
+                            var dy = mapToItem(root, mouse.x, mouse.y).y - startY
+                            var maxHeight = Math.max(220, detailColumn.height - 300)
+                            root.videoHeight = Math.max(160, Math.min(maxHeight, startHeight + dy))
+                        }
+                        onDoubleClicked: root.videoHeight = 340
                     }
                 }
 
@@ -569,26 +620,30 @@ Item {
                     CamBtn {
                         label: root.streamUrl !== "" ? "Arrêter le direct" : "Direct"
                         baseColor: root.streamUrl !== "" ? Theme.accentActive : Theme.bgElevated
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: {
                             if (root.streamUrl !== "") {
                                 root.streamUrl = ""
+                                root.streamLoading = false
                                 root.setStatus("Direct arrêté", false)
                             } else {
-                                root.sendToSelected("get_stream_url", { quality: 2 })
+                                root.openLive()
                             }
                         }
                     }
                     CamBtn {
                         label: "Photo"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
-                        onClicked: root.sendToSelected("get_snapshot", {})
+                        enabled: root.canCommand(root.selectedCamera)
+                        onClicked: {
+                            root.setStatus("Photo en cours…", false)
+                            root.sendToSelected("get_snapshot", {})
+                        }
                     }
                     CamBtn {
                         label: root.isRecordingSelected() ? "Stop enregistrement" : "Clip 30 s"
                         baseColor: root.isRecordingSelected() ? Theme.errorDim : Theme.bgElevated
                         labelColor: root.isRecordingSelected() ? "#FFFFFF" : Theme.textPrimary
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: {
                             if (root.isRecordingSelected()) {
                                 root.sendToSelected("record_stop", {})
@@ -614,28 +669,28 @@ Item {
                     CamBtn {
                         label: "Détection : " + (root.swOn("detection") ? "ON" : "OFF")
                         baseColor: root.swOn("detection") ? Theme.successDim : Theme.bgElevated
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.sendToSelected("set_switch",
                                                        { switch: "detection", enabled: !root.swOn("detection") })
                     }
                     CamBtn {
                         label: "Suivi : " + (root.swOn("tracking") ? "ON" : "OFF")
                         baseColor: root.swOn("tracking") ? Theme.successDim : Theme.bgElevated
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.sendToSelected("set_switch",
                                                        { switch: "tracking", enabled: !root.swOn("tracking") })
                     }
                     CamBtn {
                         label: "Audio caméra : " + (root.swOn("audio") ? "ON" : "OFF")
                         baseColor: root.swOn("audio") ? Theme.successDim : Theme.bgElevated
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.sendToSelected("set_switch",
                                                        { switch: "audio", enabled: !root.swOn("audio") })
                     }
                     CamBtn {
                         label: "Lumière : " + (root.swOn("light") ? "ON" : "OFF")
                         baseColor: root.swOn("light") ? Theme.successDim : Theme.bgElevated
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.sendToSelected("set_switch",
                                                        { switch: "light", enabled: !root.swOn("light") })
                     }
@@ -643,7 +698,7 @@ Item {
                         label: "Sirène 5 s"
                         baseColor: Theme.errorDim
                         labelColor: "#FFFFFF"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: {
                             sirenStopTimer.serial = root.selectedCamera.serial
                             sirenStopTimer.restart()
@@ -652,22 +707,22 @@ Item {
                     }
                     CamBtn {
                         label: "◀"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.ptzPulse("LEFT")
                     }
                     CamBtn {
                         label: "▲"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.ptzPulse("UP")
                     }
                     CamBtn {
                         label: "▼"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.ptzPulse("DOWN")
                     }
                     CamBtn {
                         label: "▶"
-                        enabled: root.canCommand(root.selectedCamera) && !root.busy
+                        enabled: root.canCommand(root.selectedCamera)
                         onClicked: root.ptzPulse("RIGHT")
                     }
                 }
@@ -723,7 +778,6 @@ Item {
                                     }
                                     CamBtn {
                                         label: "Lire"
-                                        enabled: !root.busy
                                         onClicked: {
                                             root.snapshotImage = ""
                                             root.streamUrl = modelData.url
@@ -734,9 +788,8 @@ Item {
                                         label: "Supprimer"
                                         baseColor: Theme.errorDim
                                         labelColor: "#FFFFFF"
-                                        enabled: !root.busy
+                                        enabled: !root.refreshing
                                         onClicked: {
-                                            root.busy = true
                                             root.cameraRequested("delete_recording", { name: modelData.name })
                                         }
                                     }
