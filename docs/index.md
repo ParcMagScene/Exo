@@ -31,6 +31,7 @@ Voir aussi : [README.md](../README.md) (racine), [PROMPT_MAITRE.md](../PROMPT_MA
 - [architecture/api-v1-tests.md](architecture/api-v1-tests.md) — Cahier de tests de l'API de pilotage EXO (v1) et de l'interface web
 - [architecture/api-v1-tickets.md](architecture/api-v1-tickets.md) — Découpage en tickets de l'API de pilotage EXO (v1) et de l'interface web
 - [architecture/api-hal9000.md](architecture/api-hal9000.md) — Fiche machine HAL9000 (OS, Qt 6.9, ports, disques, carte vidéo, réseau)
+- [architecture/api-exploitation.md](architecture/api-exploitation.md) — Exploitation de l'API EXO v1 : tâche Windows EXO, proxy TLS local Caddy, résolution de exo.hal9000.local
 - [architecture/api-v1-plan.md](architecture/api-v1-plan.md) — Plan consolidé de l'API de pilotage EXO (v1) et de l'interface web
 - [implementation/](implementation/) — Guides d''implémentation
 - [troubleshooting/](troubleshooting/) — Résolution d''incidents

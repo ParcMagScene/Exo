@@ -237,6 +237,8 @@ void TestApiMediaGateway::fichiersDeploiementValides()
     QVERIFY(yaml.contains(QStringLiteral("listen: \"127.0.0.1:1984\"")));
     QVERIFY(yaml.contains(QStringLiteral("listen: \"127.0.0.1:8554\"")));
     QVERIFY(yaml.contains(QStringLiteral("listen: \":8555\"")));
+    QVERIFY(yaml.contains(QStringLiteral("ice_servers: []")));
+    QVERIFY(!yaml.contains(QStringLiteral("stun:")));
     QVERIFY(yaml.trimmed().endsWith(QStringLiteral("streams:")));
     QVERIFY(!yaml.contains(QStringLiteral("streams: {}")));
     QVERIFY(!yaml.contains(QStringLiteral("rtsp://")));

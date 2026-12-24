@@ -140,6 +140,10 @@ ApplicationWindow {
                 homePage.maisonPanel.scenarios = result.scenarios || []
                 homePage.reseauPanel.devices = devices
                 homePage.reseauPanel.rooms = rooms
+                homePage.floorPlanPanel.devices = devices
+                homePage.floorPlanPanel.rooms = rooms
+                floorPlanPage.devices = devices
+                floorPlanPage.rooms = rooms
             }
             // Seul le rafraîchissement lancé depuis la page Réseau termine son attente.
             if (mainWindow.reseauRefreshPending) {
@@ -337,7 +341,7 @@ ApplicationWindow {
                 console.log("[MainWindow] Navigation:", panelName, "→ index", index, "(mode:", isExpert ? "EXPERT" : "NORMAL", ")")
 
                 // Appels backend si nécessaire
-                if (panelName === "maison" || panelName === "reseau") {
+                if (panelName === "maison" || panelName === "reseau" || panelName === "floorplan") {
                     if (typeof assistantManager !== 'undefined')
                         assistantManager.requestHomeGraph()
                 }

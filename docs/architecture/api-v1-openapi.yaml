@@ -67,7 +67,9 @@ info:
     modification (`422 validation_failed`).
 
     Plan 2D : toute modification passe par `POST /api/v1/floorplan/commands`
-    avec `expectedVersion` (`202`), puis événements `floorplan.*`.
+    avec `expectedVersion` (`202`), puis événements `floorplan.*`. Chaque
+    commande réussie enregistre le plan sur disque (écriture atomique) avant
+    la réponse ; le plan est conservé après un redémarrage.
   contact:
     name: Projet EXO
   license:
@@ -1042,6 +1044,13 @@ paths:
         `GET /floorplan/{floor}`. La modification passe par les mêmes actions
         annulables que l'interface Qt. Toute version fausse donne `409
         version_conflict`.
+
+        Chaque commande réussie enregistre le plan sur disque de façon
+        atomique avant la réponse `202` : les modifications survivent à un
+        redémarrage du module API. Si l'enregistrement échoue, la réponse est
+        `500 internal_error` (message « Plan 2D non enregistré ») ; les
+        événements `floorplan.*` sont publiés, aucune commande n'est créée et
+        le fichier disque reste inchangé.
       operationId: createFloorplanCommand
       x-required-role: pilotage
       parameters:
@@ -1054,7 +1063,7 @@ paths:
               $ref: "#/components/schemas/FloorplanCommandRequest"
       responses:
         "202":
-          description: Commande acceptée
+          description: Commande acceptée ; le plan est enregistré sur disque
           content:
             application/json:
               schema:
@@ -1073,6 +1082,12 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          description: Plan non enregistré (`internal_error`), fichier disque inchangé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/v1/assistant/ask:
     post:
       tags: [Assistant]
@@ -2356,6 +2371,9 @@ components:
             $ref: "#/components/schemas/Role"
     Floorplan:
       type: object
+      description: >
+        Plan 2D d'un étage. Le plan est enregistré sur disque après chaque
+        commande 2D réussie et conservé après un redémarrage.
       required: [floorId, name, version, width, height, rooms, walls, items, updatedAt]
       properties:
         floorId:
@@ -2458,7 +2476,9 @@ components:
           type: string
         expectedVersion:
           type: string
-          description: Version lue dans Floorplan.version. Sinon `409 version_conflict`.
+          description: >
+            Version lue dans Floorplan.version. Sinon `409 version_conflict`.
+            Le plan modifié est enregistré sur disque.
     AssistantAskRequest:
       type: object
       required: [text]

@@ -1,30 +1,77 @@
 {
-  "layouts": [
-    {
-      "layoutId": "layout_accueil",
-      "name": "Écran par défaut",
-      "description": "Écran affiché quand aucun écran spécifique ne correspond.",
-      "device": "any",
-      "revision": 1,
-      "widgets": [
+    "layouts": [
         {
-          "id": "parler",
-          "type": "push_to_talk",
-          "label": "Parler"
+            "createdAt": "2026-12-23T00:00:00Z",
+            "description": "Écran affiché quand aucun écran spécifique ne correspond.",
+            "device": "any",
+            "isDefault": true,
+            "layoutId": "layout_accueil",
+            "locked": false,
+            "name": "Écran par défaut",
+            "revision": 1,
+            "updatedAt": "2026-12-23T00:00:00Z",
+            "widgets": [
+                {
+                    "id": "parler",
+                    "label": "Parler",
+                    "type": "push_to_talk"
+                },
+                {
+                    "allowFilterChange": true,
+                    "id": "appareils",
+                    "sort": "name",
+                    "source": "devices",
+                    "title": "Appareils",
+                    "type": "list_filter"
+                }
+            ]
         },
         {
-          "id": "appareils",
-          "type": "list_filter",
-          "title": "Appareils",
-          "source": "devices",
-          "allowFilterChange": true,
-          "sort": "name"
+            "createdAt": "2026-12-23T18:57:20Z",
+            "description": "Écran de la platine d’entrée",
+            "device": "any",
+            "isDefault": false,
+            "layoutId": "layout_platine_entree",
+            "locked": false,
+            "mode": "",
+            "name": "Platine entrée",
+            "revision": 2,
+            "role": "lecture",
+            "updatedAt": "2026-12-23T18:58:46Z",
+            "widgets": [
+                {
+                    "id": "bouton_1",
+                    "label": "Lampe salon",
+                    "requiresConfirmation": false,
+                    "size": "normal",
+                    "target": {
+                        "action": "toggle",
+                        "id": "salon-lampe-01",
+                        "kind": "device"
+                    },
+                    "type": "button_action"
+                },
+                {
+                    "floor": "0",
+                    "id": "plan_1",
+                    "onDeviceClick": "popup",
+                    "title": "Rez-de-chaussée",
+                    "type": "plan"
+                },
+                {
+                    "allowFilterChange": true,
+                    "id": "liste_1",
+                    "sort": "name",
+                    "source": "devices",
+                    "title": "Appareils",
+                    "type": "list_filter"
+                },
+                {
+                    "id": "parler_1",
+                    "label": "Parler",
+                    "type": "push_to_talk"
+                }
+            ]
         }
-      ],
-      "isDefault": true,
-      "locked": false,
-      "createdAt": "2026-12-23T00:00:00Z",
-      "updatedAt": "2026-12-23T00:00:00Z"
-    }
-  ]
+    ]
 }

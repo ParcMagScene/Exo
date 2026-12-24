@@ -409,6 +409,14 @@ du service `Tailscale` ; `tailscale status --json` pour l'état détaillé.
 | API 8642 en écoute sur `127.0.0.1` seulement | OK |
 | Premier jeton d'administration créé avec `tools/api/create_admin_token.py` et chargé par l'API (`GET /api/v1/tokens` → 200) | OK |
 | Appairage de bout en bout via `https://hal9000.tail8691de.ts.net` : code, jeton `mobile` rôle `lecture`, essai `/api/v1/info`, révocation du jeton de test | OK |
+| Accès distant depuis un smartphone et un Mac mini via Tailscale + racine Caddy + appairage (interface EXO) | OK |
 | Clé Tailscale : expiration désactivée | à faire dans la console Tailscale |
-| Accès depuis un téléphone en 4G/5G avec Tailscale + racine Caddy + appairage | à vérifier (campagne T-49) |
 | Aucune redirection de port sur la box (SC-07) | à vérifier sur la box et depuis le réseau mobile |
+
+Points restants pour clôturer T-48 :
+- Désactiver l'expiration de la clé Tailscale de HAL9000 dans la console
+  Tailscale (`https://console.tailscale.com/admin/machines`, Machine HAL9000,
+  « Disable key expiry »).
+- Contrôler la box (192.168.1.1) : aucune redirection de port ni DMZ vers
+  HAL9000 (`SC-07`). Vérifier aussi depuis le réseau mobile, sans Tailscale,
+  qu'aucun port de HAL9000 ne répond.

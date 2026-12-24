@@ -66,7 +66,7 @@
     },
     {
       "id": "CM-14",
-      "description": "Déplacer un appareil du plan par commande versionnée.",
+      "description": "Déplacer un appareil du plan par commande versionnée ; le plan modifié est enregistré sur disque et conservé après un redémarrage.",
       "request": {
         "method": "POST",
         "path": "/api/v1/floorplan/commands",
@@ -106,6 +106,112 @@
           "target": "floorplan:0",
           "action": "updateItem",
           "createdAt": "2026-12-21T08:32:00Z"
+        }
+      }
+    },
+    {
+      "id": "EX-GET-FLOORPLAN-APRES-REDEMARRAGE",
+      "description": "Relire le plan après un redémarrage du module API : la modification enregistrée sur disque est toujours là.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/floorplan/{floor}",
+        "pathParams": {
+          "floor": "0"
+        },
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "floorId": "0",
+          "name": "Rez-de-chaussée",
+          "version": "v1-20261222",
+          "width": 12.5,
+          "height": 8.0,
+          "updatedAt": "2026-12-22T08:30:00Z",
+          "rooms": [
+            {"roomId": "salon", "name": "Salon", "x": 0, "y": 0, "width": 6, "height": 5},
+            {"roomId": "cuisine", "name": "Cuisine", "x": 6, "y": 0, "width": 6.5, "height": 3}
+          ],
+          "walls": [
+            {"id": "wall-salon-nord", "x1": 0, "y1": 0, "x2": 6, "y2": 0, "thickness": 0.2}
+          ],
+          "items": [
+            {
+              "id": "item-lampe-salon",
+              "type": "device",
+              "name": "Lampe salon",
+              "x": 2.4,
+              "y": 3.2,
+              "width": 0.6,
+              "height": 0.6,
+              "rotation": 0,
+              "roomId": "salon",
+              "deviceId": "salon-lampe-01",
+              "icon": "bulb"
+            },
+            {
+              "id": "item-canape",
+              "type": "furniture",
+              "name": "Canapé",
+              "x": 1,
+              "y": 4,
+              "width": 2,
+              "height": 0.9,
+              "rotation": 0,
+              "roomId": "salon"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "EX-PLAN-NON-ENREGISTRE",
+      "description": "Échec d'enregistrement du plan après une commande 2D : 500 internal_error, aucune commande créée et fichier disque inchangé.",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/floorplan/commands",
+        "headers": {
+          "Authorization": "Bearer exo_exemple_jeton",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "fp-cle-0002"
+        },
+        "body": {
+          "command": "updateItem",
+          "floor": "0",
+          "itemId": "item-lampe-salon",
+          "item": {
+            "id": "item-lampe-salon",
+            "type": "device",
+            "name": "Lampe salon",
+            "x": 2.4,
+            "y": 3.2,
+            "width": 0.6,
+            "height": 0.6,
+            "rotation": 0,
+            "roomId": "salon",
+            "deviceId": "salon-lampe-01",
+            "icon": "bulb"
+          },
+          "expectedVersion": "v7-20261221"
+        }
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "internal_error",
+            "message": "Plan 2D non enregistré"
+          },
+          "requestId": "req_01J9Z6F2"
         }
       }
     },
