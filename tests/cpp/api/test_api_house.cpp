@@ -604,6 +604,12 @@ void TestApiHouse::testRoutesLecture()
     QCOMPARE(filteredTotal(QStringLiteral("q=prise")), 1);
     QCOMPARE(filteredTotal(QStringLiteral("room=salon&type=shutter")), 1);
 
+    // Paramètres encodés : %XX, espace en '+' et espace en %20 décodés.
+    QCOMPARE(filteredTotal(QStringLiteral("room=sal%6Fn")), 3);
+    for (const QString &space : { QStringLiteral("+"), QStringLiteral("%20") })
+        QCOMPARE(filteredTotal(QStringLiteral("q=Prise") + space + QStringLiteral("cuisine")),
+                 1);
+
     // Pagination.
     const HttpResult page1 = httpRequest(
         server.port, QByteArrayLiteral("GET"),

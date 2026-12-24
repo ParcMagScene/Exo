@@ -1028,6 +1028,13 @@ void TestApiLayouts::testUI03ResolutionEcran()
     QCOMPARE(resolved.json.value(QStringLiteral("name")).toString(),
              QStringLiteral("Platine entrée"));
 
+    // Paramètre layoutId encodé (%XX) : décodé avant la recherche.
+    const HttpResult encodedLayoutId =
+        server.get(QStringLiteral("/api/v1/ui/layout?layoutId=%6C") + panelId.mid(1),
+                   server.pilotageToken);
+    QCOMPARE(encodedLayoutId.status, 200);
+    QCOMPARE(encodedLayoutId.json.value(QStringLiteral("layoutId")).toString(), panelId);
+
     // Résolution progressive : mode seul, rôle, rôle + mode, appareil,
     // appareil + rôle, appareil + rôle + mode.
     const HttpResult modeOnly = create(QStringLiteral("Mode nuit"), QStringLiteral("any"),
@@ -1082,6 +1089,23 @@ void TestApiLayouts::testUI03ResolutionEcran()
     current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=nuit"),
                          server.lectureToken);
     QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), deviceRoleModeId);
+
+    // Paramètres device (%XX) et mode (espace en '+' puis en %20) : décodés
+    // avant résolution.
+    const HttpResult calmMode = create(QStringLiteral("Bureau nuit calme"),
+                                       QStringLiteral("desktop"),
+                                       QStringLiteral("lecture"),
+                                       QStringLiteral("nuit calme"));
+    QCOMPARE(calmMode.status, 201);
+    const QString calmModeId = calmMode.json.value(QStringLiteral("layoutId")).toString();
+    for (const QString &modeQuery : { QStringLiteral("nuit+calme"),
+                                      QStringLiteral("nuit%20calme") }) {
+        current = server.get(
+            QStringLiteral("/api/v1/ui/layout?device=desk%74op&mode=") + modeQuery,
+            server.lectureToken);
+        QCOMPARE(current.status, 200);
+        QCOMPARE(current.json.value(QStringLiteral("layoutId")).toString(), calmModeId);
+    }
 
     // Sans mode actif, l'écran appareil + rôle gagne.
     current = server.get(QStringLiteral("/api/v1/ui/layout?device=desktop&mode=jour"),

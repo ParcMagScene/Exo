@@ -454,6 +454,21 @@ void TestApiActionRegistry::testGetActionsHttp()
     QCOMPARE(filteredLevel.value(QStringLiteral("icon")).toString(),
              QStringLiteral("brightness"));
 
+    // Paramètres encodés : %XX (UTF-8 compris), espace en '+' et en %20.
+    for (const QString &query : { QStringLiteral("targetType=dev%69ce&q=R%C3%A9gler+le+niveau"),
+                                  QStringLiteral("targetType=dev%69ce&q=R%C3%A9gler%20le%20niveau") }) {
+        const HttpResult encoded = httpRequest(
+            server.port, QByteArrayLiteral("GET"),
+            QStringLiteral("/api/v1/actions?") + query, QByteArray(),
+            server.lectureHeaders());
+        QCOMPARE(encoded.status, 200);
+        const QJsonArray encodedItems =
+            encoded.json.value(QStringLiteral("items")).toArray();
+        QCOMPARE(encodedItems.size(), 1);
+        QCOMPARE(encodedItems.first().toObject().value(QStringLiteral("actionId")).toString(),
+                 QStringLiteral("device.setLevel"));
+    }
+
     // Filtre sur un autre type.
     const HttpResult cameras = httpRequest(
         server.port, QByteArrayLiteral("GET"),
